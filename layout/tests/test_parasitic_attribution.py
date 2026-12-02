@@ -14,7 +14,9 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -297,6 +299,24 @@ class BudgetCommittedEvidence(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 rc = pa.main(["budget-verify", str(st.parent)])
             self.assertEqual(rc, 0, f"{st.parent}:\n{out.getvalue()}")
+
+    def test_budget_verify_rejects_edited_or_missing_table(self):
+        source = next((pa.HERE / "artifacts" / "ground-c-budget").glob("*/stage1-*/stage.json"))
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            shutil.copytree(source.parent, stage)
+            table = stage / "budget-table.md"
+            table.write_text(table.read_text() + "| extra row |\n")
+            for case in ("edited", "missing"):
+                with self.subTest(case=case):
+                    if case == "missing":
+                        table.unlink()
+                    with contextlib.redirect_stdout(io.StringIO()) as out:
+                        rc = pa.main(["budget-verify", str(stage)])
+                    self.assertEqual(rc, 1)
+                    self.assertIn("FAIL budget-table.md is not what `budget-analyze` generates",
+                                  out.getvalue())
+                    self.assertIn("budget-verify: 1 error(s)", out.getvalue())
 
     def test_source_edit_alone_cannot_break_committed_verification(self):
         """#249: an edit to pex_measure.py / this script / the tb.json pin
@@ -608,7 +628,6 @@ class ComboScaling(unittest.TestCase):
         self.assertEqual(pa.count_requests(plan, pa.budget_points("two")), 6)
 
     def test_request_budget_caps(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             with self.assertRaises(ValueError):
