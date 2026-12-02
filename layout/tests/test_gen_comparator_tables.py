@@ -43,18 +43,7 @@ import gen_comparator as gc  # noqa: E402
 import layout_common  # noqa: E402
 
 MOS_MODELS = {"nfet_03v3": "nfet", "pfet_03v3": "pfet"}
-
-
-def _logical_lines(text: str) -> list[str]:
-    out: list[str] = []
-    for raw in text.splitlines():
-        if not raw.strip() or raw.lstrip().startswith("*"):
-            continue
-        if raw.startswith("+") and out:
-            out[-1] += " " + raw[1:].strip()
-        else:
-            out.append(raw.strip())
-    return out
+_logical_lines = layout_common.logical_lines
 
 
 def _um(value: str) -> float:
@@ -74,9 +63,11 @@ def parse_netlist(text: str):
     cur = None
     for line in _logical_lines(text):
         tok = line.split()
-        if tok[0].lower() == ".subckt":
-            cur = {"ports": tok[2:], "devices": {}, "calls": []}
-            subckts[tok[1]] = cur
+        header = layout_common.subckt_header(line)
+        if header is not None:
+            name, ports = header
+            cur = {"ports": list(ports), "devices": {}, "calls": []}
+            subckts[name] = cur
         elif tok[0].lower() == ".ends":
             cur = None
         elif cur is not None and tok[0][0] in "Xx":

@@ -92,7 +92,9 @@ import re
 import sys
 from pathlib import Path
 
-from layout_common import HERE, INTERFACE_PINS, REPO_ROOT, TOP, run_extract
+from layout_common import (
+    HERE, INTERFACE_PINS, REPO_ROOT, TOP, declared_subckts, run_extract,
+)
 from run_lvs import DEVICE_GEOMETRY_MAP
 
 OUTDIR = os.path.join(HERE, "lvs")
@@ -152,7 +154,8 @@ def _check_report(report: dict) -> None:
 
 
 def _extracted_top_pins(raw_netlist: str = RAW_NETLIST) -> list[str]:
-    """The pin list of the raw extraction's top cell, in ITS declared order.
+    """The pin list of the raw extraction's top cell, in ITS declared order
+    (and declared case).
 
     `klt extract --pins` fixes WHICH nets become pins, not their ORDER on
     the ``.SUBCKT`` line (the writer emits them alphabetically). The wrapper
@@ -161,16 +164,14 @@ def _extracted_top_pins(raw_netlist: str = RAW_NETLIST) -> list[str]:
     script wired them naively and every bench measurement came out garbage
     (outputs parked mid-rail, static current 10 uA instead of 28 uA).
     """
-    pattern = re.compile(rf"^\.SUBCKT\s+{TOP}\s+(.+)$", re.IGNORECASE)
     with open(raw_netlist) as f:
-        for raw in f:
-            m = pattern.match(raw.strip())
-            if m:
-                return m.group(1).split()
-    sys.exit(
-        f"{raw_netlist}: no `.SUBCKT {TOP} ...` line found -- the extraction "
-        f"did not produce the expected top cell"
-    )
+        pins = declared_subckts(f.read()).get(TOP.lower())
+    if pins is None:
+        sys.exit(
+            f"{raw_netlist}: no `.SUBCKT {TOP} ...` line found -- the extraction "
+            f"did not produce the expected top cell"
+        )
+    return list(pins)
 
 
 def _adapt_netlist(raw_netlist: str = RAW_NETLIST, dut_netlist: str = DUT_NETLIST) -> int:
@@ -246,21 +247,12 @@ def _check_interface_contract(dut_netlist: str = DUT_NETLIST) -> None:
     """The same textual pin-order check sim/harness/dut.py applies at load
     time, restated here so a broken adaptation fails at generation time,
     not at the first simulated point."""
-    declared: dict[str, tuple[str, ...]] = {}
-    for raw in Path(dut_netlist).read_text().splitlines():
-        line = raw.strip()
-        if not line.lower().startswith(".subckt"):
-            continue
-        tokens = line.split()
-        if len(tokens) < 2:
-            continue
-        pins = tuple(t.lower() for t in tokens[2:] if "=" not in t)
-        declared[tokens[1].lower()] = pins
-    got = declared.get("comparator_dut")
-    if got != INTERFACE_PINS:
+    got = declared_subckts(Path(dut_netlist).read_text()).get("comparator_dut")
+    if got is None or tuple(p.lower() for p in got) != INTERFACE_PINS:
+        shown = " ".join(p.lower() for p in got) if got else "<missing>"
         sys.exit(
             f"{dut_netlist}: .subckt comparator_dut pin order is "
-            f"{' '.join(got or ('<missing>',))}, contract requires "
+            f"{shown}, contract requires "
             f"{' '.join(INTERFACE_PINS)} (sim/dut/README.md 'Interface contract')"
         )
 

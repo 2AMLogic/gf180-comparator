@@ -11,6 +11,7 @@ DUT; byte-identity of the control's decks with the cited `klt pex` decks; and
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import io
 import json
@@ -19,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "pex"))
@@ -860,6 +862,57 @@ class ComboCommittedEvidence(unittest.TestCase):
             total = sum(json.loads(s.read_text())["requests_planned"]
                         for s in root.glob("*/stage.json"))
             self.assertLessEqual(total, pa.COMBO_TOTAL_CAP, root)
+
+
+class SharedPexMeasureHelpers(unittest.TestCase):
+    """#491: the bench pin, deck hash and file hash are pex_measure's own."""
+
+    def test_aliases(self):
+        self.assertIs(pa.tb_consumed_sha256, pa.pm._tb_deck_sha256)
+        self.assertIs(pa.file_sha, pa.pm._sha256)
+        self.assertEqual(pa.TB_JSON_CONSUMED_SHA256, pa.pm.TB_JSON_DECK_SHA256)
+
+    def test_malformed_tb_is_refused_not_hashed(self):
+        for tb in ({}, {"options": "x", "analyses": [], "offset_probe": {"analyses": []}}):
+            with self.subTest(tb=tb), self.assertRaises(SystemExit):
+                pa.tb_consumed_sha256(tb)
+
+    def test_check_bench_honours_a_patched_pin(self):
+        pa.check_bench()
+        with mock.patch.object(pa, "TB_JSON_CONSUMED_SHA256", "0" * 64):
+            with self.assertRaises(SystemExit):
+                pa.check_bench()
+
+    def test_factor_validators_share_the_finite_real_check(self):
+        for bad in (True, "1", float("nan"), float("inf"), -0.1, 1.5):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    pa.validate_fraction(bad)
+                with self.assertRaises(ValueError):
+                    pa.validate_positive_fraction(bad)
+        self.assertEqual(pa.validate_fraction(0), 0.0)
+        with self.assertRaises(ValueError):
+            pa.validate_positive_fraction(0)
+
+
+class FixedCornerRunLog(unittest.TestCase):
+    """#491: `cmd_run` is the shared stage runner, so a failed #229 job's
+    stderr reaches run-log.json as `job_errors`."""
+
+    def test_job_errors_are_logged(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        fail = {"tag": "probe", "ok": False, "rc": 3, "stderr": "boom", "attempts": 1}
+        args = argparse.Namespace(only=["ctrl"], corner=None, backend="batch", jobs=1,
+                                  outdir=str(tmp))
+        with mock.patch.object(pa, "submit", return_value=fail), \
+                mock.patch.object(pa.pm, "_klt_identity", return_value={}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(pa.cmd_run(args), 1)
+        log = json.loads((tmp / "run-log-ctrl.json").read_text())
+        self.assertEqual(log["failed_jobs"], [["ctrl", "probe"]])
+        self.assertEqual(log["job_errors"], {"ctrl/probe": "boom"})
+        self.assertFalse((tmp / "stage.json").exists())
 
 
 if __name__ == "__main__":

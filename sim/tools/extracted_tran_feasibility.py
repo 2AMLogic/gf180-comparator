@@ -85,10 +85,12 @@ sys.path.insert(0, str(REPO / "layout" / "pex"))
 import klt_record as kr  # noqa: E402
 import mk_klt_request as mk  # noqa: E402
 import preamp_nodes as pn  # noqa: E402
+import run_lvs as rl  # noqa: E402
 from harness import dut as hdut  # noqa: E402
 from harness import pdk as hpdk  # noqa: E402
 from harness.report import scalar_bound_failures  # noqa: E402
 from harness import testbench as htb  # noqa: E402
+from layout_common import DECK, INTERFACE_PINS, TOP  # noqa: E402
 
 BENCH = "comparator-offset-tran-extracted-feasibility"
 #: The only PVT points this feasibility path may be asked about: the nominal
@@ -111,8 +113,8 @@ GDS = REPO / "layout" / "comparator.gds"
 SCHEMATIC = REPO / "design" / "comparator.spice"
 INST_PREFIX = "xa.xlayout_dut"
 MM_NETLIST = "comparator.dut-layout-mm.spice"
-KLT_EXTRACT_ARGS = ["--deck", "gf180mcu", "--top", "COMPARATOR", "--pins",
-                    ",".join(pn.INTERFACE_PINS), "--parasitics", "--format", "json"]
+KLT_EXTRACT_ARGS = ["--deck", DECK, "--top", TOP, "--pins",
+                    ",".join(INTERFACE_PINS), "--parasitics", "--format", "json"]
 
 
 def campaign_points() -> dict:
@@ -146,44 +148,27 @@ finite = kr._finite
 # netlist facts (pure functions of text: PDK-free, klt-free)
 # ---------------------------------------------------------------------------
 
-_SCALE = {"f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6, "m": 1e-3, "k": 1e3, "meg": 1e6}
-
-
-def spice_number(tok: str) -> float:
-    m = re.fullmatch(r"([-+]?[0-9.]+(?:e[-+]?\d+)?)(meg|[fpnumk])?", tok.strip().lower())
-    if not m:
-        raise ValueError(f"not a SPICE number: {tok!r}")
-    return float(m.group(1)) * _SCALE.get(m.group(2) or "", 1.0)
-
-
-def _params(toks) -> dict:
-    return {k.lower(): v for k, _, v in (t.partition("=") for t in toks if "=" in t)}
-
-
 def device_multiset(text: str) -> dict:
     """{(model, L, W): count} over every nfet_03v3/pfet_03v3 card in `text`
     (an `M<name>` MOS card or an `X<name> ... <model>` subckt call), plus
     {('ppolyf_u_1k', r_length, r_width): count} for the load resistors.
     Geometry values are normalised to metres (rounded to 1e-12) so `2U`/`2u`
-    and `0.5U`/`0.5u` compare equal."""
+    and `0.5U`/`0.5u` compare equal.
+
+    The census is `layout/run_lvs.py`'s own traversal (`netlist_device_geometry`)
+    under the feasibility suffix policy (`run_lvs._parse_m`: the exact SPICE
+    scale suffixes, `f`/`k`/`meg` included), so the same card cannot count
+    here and fail the LVS geometry contract: a folded or multiplied card
+    (`nf=2`, `m=2`), an `X` call that is neither a declared subcircuit nor a
+    mapped device, a missing geometry parameter or an unparsable literal is
+    `Refusal("DEVICE_GEOMETRY_UNPARSED")`, never a silently skipped device."""
+    try:
+        cards = rl.netlist_device_geometry(text, parse=rl._parse_m, prefixes="MX", source="")
+    except ValueError as e:
+        raise Refusal("DEVICE_GEOMETRY_UNPARSED", str(e))
     out: dict = {}
-    for line in pn._logical_lines(text):
-        toks = line.split()
-        if not toks or toks[0][0].upper() not in "MX":
-            continue
-        model = next((t.lower() for t in toks[1:] if t.lower() in
-                      (*pn.MOS_MODELS, pn.RES_MODEL)), None)
-        if model is None:
-            continue
-        p = _params(toks)
-        try:
-            if model == pn.RES_MODEL:
-                g = (p["r_length"], p["r_width"])
-            else:
-                g = (p["l"], p["w"])
-            key = (model, round(spice_number(g[0]), 12), round(spice_number(g[1]), 12))
-        except (KeyError, ValueError) as e:
-            raise Refusal("DEVICE_GEOMETRY_UNPARSED", f"{toks[0]}: {e!r}")
+    for model, _device_class, length_m, width_m in cards:
+        key = (model, round(length_m, 12), round(width_m, 12))
         out[key] = out.get(key, 0) + 1
     return out
 
