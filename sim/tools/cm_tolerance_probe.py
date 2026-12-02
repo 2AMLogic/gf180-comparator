@@ -75,11 +75,11 @@ PROFILES = mk.TOLERANCE_PROFILE_ORDER
 DRAWS = 8
 MIN_DRAWS = 4
 MIN_PVT = 2
-NOMINAL = ("tt", 27.0, 3.30)
+NOMINAL = ("tt", 27.0, hc.DEFAULT_NOMINAL_SUPPLY_V)
 #: Declared before ingest: see the module docstring.
 CONVERGENCE_THRESHOLD_V = 1e-7
 PAIRING_MIDPOINT_TOL_V = 1e-4
-TOL_KEYS = ("reltol", "abstol", "vntol")
+TOL_KEYS = tuple(key for key, _ in mk.TOLERANCE_PROFILES[PROFILES[0]])
 REPLAY_KEYS = ("seed", "process_seed", "mismatch_seed")
 GAIN_QUANTITIES = ("av_dn", "av_mid", "av_up")
 VOLT_QUANTITIES = ("vos_mid", "dvos_dn", "dvos_up")
@@ -112,12 +112,12 @@ def select_hot_point(record: dict) -> dict:
         except ValueError:
             raise ProbeRefused("PVT_SELECTION_INVALID", f"unparsable PVT key {k!r}") from None
         try:
-            spread = max(float(v["sig_dvos_dn_uv"]), float(v["sig_dvos_up_uv"]))
-        except (KeyError, TypeError, ValueError):
+            down, up = v["sig_dvos_dn_uv"], v["sig_dvos_up_uv"]
+        except (KeyError, TypeError):
             raise ProbeRefused("PVT_SELECTION_INVALID", f"{k} lacks sig_dvos_dn_uv/sig_dvos_up_uv") from None
-        if not math.isfinite(spread):
-            raise ProbeRefused("PVT_SELECTION_INVALID", f"{k} spread is non-finite")
-        pts[k] = (t, spread, proc, vdd)
+        if not mk.is_finite_number(down) or not mk.is_finite_number(up):
+            raise ProbeRefused("PVT_SELECTION_INVALID", f"{k} sig_dvos_dn_uv and sig_dvos_up_uv must be finite numbers")
+        pts[k] = (t, float(max(down, up)), proc, vdd)
     if not pts:
         raise ProbeRefused("PVT_SELECTION_INVALID", "record has no derived points")
     tmax = max(p[0] for p in pts.values())
@@ -515,7 +515,7 @@ def main() -> int:
     rec = json.loads(rec_path.read_text())
     points = probe_points(rec)
     plan = {"points": points, "draws": DRAWS, "hot_rule": points[-1].get("rule"),
-            "selection_record": str(rec_path.relative_to(SIM.parent)) if rec_path.is_relative_to(SIM.parent) else str(rec_path),
+            "selection_record": mk.repo_rel(rec_path) or str(rec_path),
             "selection_record_sha256": mk.sha256_file(rec_path)}
     if not a.from_report:
         generate(root, points)
