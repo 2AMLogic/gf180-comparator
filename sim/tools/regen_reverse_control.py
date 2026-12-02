@@ -30,7 +30,6 @@ scratch, like `run_corners.py --no-write`).
 from __future__ import annotations
 
 import argparse
-import re
 import shutil
 import sys
 import tempfile
@@ -121,9 +120,10 @@ def main() -> int:
     ap.add_argument("--allow-toolchain-drift", action="store_true")
     a = ap.parse_args()
 
-    m = re.fullmatch(r"(\w+?)_(-?\d+(?:\.\d+)?)c_([\d.]+)v", a.corner)
-    if not m:
-        raise SystemExit(f"bad corner id {a.corner!r}")
+    try:
+        proc, temp_c, vdd = hc.parse_corner_id(a.corner)
+    except ValueError as exc:
+        raise SystemExit(f"bad corner id {a.corner!r}: {exc}") from None
     pdk = hpdk.find_pdk()
     banner = hrunner.ngspice_version()
     chain = htool.check(pdk.version, banner)
@@ -131,8 +131,7 @@ def main() -> int:
         raise SystemExit("toolchain drift (" + "; ".join(chain.drift) + "); "
                          "re-run with --allow-toolchain-drift for a scratch control")
     dut = hdut.load(select=a.dut)
-    point = hc.build_grid(hc.resolve_corners([m.group(1)]), [float(m.group(2))],
-                          [float(m.group(3))])[0]
+    point = hc.build_grid(hc.resolve_corners([proc]), [temp_c], [vdd])[0]
     src = SIM / BENCH / htb.TESTBENCH_DIRNAME
     print(f"controls at {point.corner_id}, dut={dut.dut_id} ({dut.provenance}), {banner}"
           + (f" [DRIFT accepted: {'; '.join(chain.drift)}]" if chain.drift else ""))
