@@ -15,6 +15,7 @@ from __future__ import annotations
 import copy
 import json
 import math
+import shutil
 import sys
 import tempfile
 import unittest
@@ -27,6 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "pex"))
 import preamp_noise_probe as pnp  # noqa: E402
 import preamp_noise_pvt as pvt  # noqa: E402
 
+ARCHIVED_PVT = pvt.NOMINAL_DIR.parent / "preamp-noise-pvt" / "20261105-8e25d43" / "pvt"
 PROCESS = ["tt", "ff", "ss", "fs", "sf"]
 TEMPS = [-40.0, 27.0, 125.0]
 VDDS = [2.97, 3.3, 3.63]
@@ -130,6 +132,12 @@ class Complete(unittest.TestCase):
         self.assertEqual(self.s["verdict"], "complete")
         self.assertEqual(self.s["coverage"], {"schematic": "45/45", "extracted": "45/45"})
         self.assertEqual(len(self.s["per_corner"]), 45)
+
+    def test_committed_campaign(self):
+        summary = pvt.validate_campaign(*pvt.load_work(ARCHIVED_PVT))
+        self.assertEqual(summary["issues"], [])
+        self.assertEqual(summary["verdict"], "complete")
+        self.assertEqual(summary["coverage"], {"schematic": "45/45", "extracted": "45/45"})
 
     def test_deltas_and_binding_corners_cite_sources(self):
         row = self.s["per_corner"]["tt_27c_3.30v"]
@@ -240,6 +248,12 @@ class SourceIdentity(unittest.TestCase):
         self.assertTrue(has(s, "REPORT_SOURCE_MISMATCH: extracted-v3.30"))
         self.assertEqual(s["verdict"], "incomplete")
 
+    def test_shared_validators(self):
+        import klt_record as kr
+
+        self.assertIs(pvt.report_netlist_sha, kr._report_netlist_sha)
+        self.assertIs(pvt.finite_positive, pnp.finite_positive)
+
     def test_unlinked_report(self):
         del self.reps["schematic-v3.63"]["environment"]["netlist_sha256"]
         s = pvt.validate_campaign(self.b, self.req, self.reps)
@@ -305,6 +319,19 @@ class SourceIdentity(unittest.TestCase):
                 pvt.verify_staged(work, b)
             self.assertEqual(cm.exception.name, "SOURCE_BUNDLE_INCONSISTENT")
 
+    def test_body_must_declare_its_leg_dut_hash(self):
+        with tempfile.TemporaryDirectory() as d:
+            work = shutil.copytree(ARCHIVED_PVT, Path(d) / "pvt")
+            bundle = json.loads((work / pvt.BUNDLE_NAME).read_text())
+            req = bundle["requests"]["extracted-v3.30"]
+            body = work / req["netlist"]
+            dut_sha = bundle["legs"]["extracted"]["dut_sha256"]
+            body.write_text(body.read_text().replace(dut_sha, "0" * 64))
+            req["netlist_sha256"] = bundle["staged"][req["netlist"]] = pvt.sha256_file(body)
+            with self.assertRaises(pvt.Refusal) as cm:
+                pvt.verify_staged(work, bundle)
+            self.assertEqual(cm.exception.name, "SOURCE_BUNDLE_INCONSISTENT")
+
 
 class GainReferral(unittest.TestCase):
     def setUp(self):
@@ -356,6 +383,18 @@ class GainReferral(unittest.TestCase):
 
 
 class Executor(unittest.TestCase):
+    def test_dispatch_closes_parent_output_handles(self):
+        tags = ["schematic-v3.30", "extracted-v3.30"]
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(pvt.subprocess, "Popen") as popen:
+            popen.side_effect = [SimpleNamespace(wait=lambda: 0), SimpleNamespace(wait=lambda: 7)]
+            self.assertEqual(pvt.run_klt(Path(d), tags, "batch"), {tags[0]: 0, tags[1]: 7})
+            for call in popen.call_args_list:
+                for stream in ("stdout", "stderr"):
+                    handle = call.kwargs[stream]
+                    self.addCleanup(handle.close)
+                    with self.subTest(handle=handle.name):
+                        self.assertTrue(handle.closed)
+
     def test_capability_gap(self):
         self.assertIsNone(pvt.executor_capability_gap("0.7.0+gabc"))
         self.assertIsNone(pvt.executor_capability_gap("0.7.0+gabc", "0.7.0+gabc"))
