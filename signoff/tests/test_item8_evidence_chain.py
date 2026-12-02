@@ -249,6 +249,21 @@ class MalformedEvidence(Base):
         self.write_manifest(man)
         self.assertRefusedInEveryMode(ent["id"])
 
+    def test_conflicting_dut_provenance_even_if_repinned(self) -> None:
+        man = self.manifest()
+        ent = next(e for e in man["records"] if e.get("summary_key") == "offset")
+        path = self.root / ent["path"]
+        rec = json.loads(path.read_text())
+        self.assertEqual(rec["dut"]["dut_provenance"], ent["dut_provenance"])
+        rec.setdefault("context", {})["dut_provenance"] = "extracted"
+        path.write_text(json.dumps(rec))
+        ent["sha256"] = _sha(path)
+        self.write_manifest(man)
+        self.assertRefusedInEveryMode(
+            f"record {ent['id']}: conflicting dut_provenance: "
+            "dut='schematic', context='extracted'"
+        )
+
     def test_malformed_dut_registry(self) -> None:
         for value in ([], {"duts": []}):
             with self.subTest(value=value):
@@ -516,6 +531,13 @@ class SourceQualification(Base):
         self.assertEqual((self.root / ENVELOPE).read_text(), before)
 
     # -- schematic DUT binding (refresh contract)
+
+    def test_matching_dut_and_context_provenance_qualifies(self) -> None:
+        def add_context(rec):
+            rec.setdefault("context", {})["dut_provenance"] = rec["dut"]["dut_provenance"]
+
+        self.repin("offset", add_context)
+        self.assertEqual(self.problems(), [])
 
     def test_wrong_schematic_dut_id_rejected(self) -> None:
         man = self.manifest()

@@ -228,6 +228,10 @@ def _record_dut_fields(rec: dict) -> dict:
     dict or legacy `context`; neither schema is assumed a priori)."""
     dut = rec.get("dut") if isinstance(rec.get("dut"), dict) else {}
     ctx = rec.get("context") if isinstance(rec.get("context"), dict) else {}
+    if ("dut_provenance" in dut and "dut_provenance" in ctx
+            and dut["dut_provenance"] != ctx["dut_provenance"]):
+        raise ValueError(f"conflicting dut_provenance: dut={dut['dut_provenance']!r}, "
+                         f"context={ctx['dut_provenance']!r}")
     return {k: dut.get(k) or ctx.get(k)
             for k in ("dut_id", "dut_provenance", "dut_netlist", "dut_netlist_sha256")}
 
@@ -299,10 +303,16 @@ def dut_binding_problems(root: Path, rec: dict, ent: dict, want: str, rid: str,
     Current records must also match today's schematic or extracted layout
     bytes. Historical and diagnostic records retain their original pins."""
     probs: list[str] = []
-    f = _record_dut_fields(rec)
+    try:
+        f = _record_dut_fields(rec)
+    except ValueError as e:
+        return [f"record {rid}: {e}"]
+    if f["dut_provenance"] != ent.get("dut_provenance"):
+        probs.append(f"record {rid}: scope dut_provenance is {f['dut_provenance']!r}, "
+                     f"expected {ent.get('dut_provenance')!r}")
     if not f["dut_id"]:
-        return [f"record {rid}: bytes declare no DUT identity (no dut.dut_id / "
-                f"context.dut_id); cannot bind them to the declared DUT {want!r}"]
+        return probs + [f"record {rid}: bytes declare no DUT identity (no dut.dut_id / "
+                        f"context.dut_id); cannot bind them to the declared DUT {want!r}"]
     if f["dut_id"] != want:
         probs.append(f"record {rid}: dut id {f['dut_id']!r} != manifest-declared {want!r}")
     if duts is None:
@@ -518,13 +528,11 @@ def validate_chain(root: Path = REPO_ROOT) -> tuple[dict, dict[str, tuple[int, i
             problems.append(f"record {rid}: cannot read JSON object: {e}")
             continue
         ctx = rec.get("context") if isinstance(rec.get("context"), dict) else {}
-        prov = _record_dut_fields(rec)["dut_provenance"]
         bench = rec.get("bench") or path.parent.parent.name
         npts = len(rec["points"]) if isinstance(rec.get("points"), list) else rec.get("points")
         dirty = rec.get("dirty") if "dirty" in rec else ctx.get("dirty")
         for what, got, want in (("record_id", rec.get("record_id"), rid),
                                 ("bench", bench, ent.get("bench")),
-                                ("dut_provenance", prov, ent.get("dut_provenance")),
                                 ("points", npts, ent.get("points")),
                                 ("dirty", dirty, False)):
             if got != want:
