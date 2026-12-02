@@ -63,9 +63,11 @@ def parse_netlist(text: str):
     cur = None
     for line in _logical_lines(text):
         tok = line.split()
-        if tok[0].lower() == ".subckt":
-            cur = {"ports": tok[2:], "devices": {}, "calls": []}
-            subckts[tok[1]] = cur
+        header = layout_common.subckt_header(line)
+        if header is not None:
+            name, ports = header
+            cur = {"ports": list(ports), "devices": {}, "calls": []}
+            subckts[name] = cur
         elif tok[0].lower() == ".ends":
             cur = None
         elif cur is not None and tok[0][0] in "Xx":

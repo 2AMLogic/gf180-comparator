@@ -50,7 +50,7 @@ from collections import defaultdict
 HERE = os.path.dirname(os.path.abspath(__file__))
 if os.path.dirname(HERE) not in sys.path:
     sys.path.insert(0, os.path.dirname(HERE))
-from layout_common import INTERFACE_PINS, TOP, logical_lines  # noqa: E402
+from layout_common import INTERFACE_PINS, TOP, logical_lines, subckt_header  # noqa: E402
 
 #: `extracted_tran_feasibility.mos_cards()` reads the shared joiner by this name.
 _logical_lines = logical_lines
@@ -72,11 +72,10 @@ def parse_top(text: str, top: str = TOP) -> dict:
     inside = False
     for line in lines:
         low = line.lower()
-        if low.startswith(".subckt"):
-            toks = line.split()
-            if len(toks) >= 2 and toks[1].lower() == top.lower():
-                inside, pins = True, [p.lower() for p in toks[2:] if "=" not in p]
-                continue
+        header = subckt_header(line)
+        if header is not None and header[0].lower() == top.lower():
+            inside, pins = True, [p.lower() for p in header[1]]
+            continue
         if inside and low.startswith(".ends"):
             break
         if inside:

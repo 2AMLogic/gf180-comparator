@@ -135,6 +135,15 @@ class AdaptNetlist(Base):
         self.assertTrue(out.index(f".SUBCKT {res.TOP}") < out.index(".subckt comparator_dut"))
         self.assertTrue(out.rstrip().endswith(".ends"))
 
+    def test_wrapper_pin_order_with_parameter_expressions(self):
+        pins = [p.upper() for p in ALPHA_PINS]
+        for defaults in ("gain={2 * 1.65}", "params: gain=3",
+                         "PaRaMs: gain = {2 * {1 + 0.65}}"):
+            with self.subTest(defaults=defaults):
+                _, out = self.adapt(f".SUBCKT {res.TOP} {' '.join(pins)}\n+ {defaults}\n.ENDS\n")
+                self.assertEqual(res._extracted_top_pins(self.raw), pins)
+                self.assertIn(f"Xlayout_dut {' '.join(pins)} {res.TOP}\n", out)
+
     def test_continued_header_with_defaults_wires_positionally(self):
         head, tail = ALPHA_PINS[:3], ALPHA_PINS[3:]
         self.write_raw("* fixture\n"

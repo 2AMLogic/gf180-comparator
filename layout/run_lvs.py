@@ -148,9 +148,6 @@ DEVICE_GEOMETRY_MAP = {
 #: this check must fail rather than quietly compare the wrong thing.
 UNIT_MULTIPLICITY_PARAMS = ("nf", "m")
 
-#: `key=value` (or `key='expr with spaces'`) on a SPICE device card.
-_PARAM_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*('[^']*'|\"[^\"]*\"|\S+)")
-
 #: SPICE engineering suffixes as a multiplier into MICROMETRES -- the LVS
 #: signoff policy, i.e. the spellings `design/comparator.spice` uses. A bare
 #: number (no suffix) is metres, SPICE's own default for a geometry value.
@@ -369,7 +366,8 @@ def netlist_device_geometry(text: str, *, parse, prefixes: str = "X",
 
     A device card is one whose first character is in `prefixes`: an `X`
     subcircuit call, or an extracted bare `M` instance when feasibility asks
-    for `MX`. Its model is the last token before the first `key=value`. A
+    for `MX`. The X model precedes the optional `params:` marker and
+    assignments. The M model follows its four terminals. A
     call of a `.subckt` declared in the same `text` (the `XA`/`XL` hierarchy
     instances) is skipped; every other model must be in `DEVICE_GEOMETRY_MAP`
     or this raises `ValueError` -- as does a folded/multiplied card (a
@@ -382,20 +380,21 @@ def netlist_device_geometry(text: str, *, parse, prefixes: str = "X",
     for card in logical_lines(text):
         if card[:1].upper() not in prefixes:
             continue
-        params = {m.group(1).lower(): m.group(2) for m in _PARAM_RE.finditer(card)}
-        first_param = _PARAM_RE.search(card)
-        head = card[: first_param.start()] if first_param else card
-        tokens = split_tokens(head)
+        tokens = split_tokens(card)
+        first_param = next((i for i, t in enumerate(tokens)
+                            if t.lower() == "params:" or "=" in t), len(tokens))
         instance = tokens[0]
         where = f"{source}: {instance}" if source else instance
         if instance[:1].upper() == "M":
             # bare MOS: `Mname d g s b model [...]` -- the model is the fifth
             # token after the name, whatever flags (`OFF`) precede the params
-            if len(tokens) < 6:
+            if first_param < 6:
                 raise ValueError(f"{where}: MOS card has no model token")
             model = tokens[5].lower()
         else:
-            model = tokens[-1].lower()
+            if first_param < 2:
+                raise ValueError(f"{where}: subcircuit call has no model token")
+            model = tokens[first_param - 1].lower()
             if model in subckts:
                 continue  # a hierarchy instance (XA/XL), not a PDK device
         if model not in DEVICE_GEOMETRY_MAP:
@@ -404,6 +403,11 @@ def netlist_device_geometry(text: str, *, parse, prefixes: str = "X",
                 f"run_lvs.py's DEVICE_GEOMETRY_MAP -- declare how its drawn "
                 f"geometry is verified before it can be counted")
         device_class, length_param, width_param = DEVICE_GEOMETRY_MAP[model]
+        params = {}
+        for field in tokens[first_param:]:
+            key, equals, value = field.partition("=")
+            if equals:
+                params[key.strip().lower()] = value.strip()
         for mult in UNIT_MULTIPLICITY_PARAMS:
             given = params.get(mult, "1").strip().strip("'\"")
             if given not in ("1", "1.0"):

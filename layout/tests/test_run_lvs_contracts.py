@@ -181,7 +181,7 @@ class SharedParserTests(unittest.TestCase):
 
     def test_declared_subckts(self):
         text = ("* hdr\n"
-                "  .Subckt TOP A b\n    + C d=1\n.ENDS\n"
+                "  .Subckt TOP A gain = {2 * {1 + 0.65}} b\n    + C d=1\n.ENDS\n"
                 ".SUBCKT other p q\n.ends other\n")
         self.assertEqual(run_lvs.declared_subckts(text),
                          {"top": ("A", "b", "C"), "other": ("p", "q")})
@@ -388,6 +388,35 @@ class ReviewRegressionTests(unittest.TestCase):
             with self.subTest(tail=tail):
                 with self.assertRaises(ValueError):
                     self.census(f"XM1 d g s b nfet_03v3 L=4u W=15u {tail}")
+
+    def test_mismatch_check_refuses_multiplicity_across_comments(self):
+        schematic = "X$1 d g s b nfet_03v3 L=4u W=15u"
+        pdk = ".subckt nfet_03v3 d g s b\n* agauss sw_stat_mismatch\n.ends\n"
+        for param in ("m", "nf"):
+            for tail in (f" {param}=2 // old {param}=1",
+                         f"\n$ device settings\n+ {param}=2",
+                         f"\n  $ device settings\n  + {param}=2"):
+                with self.subTest(tail=tail):
+                    with self.assertRaises(ef.Refusal) as cm:
+                        ef.check_device_mismatch_support(schematic + tail, schematic, pdk)
+                    self.assertEqual(cm.exception.code, "DEVICE_GEOMETRY_UNPARSED")
+                    self.assertIn(f"X$1: {param}=2", cm.exception.msg)
+
+    def test_quoted_comment_markers_do_not_hide_multiplicity(self):
+        with self.assertRaises(ef.Refusal) as cm:
+            ef.device_multiset("X$1 d g s b nfet_03v3 L=4u W=15u note='// ; $' m=2")
+        self.assertEqual(cm.exception.code, "DEVICE_GEOMETRY_UNPARSED")
+        self.assertIn("X$1: m=2", cm.exception.msg)
+
+    def test_parameter_marker_on_x_calls(self):
+        mapped = "XM1 d 0 0 0 nfet_03v3 params: L=4u W=15u"
+        self.assertEqual(ef.device_multiset(mapped), {("nfet_03v3", 4e-6, 15e-6): 1})
+        hierarchy = ".subckt leaf d s\n.ends\nXA d 0 LEAF PaRaMs: gain=2"
+        self.assertEqual(ef.device_multiset(hierarchy), {})
+        with self.assertRaises(ef.Refusal) as cm:
+            ef.device_multiset("XA d 0 unknown params: gain=2")
+        self.assertEqual(cm.exception.code, "DEVICE_GEOMETRY_UNPARSED")
+        self.assertIn("unknown", cm.exception.msg)
 
     def test_comment_stripped_and_dollar_name_kept(self):
         got = self.census("XM$1 d g s b nfet_03v3 L=4u W=15u ; m=2")

@@ -31,19 +31,32 @@ TOP = "COMPARATOR"
 INTERFACE_PINS = ("vinp", "vinn", "clk", "ibias", "dout", "doutb", "vdd", "vss")
 
 
-_TOKEN_RE = re.compile(r"""(?:[^\s'"]|'[^']*'|"[^"]*")+""")
+# Only whitespace outside a quoted or braced value separates fields. Spaces
+# immediately around '=' belong to the assignment, e.g. "gain = {2 * vdd}".
+_FIELD_DELIMITERS = re.compile(r"""'[^']*'|"[^"]*"|[{}]|\s*=\s*|\s+""")
 
 
 def split_tokens(line: str) -> list[str]:
-    """`line` split on whitespace, except inside a single- or double-quoted
-    run: `gain='2 * 1.65'` stays one token."""
-    return _TOKEN_RE.findall(line)
+    """Split a logical card into fields, keeping literal assignments intact."""
+    fields = []
+    start = depth = 0
+    for match in _FIELD_DELIMITERS.finditer(line):
+        delimiter = match.group()
+        if delimiter == "{":
+            depth += 1
+        elif delimiter == "}" and depth:
+            depth -= 1
+        elif not depth and delimiter.isspace():
+            if match.start() > start:
+                fields.append(line[start:match.start()])
+            start = match.end()
+    if start < len(line):
+        fields.append(line[start:])
+    return fields
 
 
 def strip_eol_comment(line: str) -> str:
-    """`line` without its SPICE end-of-line comment: from a `;`, or from a
-    `$` that follows whitespace (so an instance name such as `M$1` survives),
-    to the end. Quoted runs are left alone."""
+    """Strip unquoted ';', '//' and '$' comments, preserving names like M$1."""
     quote = ""
     for i, ch in enumerate(line):
         if quote:
@@ -51,14 +64,16 @@ def strip_eol_comment(line: str) -> str:
                 quote = ""
         elif ch in "'\"":
             quote = ch
-        elif ch == ";" or (ch == "$" and i > 0 and line[i - 1].isspace()):
+        elif ch == ";" or line.startswith("//", i):
+            return line[:i].rstrip()
+        elif ch == "$" and (i == 0 or line[i - 1].isspace()):
             return line[:i].rstrip()
     return line
 
 
 def logical_lines(text: str) -> list[str]:
     """`text` as SPICE logical lines: stripped, with blank and `*` comment
-    lines dropped, end-of-line comments (`;`, ` $`) removed and every `+`
+    lines dropped, end-of-line comments (`;`, `//`, `$`) removed and every `+`
     continuation appended to the card it continues (whether or not the `+`
     is indented)."""
     out: list[str] = []
@@ -73,6 +88,21 @@ def logical_lines(text: str) -> list[str]:
     return out
 
 
+def subckt_header(line: str) -> tuple[str, tuple[str, ...]] | None:
+    """Read a logical .subckt card's name and ordered pins with their original case."""
+    head = line.split(None, 1)
+    if len(head) != 2 or head[0].lower() != ".subckt":
+        return None
+    name, *fields = split_tokens(head[1])
+    pins = []
+    for field in fields:
+        if field.lower() == "params:":
+            break
+        if "=" not in field:
+            pins.append(field)
+    return name, tuple(pins)
+
+
 def declared_subckts(text: str) -> dict[str, tuple[str, ...]]:
     """`{subckt name (lowercase): (pins...)}` for every `.subckt` header in
     `text`, in each header's own declared pin ORDER.
@@ -85,10 +115,10 @@ def declared_subckts(text: str) -> dict[str, tuple[str, ...]]:
     """
     out: dict[str, tuple[str, ...]] = {}
     for line in logical_lines(text):
-        tokens = split_tokens(line)
-        if len(tokens) < 2 or tokens[0].lower() != ".subckt":
-            continue
-        out[tokens[1].lower()] = tuple(t for t in tokens[2:] if "=" not in t)
+        header = subckt_header(line)
+        if header is not None:
+            name, pins = header
+            out[name.lower()] = pins
     return out
 
 
