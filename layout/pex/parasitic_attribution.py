@@ -92,6 +92,7 @@ import argparse
 import concurrent.futures
 import hashlib
 import json
+import math
 import os
 import random
 import re
@@ -137,13 +138,13 @@ SCH_DIFF_LEN_UM = 0.18
 
 #: The tb.json fields `pex_measure.py`'s re-expression consumes (`options`,
 #: `analyses`, `offset_probe.analyses`), hashed as canonical JSON, at the
-#: cited commit (9e58676, issue #81). `pex_measure.PINNED_SHA256` pins the
-#: whole tb.json file, which #181/#141 have since changed in claim/description
-#: text and an added `td_od1_over_tau` row only -- none of which reaches a deck
-#: or a request. This study pins exactly what reaches them instead; the two
-#: SPICE fragments are still checked against pex_measure's own pins, and the
-#: control's decks are checked byte-for-byte against the cited reports.
-TB_JSON_CONSUMED_SHA256 = "462b79b389613fbc06de8037311ed54b0820a60f48778e1a1322c48c94a13f74"
+#: cited commit (9e58676, issue #81). `pex_measure.TB_JSON_DECK_SHA256` pins
+#: exactly these fields (not the whole file, whose claim/description text and
+#: extra rows never reach a deck or a request), so this study reuses it; the
+#: two SPICE fragments are checked by the same `pex_measure._check_pins`
+#: preflight, and the control's decks are checked byte-for-byte against the
+#: cited reports.
+TB_JSON_CONSUMED_SHA256 = pm.TB_JSON_DECK_SHA256
 
 #: A launch the fleet refuses for capacity (its shared instance cap, which
 #: other sweeps also draw on, or a Spot shortage) ran nothing; it is retried
@@ -347,7 +348,7 @@ def variants(text: str) -> list[dict]:
 def load_extracted() -> str:
     text = EXTRACTED_DUT.read_text()
     want = json.loads((CITED_MEASURE / "extracted" / "summary.json").read_text())["dut_netlist_sha256"]
-    got = hashlib.sha256(text.encode()).hexdigest()
+    got = sha(text)
     if got != want:
         sys.exit(f"{EXTRACTED_DUT.relative_to(REPO)} sha256 {got} is not the cited extracted "
                  f"leg's dut_netlist_sha256 {want}")
@@ -403,21 +404,13 @@ def sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
-def tb_consumed_sha256(tb: dict) -> str:
-    return sha(json.dumps({"options": tb["options"], "analyses": tb["analyses"],
-                           "offset_probe_analyses": tb["offset_probe"]["analyses"]},
-                          sort_keys=True))
+tb_consumed_sha256 = pm._tb_deck_sha256
 
 
 def check_bench() -> None:
     """The bench this study re-expresses is the cited one (see
     TB_JSON_CONSUMED_SHA256)."""
-    for path in (pm.TB_MAIN, pm.TB_PROBE):
-        if pm._sha256(path) != pm.PINNED_SHA256[path]:
-            sys.exit(f"{os.path.relpath(path, REPO)} is not the bench the cited report used")
-    got = tb_consumed_sha256(json.loads(Path(pm.TB_JSON).read_text()))
-    if got != TB_JSON_CONSUMED_SHA256:
-        sys.exit(f"tb.json's consumed fields hash {got}, not the cited {TB_JSON_CONSUMED_SHA256}")
+    pm._check_pins(check_grading=False, deck_pin=TB_JSON_CONSUMED_SHA256)
     pm._check_meas_against_manifest()
 
 
@@ -502,25 +495,10 @@ def cmd_run(args) -> int:
     if args.backend == "local" and (len(plan) != 1 or len(processes) != 1):
         sys.exit("--backend local is a single-variant, single-corner debug probe only "
                  "(--only <id> --corner <process>); the grid goes to the batch fleet")
-    outdir = Path(args.outdir).resolve()
-    outdir.mkdir(parents=True, exist_ok=True)
-    client = pm._klt_identity()
-    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        logs = list(pool.map(lambda v: run_variant(v, outdir, args.backend, processes), plan))
-    failed = [(l["id"], t) for l in logs for t, j in l["jobs"].items() if not j.get("ok")]
-    run_log = {
-        "issue": ISSUE, "backend": args.backend, "klt_sim_client": client,
-        "started_utc": started,
-        "finished_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "variants": [l["id"] for l in logs], "failed_jobs": failed,
-    }
     name = "run-log.json" if not args.only else f"run-log-{'-'.join(args.only)}.json"
-    (outdir / name).write_text(json.dumps(run_log, indent=2, sort_keys=True) + "\n")
-    print(f"{len(logs)} variants, {len(failed)} failed jobs -> {outdir}")
-    for vid, tag in failed:
-        print(f"  FAILED {vid}/{tag}")
-    return 1 if failed else 0
+    return run_stage(Path(args.outdir).resolve(), None, plan,
+                     [(p, TEMP_C, VDD_V) for p in processes], args.backend, args.jobs, ISSUE,
+                     probe_tag=_probe_tag_229, ladder_tag=_ladder_tag_229, log_name=name)
 
 
 # --------------------------------------------------------------------------- #
@@ -598,7 +576,7 @@ def analyze(outdir: Path) -> dict:
     }
 
 
-def table_md(a: dict) -> str:
+def table_md(a: dict, _man=None) -> str:
     cids = list(CORNER_IDS.values())
     lines = [
         f"| variant | removes | " + " | ".join(f"td_od50 {c} (ns) | share" for c in cids)
@@ -619,18 +597,15 @@ def table_md(a: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def cmd_analyze(args) -> int:
-    outdir = Path(args.outdir).resolve()
-    a = analyze(outdir)
-    (outdir / "attribution.json").write_text(json.dumps(a, indent=2, sort_keys=True) + "\n")
-    (outdir / "attribution-table.md").write_text(
-        "<!-- GENERATED by layout/pex/parasitic_attribution.py analyze -- do not edit -->\n"
-        + table_md(a))
-    print(f"study_valid={a['study_valid']} missing={len(a['missing'])}")
+def _print_controls(a: dict) -> None:
     for k, c in a["controls"].items():
         print(f"  control {k}: cited {c['cited_td_od50_ns']} rerun {c['rerun_td_od50_ns']} "
               f"reproduces={c['reproduces']}")
-    return 0 if a["study_valid"] and not a["missing"] else 1
+
+
+def cmd_analyze(args) -> int:
+    return write_stage_analysis(args.outdir, "attribution", analyze, table_md,
+                                has_manifest=False, on_summary=_print_controls)
 
 
 def cmd_verify(args) -> int:
@@ -638,25 +613,9 @@ def cmd_verify(args) -> int:
     produced from the deck this script regenerates (sha256 of the netlist
     each report ran) from the request generated here, and attribution.json
     and attribution-table.md are what `analyze` derives from the reports."""
-    outdir = Path(args.outdir).resolve()
-    check_bench()
-    text = load_extracted()
-    errors = verify_stage_reports(outdir, variants(text), budget_points("two"),
-                                  probe_tag=_probe_tag_229, ladder_tag=_ladder_tag_229)
-    committed = outdir / "attribution.json"
-    if not committed.exists():
-        errors.append("attribution.json missing")
-    else:
-        a = analyze(outdir)
-        if json.loads(committed.read_text()) != json.loads(json.dumps(a)):
-            errors.append("attribution.json is not what `analyze` derives from the reports")
-        table = outdir / "attribution-table.md"
-        if not table.exists() or table.read_text().partition("\n")[2] != table_md(a):
-            errors.append("attribution-table.md is not what `analyze` generates")
-    for e in errors:
-        print(f"FAIL {e}")
-    print(f"verify: {len(errors)} error(s)")
-    return 1 if errors else 0
+    return verify_stage(args.outdir, "verify", "attribution", lambda _m, text: variants(text),
+                        None, analyze, table_md, points=budget_points("two"),
+                        probe_tag=_probe_tag_229, ladder_tag=_ladder_tag_229)
 
 
 def cmd_plan(args) -> int:
@@ -689,16 +648,30 @@ BUDGET_NETS = ("sn", "doutb", "qn", "dout")
 BUDGET_FRACTIONS = (0.75, 0.5, 0.25, 0.0)
 
 
+def _validate_factor(f, what: str, *, low: float = 0.0, low_inclusive: bool = False,
+                     high=None) -> float:
+    """A finite real number above `low` (or at it, if `low_inclusive`) and, if
+    `high` is given, at most `high`. bool and non-numbers are refused."""
+    if isinstance(f, bool) or not isinstance(f, (int, float)):
+        raise ValueError(f"{what} factor must be a real number, got {f!r}")
+    f = float(f)
+    ok = math.isfinite(f) and (f >= low if low_inclusive else f > low) \
+        and (high is None or f <= high)
+    if not ok:
+        if high is None:
+            rng = "positive" if low == 0.0 and not low_inclusive else f"above {low}"
+            raise ValueError(f"{what} factor must be finite and {rng}, got {f!r}")
+        lb, rb = ("[" if low_inclusive else "("), "]"
+        raise ValueError(f"{what} factor must be finite and within "
+                         f"{lb}{low:g}, {high:g}{rb}, got {f!r}")
+    return f
+
+
 def validate_fraction(f) -> float:
     """A retained-C factor must be a finite real number in [0, 1]. Anything
     else (negative, >1, NaN, inf, bool, non-number) is refused: this study is
     a bounded reduction sweep, never an increase and never an extrapolation."""
-    if isinstance(f, bool) or not isinstance(f, (int, float)):
-        raise ValueError(f"retained-C factor must be a real number, got {f!r}")
-    f = float(f)
-    if not (f == f) or f in (float("inf"), float("-inf")) or f < 0.0 or f > 1.0:
-        raise ValueError(f"retained-C factor must be finite and within [0, 1], got {f!r}")
-    return f
+    return _validate_factor(f, "retained-C", low=0.0, low_inclusive=True, high=1.0)
 
 
 def scale_cg(text: str, nets, factor) -> str:
@@ -872,8 +845,7 @@ def run_budget_variant(v: dict, outdir: Path, backend: str, points, capacity_wai
     return log
 
 
-def file_sha(path: Path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+file_sha = pm._sha256
 
 
 def common_source_sha256(text: str) -> dict:
@@ -981,12 +953,17 @@ def append_only_conflict(committed: dict, regenerated: dict) -> bool:
     return a != b
 
 
-def run_stage(outdir: Path, man: dict, plan: list[dict], points, backend: str, jobs: int,
-              issue: int, *, capacity_wait_s=None, validate_probe=None) -> int:
-    """Write (or check, append-only) stage.json, submit every request of the
-    plan, write run-log.json."""
+def run_stage(outdir: Path, man: dict | None, plan: list[dict], points, backend: str, jobs: int,
+              issue: int, *, capacity_wait_s=None, validate_probe=None,
+              probe_tag=_probe_tag, ladder_tag=_ladder_tag,
+              log_name: str = "run-log.json") -> int:
+    """Write (or check, append-only) stage.json (none when `man` is None, as
+    for #229), submit every request of the plan, write `log_name`."""
+    outdir.mkdir(parents=True, exist_ok=True)
     mpath = outdir / "stage.json"
-    if mpath.exists():
+    if man is None:
+        pass
+    elif mpath.exists():
         # append-only: a stage directory is never re-planned; resuming is fine
         # only for the identical plan (ignoring the orchestrating code's own
         # hashes, per resume_exempt_source_keys).
@@ -999,9 +976,10 @@ def run_stage(outdir: Path, man: dict, plan: list[dict], points, backend: str, j
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
         logs = list(pool.map(lambda x: run_budget_variant(
-            x, outdir, backend, points, capacity_wait_s, validate_probe), plan))
+            x, outdir, backend, points, capacity_wait_s, validate_probe,
+            probe_tag, ladder_tag), plan))
     failed = [(l["id"], t) for l in logs for t, j in l["jobs"].items() if not j.get("ok")]
-    (outdir / "run-log.json").write_text(json.dumps({
+    (outdir / log_name).write_text(json.dumps({
         "issue": issue, "backend": backend, "klt_sim_client": client,
         "started_utc": started,
         "finished_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -1231,14 +1209,21 @@ def budget_table_md(a: dict, _man=None) -> str:
     return "\n".join(lines) + "\n"
 
 
-def write_stage_analysis(outdir: str | Path, stem: str, analyze_fn, table_fn) -> int:
+def write_stage_analysis(outdir: str | Path, stem: str, analyze_fn, table_fn, *,
+                         has_manifest: bool = True, on_summary=None) -> int:
+    """`has_manifest=False` is the #229 stage, which has no stage.json;
+    `on_summary` replaces the default `a["outcome"]` line."""
     outdir = Path(outdir).resolve()
     a = analyze_fn(outdir)
-    man = json.loads((outdir / "stage.json").read_text())
+    man = json.loads((outdir / "stage.json").read_text()) if has_manifest else None
     (outdir / f"{stem}.json").write_text(json.dumps(a, indent=2, sort_keys=True) + "\n")
     (outdir / f"{stem}-table.md").write_text(
         f"<!-- GENERATED by {a['generated_by']} -- do not edit -->\n" + table_fn(a, man))
-    print(f"study_valid={a['study_valid']} missing={len(a['missing'])}\n{a['outcome']}")
+    print(f"study_valid={a['study_valid']} missing={len(a['missing'])}")
+    if on_summary is None:
+        print(a["outcome"])
+    else:
+        on_summary(a)
     return 0 if a["study_valid"] and not a["missing"] else 1
 
 
@@ -1316,19 +1301,26 @@ def budget_manifest_diff(committed: dict, regenerated: dict) -> tuple[list[str],
 
 
 def verify_stage(outdir: str | Path, label: str, stem: str, plan_fn, manifest_fn,
-                 analyze_fn, table_fn) -> int:
+                 analyze_fn, table_fn, *, points=None, probe_tag=_probe_tag,
+                 ladder_tag=_ladder_tag) -> int:
     """Rebuild the plan, requests, decks and analysis from the committed stage.
-    Source-code hash drift is informational. Data and report mismatches fail verification."""
+    Source-code hash drift is informational. Data and report mismatches fail verification.
+    `manifest_fn=None` is the #229 stage: no stage.json, so `points` are given."""
     outdir = Path(outdir).resolve()
     check_bench()
     text = load_extracted()
-    man = json.loads((outdir / "stage.json").read_text())
-    points = [hc.parse_corner_id(c) for c in man["points"]]
-    plan = plan_fn(man, text)
-    errors, drift = budget_manifest_diff(man, manifest_fn(text, plan, points, man))
-    for d in drift:
-        print(f"NOTE provenance drift (not an error): {d}")
-    errors += verify_stage_reports(outdir, plan, points)
+    errors = []
+    if manifest_fn is None:
+        man = None
+        plan = plan_fn(man, text)
+    else:
+        man = json.loads((outdir / "stage.json").read_text())
+        points = [hc.parse_corner_id(c) for c in man["points"]]
+        plan = plan_fn(man, text)
+        errors, drift = budget_manifest_diff(man, manifest_fn(text, plan, points, man))
+        for d in drift:
+            print(f"NOTE provenance drift (not an error): {d}")
+    errors += verify_stage_reports(outdir, plan, points, probe_tag, ladder_tag)
     committed = outdir / f"{stem}.json"
     if not committed.exists():
         errors.append(f"{committed.name} missing")
@@ -1440,12 +1432,7 @@ def validate_positive_fraction(f, what: str = "retained") -> float:
     """A combined-study factor: a finite real number in (0, 1]. Zero is
     refused (positive retained C and R is a requirement of #264), as are
     negative, >1, NaN, inf, bool and non-numbers."""
-    if isinstance(f, bool) or not isinstance(f, (int, float)):
-        raise ValueError(f"{what} factor must be a real number, got {f!r}")
-    f = float(f)
-    if not (f == f) or f in (float("inf"), float("-inf")) or f <= 0.0 or f > 1.0:
-        raise ValueError(f"{what} factor must be finite and within (0, 1], got {f!r}")
-    return f
+    return _validate_factor(f, what, low=0.0, high=1.0)
 
 
 def scale_r(text: str, nets, factor) -> str:

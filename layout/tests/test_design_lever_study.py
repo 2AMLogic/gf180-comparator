@@ -495,5 +495,13 @@ class CommittedEvidence(unittest.TestCase):
                 real_sha, real_pin, real_check
 
 
+class FactorValidation(unittest.TestCase):
+    def test_validate_factor_refuses_non_positive_finite_reals(self):
+        for bad in (True, "2", float("nan"), float("inf"), 0.0, -1.0):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                dl.validate_factor(bad)
+        self.assertEqual(dl.validate_factor(2), 2.0)
+
+
 if __name__ == "__main__":
     unittest.main()
