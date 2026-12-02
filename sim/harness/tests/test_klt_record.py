@@ -2126,6 +2126,29 @@ class ReproduceGuidance(unittest.TestCase):
     def _line(self, md):
         return next(l for l in md.splitlines() if l.startswith("- **Reproduce**"))
 
+    def test_single_supply_rail_replays_archived_requests(self):
+        bench = mk.CM_INDEX_BENCH
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            work = _cm_index_work(td, 2, "--supply-v", "3.63")
+            rc, rec, err = _ingest(td, work, bench=bench)
+            self.assertEqual(rc, 0, err)
+            line = self._line(self._md(td, rec, bench))
+            self.assertIn(f"corners/{rec['record_id']}/request-*.json", line)
+            self.assertIn(f"klt_record.py {bench} --mc-n 2 --from-report <workdir>", line)
+            self.assertNotIn("KLT_SIM_BACKEND=batch", line)
+
+    def test_full_supply_grid_regenerates_at_origin(self):
+        bench = mk.CM_INDEX_BENCH
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            work = _cm_index_work(td, 2)
+            rc, rec, err = _ingest(td, work, bench=bench)
+            self.assertEqual(rc, 0, err)
+            line = self._line(self._md(td, rec, bench))
+            self.assertIn("At the origin commit: `KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py "
+                          f"{bench} --mc-n 2`", line)
+
     def test_common_mode_writer_preserves_n_and_custom_dut(self):
         with tempfile.TemporaryDirectory() as td:
             td = Path(td)
@@ -2206,6 +2229,7 @@ class ReproduceGuidance(unittest.TestCase):
             td = Path(td)
             work = _generate(td, "--mc-n", "3", bench="comparator-offset-mc")
             b = _bundle(work)
+            del b["parameters"]["supply_v"]  # Older bundles inherit the staged manifest's rails.
             tb = htb.load(work / b["testbench"]["staged_dir"])
             r = {"rid": "RID", "ingest_sha": ORIGIN[:7], "ingest_commit_full": ORIGIN}
             line = kr.reproduce_line("comparator-offset-mc", b, r, tb)
