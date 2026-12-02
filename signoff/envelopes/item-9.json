@@ -304,7 +304,7 @@
         "role": "testbench",
         "path": "sim/harness/evidence_store.py",
         "passed": true,
-        "content_hash": "sha256:a628db2c8d4eaddf3a2aa858704f8e6ce3da6cc8322917a317a42c4d4b9e1117"
+        "content_hash": "sha256:178e9984a987c57aca88248bbb1a7efd37518a33d03545c319584b5bd79d4f62"
       },
       {
         "check": "present",
@@ -409,7 +409,7 @@
         "role": "testbench",
         "path": "sim/harness/tests/test_evidence_store.py",
         "passed": true,
-        "content_hash": "sha256:5facb7a119ef1329754031fd3e6821d0708608ebc548c59f79c70881bbd41e04"
+        "content_hash": "sha256:b869544e7170d773e65488c13136f6ef492de043a8a71e0e590c76886ab3be73"
       },
       {
         "check": "present",
