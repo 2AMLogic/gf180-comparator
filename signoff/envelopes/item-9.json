@@ -423,7 +423,7 @@
         "role": "testbench",
         "path": "sim/harness/tests/test_klt_record.py",
         "passed": true,
-        "content_hash": "sha256:fdcd75381a23a18a929a4ddadfd8dd773ef43ca66e06713a6333f1968474f07b"
+        "content_hash": "sha256:067a944fe477bbdc225d255332549df9121dfc83c3b383e7faf9a388308ddad6"
       },
       {
         "check": "present",

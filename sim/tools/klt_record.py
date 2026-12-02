@@ -2020,14 +2020,16 @@ def reproduce_line(bench: str, b: dict, r: dict, tb) -> str:
         if params.get("corner_points"):
             args += " --corner-points " + " ".join(params["corner_points"])
     cmd = f"KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py {args}"
-    try:
-        default_grid = {"corners": [c.name for c in hc.resolve_corners(list(tb.corners))],
-                        "temperatures_c": [float(t) for t in tb.temperatures_c],
-                        "supply_tolerance": tb.supply_tolerance}
-    except Exception:  # unresolvable defaults: do not claim a default command reproduces it
-        default_grid = None
     bundled = {k: params.get(k) for k in ("corners", "temperatures_c", "supply_tolerance")}
     bundled["temperatures_c"] = [float(t) for t in bundled["temperatures_c"] or []]
+    try:
+        bundled["supply_v"] = _bundled_vdds(b, tb)
+        default_grid = {"corners": [c.name for c in hc.resolve_corners(list(tb.corners))],
+                        "temperatures_c": [float(t) for t in tb.temperatures_c],
+                        "supply_tolerance": tb.supply_tolerance,
+                        "supply_v": hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance)}
+    except Exception:  # unresolvable defaults: do not claim a default command reproduces it
+        default_grid = None
     rid = r["rid"]
     out = f"- **Reproduce**: origin commit `{origin_commit}`; ingested at commit `{ingest_commit}`. "
     if default_grid is not None and bundled == default_grid:
