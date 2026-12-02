@@ -557,5 +557,32 @@ class CommittedReverseCampaign(unittest.TestCase):
             self.assertFalse(any("rev" in m["name"] for m in c["measurements"]))
 
 
+class SharedDefaultsAndPins(unittest.TestCase):
+    """#491: the PVT defaults are the harness's own, and the fragment + deck
+    preflight is shared with sibling campaigns."""
+
+    def test_pvt_defaults_are_the_harness_defaults(self):
+        hc = pm.hc
+        self.assertEqual(pm.TEMPERATURES_C, hc.DEFAULT_TEMPERATURES_C)
+        self.assertEqual(pm.VDD_NOM, hc.DEFAULT_NOMINAL_SUPPLY_V)
+        self.assertEqual(pm.SUPPLIES_V, tuple(hc.supply_points(hc.DEFAULT_NOMINAL_SUPPLY_V)))
+
+    def test_check_pins_without_grading_ignores_a_graded_bound_only(self):
+        tb = pm._load_tb()
+        tb["checks"][pm.GRADED_CHECK_ROWS[0]]["max"] = 1e9
+        with mock.patch.object(pm, "_load_tb", return_value=tb):
+            with self.assertRaises(SystemExit):
+                pm._check_pins()
+            pm._check_pins(check_grading=False)
+        tb["options"] = list(tb["options"]) + ["extra"]
+        with mock.patch.object(pm, "_load_tb", return_value=tb):
+            with self.assertRaises(SystemExit):
+                pm._check_pins(check_grading=False)
+
+    def test_check_pins_deck_pin_override(self):
+        with self.assertRaises(SystemExit):
+            pm._check_pins(check_grading=False, deck_pin="0" * 64)
+
+
 if __name__ == "__main__":
     unittest.main()

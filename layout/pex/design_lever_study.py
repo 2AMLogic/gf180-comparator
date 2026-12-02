@@ -48,7 +48,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
 import re
 import subprocess
@@ -107,12 +106,7 @@ LARGER_PAIR = (("pair-x2", "latch input pair W x2", {"pair": 2.0}, False),)
 
 
 def validate_factor(f) -> float:
-    if isinstance(f, bool) or not isinstance(f, (int, float)):
-        raise ValueError(f"W factor must be a real number, got {f!r}")
-    f = float(f)
-    if not math.isfinite(f) or f <= 0.0:
-        raise ValueError(f"W factor must be finite and positive, got {f!r}")
-    return f
+    return pa._validate_factor(f, "W")
 
 
 def _scale_card(line: str, factor: float) -> str:
