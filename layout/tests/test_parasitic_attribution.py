@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
+import hashlib
 import io
 import json
 import shutil
@@ -27,6 +29,7 @@ sys.path.insert(0, str(HERE.parent / "pex"))
 
 import design_lever_study as dl  # noqa: E402
 import parasitic_attribution as pa  # noqa: E402
+import pex_stage as stage  # noqa: E402
 
 SYN = """\
 .GLOBAL vsubs
@@ -178,7 +181,7 @@ class CommittedNetlist(unittest.TestCase):
         pa.check_bench()
 
     def test_one_trip_rule_shared_with_pex_measure(self):
-        """#483: `pa._trip_from_probe` (read by design_lever_study) IS
+        """#483: the attribution compatibility alias for the probe rule IS
         pex_measure's own rule, and `cited_vos` is that rule over the cited
         probe with the flip-less points dropped."""
         self.assertIs(pa._trip_from_probe, pa.pm._trip_from_probe)
@@ -276,8 +279,9 @@ class FixedCornerRunner(unittest.TestCase):
         self.calls = []
         self.probe_ok = True
         self.flips = {p: pa.pm.PROBE_TRAMP / 2 for p in pa.PROCESSES}
-        real, pa.submit = pa.submit, self._submit
-        self.addCleanup(setattr, pa, "submit", real)
+        patcher = mock.patch.object(stage, "submit", self._submit)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def _submit(self, vdir, tag, deck, request, backend, capacity_wait_s=None):
         self.calls.append((vdir.name, tag, deck, request))
@@ -497,28 +501,29 @@ class BudgetCommittedEvidence(unittest.TestCase):
         reported as provenance drift only."""
         stages = sorted((pa.HERE / "artifacts" / "ground-c-budget").glob("*/stage*/stage.json"))
         self.assertTrue(stages)
-        real_file_sha, real_pin, real_check = pa.file_sha, pa.TB_JSON_CONSUMED_SHA256, pa.check_bench
+        real_file_sha = stage.file_sha
         code = {(pa.HERE / "pex_measure.py").resolve(),
                 Path(pa.__file__).resolve()}
 
         def edited_file_sha(path):
             h = real_file_sha(path)
             return ("0" * 64 if h != "0" * 64 else "1" * 64) if Path(path).resolve() in code else h
-        try:
-            pa.file_sha = edited_file_sha
-            # a re-pin of tb.json's consumed fields moves the constant and
-            # tb.json together; the bench gate itself is not under test here
-            pa.TB_JSON_CONSUMED_SHA256 = "f" * 64
-            pa.check_bench = lambda: None
+
+        # A re-pin moves tb.json and its pin together. The bench pin check
+        # has separate coverage.
+        with mock.patch.object(stage, "file_sha", edited_file_sha), \
+                mock.patch.object(stage, "TB_JSON_CONSUMED_SHA256", "f" * 64), \
+                mock.patch.object(stage, "check_bench"):
             for st in stages:
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     rc = pa.cmd_budget_verify(type("A", (), {"outdir": str(st.parent)})())
                 self.assertEqual(rc, 0, f"{st.parent}:\n{out.getvalue()}")
                 self.assertIn("provenance drift", out.getvalue())
-                self.assertIn("pex_measure_py", out.getvalue())
-        finally:
-            pa.file_sha, pa.TB_JSON_CONSUMED_SHA256, pa.check_bench = \
-                real_file_sha, real_pin, real_check
+                recorded = json.loads(st.read_text())["source_sha256"]
+                for key in ("pex_measure_py", "parasitic_attribution_py", "tb_json_consumed_fields"):
+                    new = ("f" if key == "tb_json_consumed_fields" else "0") * 64
+                    self.assertIn(f"source_sha256.{key}: recorded {recorded[key]}, working tree {new}",
+                                  out.getvalue())
 
     def test_manifest_diff_still_gates_plan_and_data_inputs(self):
         st = sorted((pa.HERE / "artifacts" / "ground-c-budget").glob("*/stage*/stage.json"))[0]
@@ -602,7 +607,7 @@ class BudgetCommittedEvidence(unittest.TestCase):
 
 class ResumeAppendOnly(unittest.TestCase):
     """#366: the write/resume guard's exemption rule -- the orchestrating
-    code (the manifest's generated_by module plus the run_stage harness),
+    code (the manifest's generated_by module plus the attribution CLI),
     not a hardcoded key name. Deliberately stricter than
     is_provenance_source_key: a resume appends new measurements into a stage
     that already holds earlier ones, so the measure harness and the tb.json
@@ -642,18 +647,63 @@ class ResumeAppendOnly(unittest.TestCase):
         self.assertFalse(pa.append_only_conflict(
             self.budget, self.drifted(self.budget, "parasitic_attribution_py")))
 
-    def test_measurement_regime_drift_still_aborts(self):
-        for key in ("pex_measure_py", "tb_json_consumed_fields"):
-            self.assertTrue(pa.append_only_conflict(self.lever, self.drifted(self.lever, key)),
-                            key)
+    def test_regenerated_budget_stage_can_resume_without_rewriting_legacy_manifest(self):
+        archive_path = (pa.HERE / "artifacts/ground-c-budget/20261010-154019-b9fff0f"
+                        / "stage1-two-corner/stage.json")
+        archived = json.loads(archive_path.read_text())
+        text = pa.load_extracted()
+        plan = pa._plan_from_manifest(archived, text)
+        points = pa.budget_points("two")
+        fresh = pa.budget_manifest(text, plan, points, archived["nets"])
 
-    def test_genuinely_different_plan_still_aborts(self):
-        for mutate in (lambda m: m["variants"][0].__setitem__("dut_sha256", "0" * 64),
-                       lambda m: m["variants"][0].__setitem__("probe_deck_sha256", "0" * 64),
-                       lambda m: m["points"].pop()):
-            other = json.loads(json.dumps(self.lever))
-            mutate(other)
-            self.assertTrue(pa.append_only_conflict(self.lever, other))
+        errors, drift = pa.budget_manifest_diff(archived, fresh)
+        self.assertEqual(errors, [])
+        for key in ("pex_netlist_py", "pex_stage_py"):
+            self.assertNotIn(key, archived["source_sha256"])
+            self.assertIn(f"source_sha256.{key}: recorded None, working tree "
+                          f"{fresh['source_sha256'][key]}", drift)
+
+        # This archive predates changes to pex_measure. Isolate the module split.
+        fresh["source_sha256"]["pex_measure_py"] = archived["source_sha256"]["pex_measure_py"]
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "stage.json"
+            shutil.copyfile(archive_path, manifest)
+            with mock.patch.object(pa.pm, "_klt_identity", return_value={}), \
+                    mock.patch.object(stage, "run_budget_variant",
+                                      side_effect=lambda v, *args: {"id": v["id"], "jobs": {}}):
+                self.assertEqual(pa.run_stage(Path(tmp), fresh, plan, points, "batch", 1, 243), 0)
+            self.assertEqual(manifest.read_bytes(), archive_path.read_bytes())
+
+    def test_recorded_sibling_hashes_and_partial_pairs_block_resume(self):
+        fresh = copy.deepcopy(self.budget)
+        siblings = ("pex_netlist_py", "pex_stage_py")
+        fresh["source_sha256"].update(dict.fromkeys(siblings, "a" * 64))
+        self.assertFalse(pa.append_only_conflict(fresh, fresh))
+        self.assertTrue(pa.append_only_conflict(fresh, self.budget))
+        for key in siblings:
+            with self.subTest(key=key):
+                self.assertTrue(pa.append_only_conflict(fresh, self.drifted(fresh, key)))
+                partial = copy.deepcopy(fresh)
+                del partial["source_sha256"][key]
+                for old, new in ((partial, fresh), (fresh, partial), (partial, partial),
+                                 (self.budget, partial)):
+                    self.assertTrue(pa.append_only_conflict(old, new))
+
+    def test_measurement_or_plan_change_blocks_resume_for_each_shape(self):
+        fresh = copy.deepcopy(self.budget)
+        fresh["source_sha256"].update(pex_netlist_py="a" * 64, pex_stage_py="b" * 64)
+        for old in (self.budget, fresh):
+            for key in ("pex_measure_py", "tb_json_consumed_fields"):
+                with self.subTest(legacy=old is self.budget, key=key):
+                    self.assertTrue(pa.append_only_conflict(old, self.drifted(fresh, key)))
+            for key in ("dut_sha256", "probe_deck_sha256"):
+                other = copy.deepcopy(fresh)
+                other["variants"][0][key] = "0" * 64
+                with self.subTest(legacy=old is self.budget, key=key):
+                    self.assertTrue(pa.append_only_conflict(old, other))
+            other = copy.deepcopy(fresh)
+            other["points"].pop()
+            self.assertTrue(pa.append_only_conflict(old, other))
 
     def test_identical_manifest_is_not_a_conflict(self):
         for man in (self.lever, self.budget, self.combo):
@@ -686,19 +736,21 @@ class ManifestKeySets(unittest.TestCase):
     def test_core_helper_and_each_builder_emit_the_pinned_key_sets(self):
         core = {"extracted_dut", "schematic_dut", "cited_report",
                 "tb_json_consumed_fields", "pex_measure_py",
-                "parasitic_attribution_py"}
-        self.assertEqual(set(pa.common_source_sha256("")), core)
-        self.assertEqual(
-            set(pa.budget_manifest("", [], [], ("a",))["source_sha256"]),
-            core | {"attribution_json_229"})
-        self.assertEqual(
-            set(pa.combo_manifest(SYN, [], [], "grid")["source_sha256"]),
-            core | {"attribution_json_229", "ground_c_budget_243_readme"})
-        self.assertEqual(
-            set(dl.manifest(SYN, [], [])["source_sha256"]),
-            core | {"design_lever_study_py"})
+                "parasitic_attribution_py", "pex_netlist_py", "pex_stage_py"}
+        common = pa.common_source_sha256(SYN)
+        self.assertEqual(set(common), core)
+        for manifest, extra_keys in (
+            (pa.budget_manifest(SYN, [], [], ("a",)), {"attribution_json_229"}),
+            (pa.combo_manifest(SYN, [], [], "grid"), {"attribution_json_229", "ground_c_budget_243_readme"}),
+            (dl.manifest(SYN, [], []), {"design_lever_study_py"}),
+            (dl.manifest(SYN, [], [], combined=True), {"design_lever_study_py"}),
+        ):
+            with self.subTest(command=manifest["generated_by"]):
+                sources = manifest["source_sha256"]
+                self.assertEqual(set(sources), core | extra_keys)
+                self.assertEqual({key: sources[key] for key in core}, common)
 
-    def test_core_helper_values_match_the_hands_typed_expressions(self):
+    def test_common_hashes_match_the_source_files_and_bench_pin(self):
         common = pa.common_source_sha256(pa.load_extracted())
         self.assertEqual(common["extracted_dut"], pa.sha(pa.load_extracted()))
         self.assertEqual(common["schematic_dut"], pa.file_sha(pa.SCHEMATIC_DUT))
@@ -707,6 +759,32 @@ class ManifestKeySets(unittest.TestCase):
         self.assertEqual(common["pex_measure_py"], pa.file_sha(pa.HERE / "pex_measure.py"))
         self.assertEqual(common["parasitic_attribution_py"],
                          pa.file_sha(pa.HERE / "parasitic_attribution.py"))
+
+        for module in ("pex_netlist", "pex_stage"):
+            self.assertEqual(common[module + "_py"],
+                             hashlib.sha256((pa.HERE / (module + ".py")).read_bytes()).hexdigest())
+
+    def test_changing_one_sibling_changes_only_its_hash(self):
+        def manifest():
+            return pa.budget_manifest("", [], [], pa.BUDGET_NETS)
+
+        original = manifest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for module in ("pex_measure", "parasitic_attribution", "pex_netlist", "pex_stage"):
+                shutil.copy(pa.HERE / (module + ".py"), root)
+            with mock.patch.object(stage, "HERE", root):
+                self.assertEqual(manifest(), original)
+                for module in ("pex_netlist", "pex_stage"):
+                    with self.subTest(module=module):
+                        path = root / (module + ".py")
+                        source = path.read_bytes()
+                        edited = source + b"\n# source edit\n"
+                        path.write_bytes(edited)
+                        expected = copy.deepcopy(original)
+                        expected["source_sha256"][module + "_py"] = hashlib.sha256(edited).hexdigest()
+                        self.assertEqual(manifest(), expected)
+                        path.write_bytes(source)
 
 
 class ComboScaling(unittest.TestCase):
@@ -879,7 +957,7 @@ class SharedPexMeasureHelpers(unittest.TestCase):
 
     def test_check_bench_honours_a_patched_pin(self):
         pa.check_bench()
-        with mock.patch.object(pa, "TB_JSON_CONSUMED_SHA256", "0" * 64):
+        with mock.patch.object(stage, "TB_JSON_CONSUMED_SHA256", "0" * 64):
             with self.assertRaises(SystemExit):
                 pa.check_bench()
 
@@ -905,7 +983,7 @@ class FixedCornerRunLog(unittest.TestCase):
         fail = {"tag": "probe", "ok": False, "rc": 3, "stderr": "boom", "attempts": 1}
         args = argparse.Namespace(only=["ctrl"], corner=None, backend="batch", jobs=1,
                                   outdir=str(tmp))
-        with mock.patch.object(pa, "submit", return_value=fail), \
+        with mock.patch.object(stage, "submit", return_value=fail), \
                 mock.patch.object(pa.pm, "_klt_identity", return_value={}), \
                 contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(pa.cmd_run(args), 1)

@@ -27,7 +27,9 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "pex"))
 
 import design_lever_study as dl  # noqa: E402
-import parasitic_attribution as pa  # noqa: E402
+import pex_measure as pm  # noqa: E402
+import pex_netlist as netlist  # noqa: E402
+import pex_stage as stage  # noqa: E402
 
 SYN = """\
 .SUBCKT COMPARATOR a vss
@@ -71,7 +73,7 @@ class Transform(unittest.TestCase):
 class Plan(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.text = pa.load_extracted()
+        cls.text = stage.load_extracted()
         cls.plan = dl.lever_variants(cls.text)
 
     def test_devices_exist_with_expected_roles(self):
@@ -91,9 +93,9 @@ class Plan(unittest.TestCase):
             self.assertEqual(changed, set(v["factors"]), v["id"])
 
     def test_budget_within_declared_cap(self):
-        self.assertEqual(dl.check_budget(self.plan, pa.budget_points("two")), 23)
+        self.assertEqual(dl.check_budget(self.plan, stage.budget_points("two")), 23)
         with self.assertRaises(ValueError):
-            dl.check_budget(self.plan + self.plan[:1], pa.budget_points("two"))
+            dl.check_budget(self.plan + self.plan[:1], stage.budget_points("two"))
 
     def test_duplicate_ids_refused(self):
         with self.assertRaises(ValueError):
@@ -102,10 +104,10 @@ class Plan(unittest.TestCase):
 
 class CombinedStudy(unittest.TestCase):
     def test_global_rc_and_pair_tail_edits_commute(self):
-        text = pa.load_extracted()
+        text = stage.load_extracted()
         self.assertIs(dl.combined_transform(text, {}, 1, 1), text)
         factors = dl.lever_factors({"pair": 1.5, "tail": 1.5})
-        scaled = pa.scale_cg_r(text, 0.25, 0.5)
+        scaled = netlist.scale_cg_r(text, 0.25, 0.5)
         self.assertEqual(dl.combined_transform(text, factors, 0.25, 0.5),
                          dl.scale_devices(scaled, factors))
         self.assertNotEqual(text, scaled)
@@ -118,14 +120,14 @@ class CombinedStudy(unittest.TestCase):
                         dl.combined_transform(SYN, factors, fc, fr)
 
     def test_cap_checked_before_any_submission(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(pa, "run_stage") as submit:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(stage, "run_stage") as submit:
             with patch.object(dl, "COMBINED_REQUEST_CAP", 322):
                 with self.assertRaisesRegex(ValueError, "323.*cap 322"):
                     dl.main(["combined-run", str(Path(tmp) / "study")])
             submit.assert_not_called()
 
     def test_control_refusal_stops_before_grid(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(pa, "run_stage", return_value=1) as submit:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(stage, "run_stage", return_value=1) as submit:
             root = Path(tmp) / "study"
             self.assertEqual(dl.main(["combined-run", str(root)]), 1)
             self.assertEqual(submit.call_count, 1)
@@ -138,9 +140,9 @@ class CombinedStudy(unittest.TestCase):
     def test_conditional_followups(self):
         # Exercise the dispatch decisions using real report shapes and
         # synthetic delays. These values are never campaign evidence.
-        two = pa.budget_points("two")
+        two = stage.budget_points("two")
         ref = next((dl.HERE / "artifacts/design-levers").glob("*/stage.json")).parent
-        control = {v: pa._budget_values(ref / v, two) for v in ("ctrl", "sch")}
+        control = {v: stage.stage_values(ref / v, two) for v in ("ctrl", "sch")}
         for winner, expected in (("primary", ["controls", "primary", "remaining-five"]),
                                  ("larger-pair", ["controls", "primary", "larger-pair", "remaining-five"]),
                                  (None, ["controls", "primary", "larger-pair"])):
@@ -178,10 +180,10 @@ class CombinedReportValidation(unittest.TestCase):
     """Replay the DR-0007 reports through the combined study's report reader."""
 
     archive = dl.HERE / "artifacts/design-levers/20261017-192854-fa963e7"
-    text = pa.load_extracted()
-    points = pa.budget_points("two")
+    text = stage.load_extracted()
+    points = stage.budget_points("two")
 
-    def replay(self, variant, tag, change, stage="primary"):
+    def replay(self, variant, tag, change, stage_name="primary"):
         def restore(directory, *args, **kwargs):
             dest = directory / variant["id"]
             shutil.copytree(self.archive / variant["id"], dest)
@@ -191,14 +193,14 @@ class CombinedReportValidation(unittest.TestCase):
             path.write_text(json.dumps(report))
             return 0
 
-        with tempfile.TemporaryDirectory() as tmp, patch.object(pa, "run_stage", restore):
-            return dl.combined_stage(Path(tmp), stage, self.text, [variant], self.points, 1)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(stage, "run_stage", restore):
+            return dl.combined_stage(Path(tmp), stage_name, self.text, [variant], self.points, 1)
 
     def test_control_and_candidate_require_a_sane_low_to_high_decision(self):
         ctrl = dl.controls(self.text)[0]
         pair = next(v for v in dl.lever_variants(self.text) if v["id"] == "pair-x1.5")
         pt = self.points[0]
-        tag = f"ladder-{pa.pid(pt)}"
+        tag = f"ladder-{stage.pid(pt)}"
         for field, bad, diagnostic, bound in (("da_first", 1.0, "dout_od50_first 1", "0.1"),
                                               ("da_end", 0.0, "dout_od50_end 0", "0.9"),
                                               ("td_a", 0.5e-12, "td_od50_ns 0.0005", "0.001"),
@@ -219,7 +221,7 @@ class CombinedReportValidation(unittest.TestCase):
                 cell = dl.combined_corner_cell(row, None)
                 self.assertFalse(cell["decision_ok"])
                 self.assertFalse(cell["meets_1p5ns"])
-                self.assertFalse(pa._ok(cell))
+                self.assertFalse(stage.cell_ok(cell))
                 self.assertEqual(len(cell["decision_failures"]), 1)
                 self.assertRegex(cell["decision_failures"][0], f"{diagnostic}.*{bound}")
 
@@ -233,11 +235,11 @@ class CombinedReportValidation(unittest.TestCase):
 
             with self.subTest(delay=delay):
                 pt = self.points[0]
-                row = self.replay(ctrl, f"ladder-{pa.pid(pt)}", change)["ctrl"][pt]
-                self.assertEqual(pa._corner_cell(row, None, {})["meets_1p5ns"], delay <= 1.5e-9)
+                row = self.replay(ctrl, f"ladder-{stage.pid(pt)}", change)["ctrl"][pt]
+                self.assertEqual(stage.corner_cell(row, None, {})["meets_1p5ns"], delay <= 1.5e-9)
 
     def test_every_requested_supply_is_checked(self):
-        tag = f"ladder-{pa.pid(self.points[0])}"
+        tag = f"ladder-{stage.pid(self.points[0])}"
         for variant in dl.controls(self.text):
             for supplies in ({"vsup": 2.97, "vsupa": 3.63}, {"vsup": 2.97}):
                 with self.subTest(variant=variant["id"], supplies=supplies):
@@ -247,8 +249,8 @@ class CombinedReportValidation(unittest.TestCase):
     def test_failed_execution_or_required_measurement_rejects_numeric_values(self):
         ctrl = dl.controls(self.text)[0]
         p, t, v = self.points[0]
-        for tag, names in ((pa._probe_tag(t, v), ("t_flip",)),
-                           (f"ladder-{pa.pid((p, t, v))}", ("td_a", "da_first", "da_end"))):
+        for tag, names in ((stage.probe_tag(t, v), ("t_flip",)),
+                           (f"ladder-{stage.pid((p, t, v))}", ("td_a", "da_first", "da_end"))):
             for field in ("report", "corner", *names):
                 def change(report):
                     corner = report["corners"][-1]
@@ -266,12 +268,12 @@ class CombinedReportValidation(unittest.TestCase):
     def test_failed_offset_probe_stops_before_ladder_dispatch(self):
         ctrl = dl.controls(self.text)[0]
         _, t, v = self.points[0]
-        tag = pa._probe_tag(t, v)
+        tag = stage.probe_tag(t, v)
         path = self.archive / "ctrl" / f"{tag}.report.json"
         for change, diagnostic in (({"status": "error"}, "t_flip status 'error'"),
                                    ({"value": 0.0}, "probe span"),
-                                   ({"value": pa.pm.PROBE_TRAMP}, "probe span"),
-                                   ({"value": 1.1 * pa.pm.PROBE_TRAMP}, "probe span")):
+                                   ({"value": pm.PROBE_TRAMP}, "probe span"),
+                                   ({"value": 1.1 * pm.PROBE_TRAMP}, "probe span")):
             report = json.loads(path.read_text())
             report["corners"][-1]["measurements"][0].update(change)
 
@@ -280,8 +282,8 @@ class CombinedReportValidation(unittest.TestCase):
                 return {"ok": True, "report": report}
 
             with self.subTest(change=change), tempfile.TemporaryDirectory() as tmp, \
-                    patch.object(pa.pm, "_klt_identity", return_value={}), \
-                    patch.object(pa, "submit", side_effect=submit_probe) as submit:
+                    patch.object(pm, "_klt_identity", return_value={}), \
+                    patch.object(stage, "submit", side_effect=submit_probe) as submit:
                 root = Path(tmp)
                 with self.assertRaisesRegex(ValueError, "controls: fleet reports incomplete"):
                     dl.combined_stage(root, "controls", self.text, [ctrl], self.points, 1)
@@ -292,10 +294,10 @@ class CombinedReportValidation(unittest.TestCase):
     def test_archived_candidate_with_clamped_probe_cannot_qualify(self):
         pair = next(v for v in dl.lever_variants(self.text) if v["id"] == "pair-x1.5")
         _, t, v = self.points[0]
-        tag = pa._probe_tag(t, v)
+        tag = stage.probe_tag(t, v)
 
         def clamp(report):
-            report["corners"][-1]["measurements"][0]["value"] = pa.pm.PROBE_TRAMP
+            report["corners"][-1]["measurements"][0]["value"] = pm.PROBE_TRAMP
 
         with self.assertRaisesRegex(ValueError, f"primary/pair-x1.5/{tag}.*probe span"):
             self.replay(pair, tag, clamp)
@@ -330,7 +332,7 @@ class CombinedReportValidation(unittest.TestCase):
                 archive = dl.HERE / "artifacts/measure" / side / f"{source}.report.json"
                 template = json.loads(archive.read_text())
                 template["corners"] = [c for c in template["corners"]
-                                       if pa.pm._point_key(c) in points]
+                                       if pm._point_key(c) in points]
                 if not probe and vdir.name in (pair["id"], tail["id"], pair2["id"]):
                     corner, = template["corners"]
                     measurements = {m["name"]: m for m in corner["measurements"]}
@@ -340,10 +342,10 @@ class CombinedReportValidation(unittest.TestCase):
                         measurements["td_a"]["value"] = 1.45e-9
                     else:
                         measurements["td_a"]["value"] = 1.35e-9
-                    if vdir.name == tail["id"] and pa.pm._point_key(corner) == bad_point:
+                    if vdir.name == tail["id"] and pm._point_key(corner) == bad_point:
                         measurements["td_a"]["value"] = bad_td
                         measurements["da_end"]["value"] = 0.0
-                template["environment"]["netlist_sha256"] = pa.sha(deck)
+                template["environment"]["netlist_sha256"] = stage.sha(deck)
                 (vdir / f"{tag}.request.json").write_text(json.dumps(request))
                 (vdir / f"{tag}.report.json").write_text(json.dumps(template))
                 return {"ok": True, "report": template}
@@ -353,8 +355,8 @@ class CombinedReportValidation(unittest.TestCase):
 
             winner = expected_seven[0]
             with self.subTest(bad_point=bad_point, pair_td=pair_td), tempfile.TemporaryDirectory() as tmp, \
-                    patch.object(pa, "submit", submit), \
-                    patch.object(pa.pm, "_klt_identity", return_value={}), \
+                    patch.object(stage, "submit", submit), \
+                    patch.object(pm, "_klt_identity", return_value={}), \
                     patch.object(dl, "combined_grid", side_effect=small_grid), \
                     patch.object(dl, "kickback_stage", return_value={"status": "recorded"}) as kick:
                 root = Path(tmp) / "study"
@@ -365,8 +367,8 @@ class CombinedReportValidation(unittest.TestCase):
                 self.assertEqual(result["two_corner_passes"], expected_two)
                 self.assertEqual(result["seven_corner_passes"], expected_seven)
                 self.assertEqual(len(result["variants"][winner]), 7)
-                self.assertTrue(all(pa._ok(c) for c in result["variants"][winner].values()))
-                bad_cell = result["variants"][tail["id"]][pa.pid(bad_point)]
+                self.assertTrue(all(stage.cell_ok(c) for c in result["variants"][winner].values()))
+                bad_cell = result["variants"][tail["id"]][stage.pid(bad_point)]
                 self.assertFalse(bad_cell["decision_ok"])
                 self.assertFalse(bad_cell["meets_1p5ns"])
                 self.assertEqual(bad_cell["dout_od50_end"], 0.0)
@@ -400,7 +402,7 @@ class KickbackReportValidation(unittest.TestCase):
         }
 
     def test_report_and_ingredient_status_gate_each_phase(self):
-        variant = dl.controls(pa.load_extracted())[0]
+        variant = dl.controls(stage.load_extracted())[0]
         for phase, field in (("probe", "report"), ("probe", "corner"), ("probe", "t_flip"),
                              ("main", "report"), ("main", "corner"), ("main", "ad_pos"),
                              ("main", "dc_end"), (None, None)):
@@ -434,7 +436,7 @@ class KickbackReportValidation(unittest.TestCase):
                             dl.kickback_stage(root, variant)
                     else:
                         result = dl.kickback_stage(root, variant)
-                        self.assertEqual(set(result["corners"]), set(pa.CORNER_IDS.values()))
+                        self.assertEqual(set(result["corners"]), set(stage.CORNER_IDS.values()))
                         for corner in result["corners"].values():
                             self.assertAlmostEqual(corner["kick_1k_peak_mv"], 12.0)
                             self.assertAlmostEqual(corner["dut_vos_v"], -0.004)
@@ -461,12 +463,12 @@ class CommittedEvidence(unittest.TestCase):
             self.assertEqual(rc, 0, f"{st.parent}:\n{out.getvalue()}")
 
     def test_source_edit_alone_cannot_break_committed_verification(self):
-        """#249 for this study (#358): perturbing what `pa.file_sha` returns
-        for the three Python sources a lever stage records -- including
+        """#249 for this study (#358): perturbing what `stage.file_sha` returns
+        for the Python sources run by the archived lever stage -- including
         `design_lever_study.py`, which no allowlist names -- plus the tb.json
         pin must be reported as provenance drift, never fail `verify`."""
         stages = self.stages()
-        real_sha, real_pin, real_check = pa.file_sha, pa.TB_JSON_CONSUMED_SHA256, pa.check_bench
+        real_sha = stage.file_sha
         code = {(dl.HERE / "pex_measure.py").resolve(),
                 (dl.HERE / "parasitic_attribution.py").resolve(),
                 Path(dl.__file__).resolve()}
@@ -475,24 +477,21 @@ class CommittedEvidence(unittest.TestCase):
             h = real_sha(path)
             return ("0" * 64 if h != "0" * 64 else "1" * 64) if Path(path).resolve() in code else h
 
-        try:
-            pa.file_sha = edited_file_sha
-            # a re-pin of tb.json's consumed fields moves the constant and
-            # tb.json together; the bench gate itself is not under test here
-            pa.TB_JSON_CONSUMED_SHA256 = "f" * 64
-            pa.check_bench = lambda: None
+        with patch.object(stage, "file_sha", edited_file_sha), \
+                patch.object(stage, "TB_JSON_CONSUMED_SHA256", "f" * 64), \
+                patch.object(stage, "check_bench"):
             for st in stages:
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     rc = dl.main(["verify", str(st.parent)])
                 text = out.getvalue()
                 self.assertEqual(rc, 0, f"{st.parent}:\n{text}")
                 self.assertIn("provenance drift", text)
+                recorded = json.loads(st.read_text())["source_sha256"]
                 for key in ("design_lever_study_py", "parasitic_attribution_py",
                             "pex_measure_py", "tb_json_consumed_fields"):
-                    self.assertIn(key, text, f"{st.parent}: {key}")
-        finally:
-            pa.file_sha, pa.TB_JSON_CONSUMED_SHA256, pa.check_bench = \
-                real_sha, real_pin, real_check
+                    new = ("f" if key == "tb_json_consumed_fields" else "0") * 64
+                    self.assertIn(f"source_sha256.{key}: recorded {recorded[key]}, working tree {new}",
+                                  text)
 
 
 class FactorValidation(unittest.TestCase):
