@@ -51,6 +51,7 @@ class FakeBroker:
 
     def __init__(self, objects, serve_override=None, key_override=None, refuse=None):
         self.objects = objects
+        self.get_paths = []
         fake = self
 
         class H(http.server.BaseHTTPRequestHandler):
@@ -79,6 +80,7 @@ class FakeBroker:
                                         "url": f"{fake.base}/obj/{sha}?X-Sig=secret"})
 
             def do_GET(self):
+                fake.get_paths.append(self.path)
                 sha = self.path.split("/obj/")[1].split("?")[0]
                 data = (serve_override or {}).get(sha, fake.objects.get(sha))
                 self._send(200, raw=data)
@@ -129,6 +131,10 @@ class Verify(unittest.TestCase):
         self.assertEqual(rc, 0, err)
         self.assertIn("2 stored object(s) fetched and re-hashed", out)
         self.assertNotIn("X-Sig", out + err)  # presigned URL never printed
+        self.assertEqual(
+            broker.get_paths,
+            [f"/obj/{self.sha_a}?X-Sig=secret", f"/obj/{self.sha_b}?X-Sig=secret"],
+        )
 
     def test_hash_mismatch(self):
         broker = FakeBroker({self.sha_a: self.a}, serve_override={self.sha_a: b"tampered\n"})
@@ -183,6 +189,16 @@ class Verify(unittest.TestCase):
         rc, _, err = self.run_verify(broker, self.manifest(bad))
         self.assertEqual(rc, 1)
         self.assertIn("unknown field", err)
+
+    def test_broker_url_with_query_or_fragment_refused(self):
+        for bad in ("http://127.0.0.1:1?token=secret", "http://127.0.0.1:1#myfragtoken"):
+            with self.subTest(bad=bad):
+                rc, _, err = self.run_verify(None, self.manifest(entry(self.a)),
+                                             env={chk.ENV_BROKER: bad})
+                self.assertEqual(rc, 2)
+                self.assertIn("query or fragment", err)
+                self.assertNotIn("secret", err)
+                self.assertNotIn("myfragtoken", err)
 
 
 class Schema(unittest.TestCase):
@@ -315,6 +331,18 @@ class RepoManifests(unittest.TestCase):
         with contextlib.redirect_stdout(out):
             rc = chk.main(["check", "--repo", str(ROOT), "--tree", "HEAD"])
         self.assertEqual(rc, 0)
+
+    def test_shares_validator_and_broker_with_evidence_store(self):
+        sys.path.insert(0, str(ROOT / "sim"))
+        from harness import evidence_store as es
+
+        for name in ("ENV_BROKER", "SCHEMA_VERSION", "KIND", "REQUIRED",
+                     "OPTIONAL", "PRODUCER_FIELDS", "SHA256_RE", "URI_RE",
+                     "REPO_RE", "uri_key", "repo_from_key", "canonical_name",
+                     "entry_problems", "manifest_problems"):
+            self.assertIs(getattr(chk, name), getattr(es, name), name)
+        self.assertEqual(chk.MANIFEST_DIR, f"{es.MANIFEST_DIR.as_posix()}/")
+        self.assertTrue(issubclass(chk.Broker, es.Broker))
 
 
 if __name__ == "__main__":

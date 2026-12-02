@@ -40,6 +40,7 @@ import hashlib
 import http.client
 import json
 import os
+import posixpath
 import re
 import shutil
 import subprocess
@@ -58,10 +59,18 @@ KLT_ARTIFACT_MIN_COMMIT = "7e3561f932145870b6fad917b487b468be12f3c3"
 PROBE_TIMEOUT_S = 30
 PUT_TIMEOUT_S = 900
 
-_SHA_RE = re.compile(r"^[0-9a-f]{64}$")
-#: Same grammar as ``klayout_tools.artifact_store``: ``artifact:<key>``, no
-#: other scheme.
-_URI_RE = re.compile(r"^artifact:([^/\s]\S*)$")
+SCHEMA_VERSION = 1
+KIND = "evidence"
+REQUIRED = ("sha256", "size", "kind", "producer", "uri")
+OPTIONAL = ("name", "media_type")
+PRODUCER_FIELDS = ("tool", "version", "loom.repo", "commit")
+
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+#: The manifest ``uri`` is a logical name only the broker resolves,
+#: ``artifact:<key>`` (operator ruling H1, 2AMLogic/2am#5553; klayout-tools
+#: ``7e3561f``). It names no storage location; any other scheme is refused.
+URI_RE = re.compile(r"^artifact:([^/\s]\S*)$")
+REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 #: An unroutable broker for the scheme probe: a klt that gets as far as the
 #: network has already accepted the probe's legacy-scheme uri, i.e. is too old.
 _PROBE_BROKER = "http://127.0.0.1:9"
@@ -95,6 +104,168 @@ def sha256_file(path: Path) -> tuple[str, int]:
 
 
 # --------------------------------------------------------------------------
+# Manifest schema (mirrors klayout_tools.artifact_store.entry_problems, plus
+# this repo's own rules: evidence kind only, a canonical sim/ name, unique
+# names, and a uri key that names the producer's repo)
+# --------------------------------------------------------------------------
+
+
+def uri_key(uri: str) -> str | None:
+    """The broker key of an ``artifact:<key>`` uri, else ``None``."""
+    m = URI_RE.match(uri) if isinstance(uri, str) else None
+    return m.group(1) if m else None
+
+
+def repo_from_key(key: str) -> str | None:
+    """``owner/name`` from an ``evidence/<owner>__<name>/...`` key."""
+    parts = key.split("/")
+    if len(parts) < 3 or parts[0] != "evidence" or parts[1].count("__") != 1:
+        return None
+    return parts[1].replace("__", "/")
+
+
+def canonical_name(name) -> bool:
+    return (isinstance(name, str) and name.startswith("sim/")
+            and "\\" not in name and "\0" not in name
+            and posixpath.normpath(name) == name
+            and not {"", ".", ".."} & set(name.split("/")))
+
+
+def entry_problems(entry) -> list[str]:
+    if not isinstance(entry, dict):
+        return ["entry is not an object"]
+    problems = []
+    missing = [f for f in REQUIRED if f not in entry]
+    extra = sorted(set(entry) - set(REQUIRED) - set(OPTIONAL))
+    if missing:
+        problems.append(f"missing {', '.join(missing)}")
+    if extra:
+        problems.append(f"unknown field(s) {', '.join(extra)}")
+    sha = entry.get("sha256")
+    if not isinstance(sha, str) or not SHA256_RE.match(sha):
+        problems.append("sha256 must be 64 lowercase hex digits")
+    size = entry.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 1:
+        problems.append("size must be a positive integer")
+    if entry.get("kind") != KIND:
+        problems.append(f"kind must be {KIND!r}")
+    producer = entry.get("producer")
+    if not isinstance(producer, dict) or set(producer) != set(PRODUCER_FIELDS):
+        problems.append(f"producer must carry exactly {', '.join(PRODUCER_FIELDS)}")
+    else:
+        for f in ("tool", "version", "loom.repo"):
+            if not isinstance(producer.get(f), str) or not producer[f]:
+                problems.append(f"producer.{f} must be a non-empty string")
+        if producer.get("commit") is not None and not isinstance(producer["commit"], str):
+            problems.append("producer.commit must be a string or null")
+    key = uri_key(entry.get("uri"))
+    if key is None:
+        problems.append("uri must be artifact:<key> (no other scheme)")
+    else:
+        if key.rsplit("/", 1)[-1] != sha:
+            problems.append("uri key does not end in the entry's sha256")
+        key_repo = repo_from_key(key)
+        if key_repo is None:
+            problems.append("uri key is not evidence/<owner>__<name>/...")
+        elif isinstance(producer, dict) and producer.get("loom.repo") not in (None, key_repo):
+            problems.append("uri key names a different repo than producer.loom.repo")
+    if "name" not in entry:
+        problems.append("name is required here (the logical sim/ path of the bytes)")
+    elif not canonical_name(entry["name"]):
+        problems.append("name must be a canonical relative sim/... path")
+    if "media_type" in entry and not isinstance(entry["media_type"], str):
+        problems.append("media_type must be a string")
+    return problems
+
+
+def manifest_problems(manifest) -> list[str]:
+    if not isinstance(manifest, dict) or set(manifest) != {"schema_version", "entries"} \
+            or manifest.get("schema_version") != SCHEMA_VERSION \
+            or not isinstance(manifest.get("entries"), list):
+        return [f"not {{schema_version: {SCHEMA_VERSION}, entries: [...]}}"]
+    if not manifest["entries"]:
+        return ["has no entries"]
+    problems = []
+    seen = set()
+    for i, entry in enumerate(manifest["entries"]):
+        for p in entry_problems(entry):
+            problems.append(f"entry {i}: {p}")
+        name = entry.get("name") if isinstance(entry, dict) else None
+        if isinstance(name, str):
+            if name in seen:
+                problems.append(f"entry {i}: duplicate name {name!r}")
+            seen.add(name)
+    return problems
+
+
+# --------------------------------------------------------------------------
+# HTTP broker transport (shared with scripts/check_artifact_manifests.py)
+# --------------------------------------------------------------------------
+
+
+def parse_http_url(url: str, what: str, *, allow_query: bool = False,
+                   error_cls: type[Exception] = StoreError):
+    """Validate a plain ``http(s)`` URL without credentials (and, unless
+    ``allow_query`` is set, without a query or fragment). Never echoes the
+    URL: a presigned URL is a bearer credential."""
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname \
+            or parts.username is not None or parts.password is not None:
+        noun = "URL" if allow_query else "base URL"
+        raise error_cls(f"{what} is not a plain http(s) {noun}")
+    if not allow_query and (parts.query or parts.fragment):
+        raise error_cls(
+            f"{what} must not carry a query or fragment (is not a plain http(s) base URL)"
+        )
+    return parts
+
+
+def open_http_connection(parts, timeout: float) -> http.client.HTTPConnection:
+    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
+    return cls(parts.netloc, timeout=timeout)
+
+
+class Broker:
+    """``POST <base>/v1/<op>`` with a JSON body. Holds no credential: the
+    broker identifies callers by network identity."""
+
+    def __init__(self, base: str, *, timeout: float = PROBE_TIMEOUT_S,
+                 max_body: int = 64 << 10,
+                 error_cls: type[Exception] = StoreError,
+                 unreachable_detail: str = ""):
+        self.parts = parse_http_url(base, f"${ENV_BROKER}", allow_query=False,
+                                    error_cls=error_cls)
+        self.timeout = timeout
+        self.max_body = max_body
+        self.error_cls = error_cls
+        self.unreachable_detail = unreachable_detail
+
+    def call(self, op: str, body: dict) -> tuple[int, dict]:
+        conn = open_http_connection(self.parts, self.timeout)
+        try:
+            conn.request("POST", self.parts.path.rstrip("/") + "/v1/" + op,
+                         body=json.dumps(body).encode(),
+                         headers={"Content-Type": "application/json",
+                                  "Accept": "application/json"})
+            resp = conn.getresponse()
+            status, raw = resp.status, resp.read(self.max_body)
+        except (OSError, http.client.HTTPException) as exc:
+            suffix = f"; {self.unreachable_detail}" if self.unreachable_detail else ""
+            raise self.error_cls(
+                f"artifact broker unreachable ({type(exc).__name__}){suffix}"
+            ) from None
+        finally:
+            conn.close()
+        try:
+            payload = json.loads(raw)
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            payload = {}
+        return status, payload
+
+
+# --------------------------------------------------------------------------
 # Preflight: refuse to start an evidence-writing run that could not be stored
 # --------------------------------------------------------------------------
 
@@ -119,32 +290,11 @@ def probe_broker(base: str, repo: str, timeout: float = PROBE_TIMEOUT_S) -> None
     """One ``stat`` of the empty digest: proves the broker is reachable and
     admits this caller for ``repo`` before any simulation time is spent. A
     ``200`` (present or not) or ``404`` passes; anything else raises."""
-    parts = urlsplit(base)
-    if parts.scheme not in ("http", "https") or not parts.hostname \
-            or parts.username is not None or parts.password is not None \
-            or parts.query or parts.fragment:
-        raise StoreError(f"${ENV_BROKER} is not a plain http(s) base URL")
-    cls = http.client.HTTPSConnection if parts.scheme == "https" else http.client.HTTPConnection
-    conn = cls(parts.netloc, timeout=timeout)
-    body = {"kind": "evidence", "repo": repo, "sha256": _EMPTY_SHA256}
-    try:
-        conn.request("POST", parts.path.rstrip("/") + "/v1/stat",
-                     body=json.dumps(body).encode(),
-                     headers={"Content-Type": "application/json",
-                              "Accept": "application/json"})
-        resp = conn.getresponse()
-        status, raw = resp.status, resp.read(64 << 10)
-    except (OSError, http.client.HTTPException) as exc:
-        raise StoreError(f"artifact broker unreachable ({type(exc).__name__})") from None
-    finally:
-        conn.close()
+    status, payload = Broker(base, timeout=timeout, max_body=64 << 10).call(
+        "stat", {"kind": KIND, "repo": repo, "sha256": _EMPTY_SHA256})
     if status in (200, 404):
         return
-    try:
-        payload = json.loads(raw)
-    except ValueError:
-        payload = {}
-    err = payload.get("error") if isinstance(payload, dict) else None
+    err = payload.get("error")
     raise StoreError(f"artifact broker refused this caller (HTTP {status}"
                      f"{': ' + err if isinstance(err, str) else ''})")
 
@@ -238,24 +388,6 @@ def _klt_error(stderr: str) -> str:
         return lines[-1][:300] if lines else "no diagnostic"
 
 
-def _entry_problem(entry) -> str | None:
-    if not isinstance(entry, dict):
-        return "entry is not an object"
-    if not (isinstance(entry.get("sha256"), str) and _SHA_RE.match(entry["sha256"])):
-        return "bad sha256"
-    if entry.get("kind") != "evidence":
-        return "kind is not evidence"
-    uri = entry.get("uri")
-    m = _URI_RE.match(uri) if isinstance(uri, str) else None
-    if m is None:
-        return "uri is not artifact:<key> (klt older than klayout-tools 7e3561f?)"
-    if m.group(1).rsplit("/", 1)[-1] != entry["sha256"]:
-        return "uri key does not name the sha256"
-    if not isinstance(entry.get("producer"), dict):
-        return "no producer"
-    return None
-
-
 def put_files(files: list[tuple[Path, str]], repo_root: Path, *,
               klt: str = "klt", run=subprocess.run) -> tuple[dict, list[str]]:
     """Store every ``(path, name)`` and return ``(manifest, empty_names)``.
@@ -297,15 +429,13 @@ def put_files(files: list[tuple[Path, str]], repo_root: Path, *,
                 manifest = json.load(fh)
         except (OSError, ValueError) as exc:
             raise StoreError(f"klt wrote no readable manifest: {exc}") from None
-    entries = manifest.get("entries") if isinstance(manifest, dict) else None
-    if not isinstance(entries, list) or manifest.get("schema_version") != 1:
-        raise StoreError("klt manifest is not {schema_version: 1, entries: [...]}")
-    by_name = {}
-    for e in entries:
-        problem = _entry_problem(e)
-        if problem:
-            raise StoreError(f"klt manifest entry invalid: {problem}")
-        by_name[e.get("name")] = e
+    problems = manifest_problems(manifest)
+    if problems:
+        hint = (" (uri is not artifact:<key>; klt older than klayout-tools 7e3561f?)"
+                if any("uri must be artifact:<key>" in p for p in problems) else "")
+        raise StoreError(f"klt manifest invalid: {'; '.join(problems)}{hint}")
+    entries = manifest["entries"]
+    by_name = {e["name"]: e for e in entries}
     if set(by_name) != set(expected):
         raise StoreError("klt manifest entries do not match the staged files")
     for name, (sha, size) in expected.items():
