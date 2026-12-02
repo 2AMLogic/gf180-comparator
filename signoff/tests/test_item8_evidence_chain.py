@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -40,7 +41,8 @@ class Base(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         man = json.loads((REPO_ROOT / SOURCES).read_text())
-        rels = [REPORT, SOURCES, ENVELOPE, "signoff/make_item8_envelope.py", "sim/harness/corners.py",
+        rels = [REPORT, SOURCES, ENVELOPE, "signoff/make_item8_envelope.py",
+                "signoff/make_item5_envelope.py", "sim/harness/corners.py",
                 "scripts/check_claim_drift.py", "spec/claim-registry.json",
                 # DUT-identity artifacts the #296 qualification checks read:
                 "sim/dut.json", "design/comparator.spice",
@@ -92,7 +94,10 @@ class CurrentNarrative(Base):
     def test_scored_bounds_match_item5_rows(self) -> None:
         rows = {r[2]: (r[4], r[5]) for r in M5.ROWS}  # bench -> (target, stretch)
         want = {"offset": "comparator-offset-tran", "noise": "comparator-preamp-noise",
-                "decision_schematic": "comparator-regeneration", "kickback_schematic_both": "comparator-kickback"}
+                "decision_schematic": "comparator-regeneration", "decision_extracted": "comparator-regeneration",
+                "kickback_schematic_both": "comparator-kickback", "kickback_schematic_pnode": "comparator-kickback",
+                "kickback_extracted": "comparator-kickback"}
+        self.assertEqual(want.keys(), M8.SCORED.keys())
         for key, bench in want.items():
             tmax, smax = M8.SCORED[key][2:]
             self.assertEqual((tmax, smax), rows[bench], key)
@@ -188,6 +193,73 @@ class RecordsRejected(Base):
         self.write_manifest(man)
         self.assertRejected("required by no section")
 
+    def test_duplicate_record_id_rejected(self) -> None:
+        man = self.manifest()
+        first = man["records"][0]
+        man["records"].insert(0, dict(first, role="BOGUS_ROLE", sha256="0" * 64))
+        self.write_manifest(man)
+        self.assertRejected(f"duplicate record id {first['id']!r}")
+
+    def test_duplicate_summary_key_rejected(self) -> None:
+        man = self.manifest()
+        ent = next(e for e in man["records"] if e.get("summary_key") == "decision_extracted")
+        ent["summary_key"] = "decision_schematic"
+        self.write_manifest(man)
+        self.assertRejected("duplicate summary_key 'decision_schematic'")
+
+
+class MalformedEvidence(Base):
+    def assertRefusedInEveryMode(self, needle: str) -> None:
+        env = os.environ.copy()
+        env.pop("PYTHONOPTIMIZE", None)
+        script = self.root / "signoff/make_item8_envelope.py"
+        for args, extra in (([], {}), (["-O"], {}), ([], {"PYTHONOPTIMIZE": "1"})):
+            with self.subTest(args=args, extra=extra):
+                proc = subprocess.run(
+                    [sys.executable, *args, script, "--check"],
+                    cwd=self.root,
+                    env={**env, **extra},
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, 1)
+                self.assertNotIn("Traceback", proc.stderr)
+                self.assertIn("FAIL evidence-chain:", proc.stderr)
+                self.assertIn(needle, proc.stderr)
+
+    def test_manifest_schema_and_entry_shapes(self) -> None:
+        man = self.manifest()
+        for changes, needle in (
+            ({"schema_version": 999}, "schema_version"),
+            ({"sections": []}, "sections"),
+            ({"sections": [None]}, "sections"),
+            ({"records": [None]}, "records"),
+        ):
+            with self.subTest(changes=changes):
+                self.write_manifest({**man, **changes})
+                self.assertRefusedInEveryMode(needle)
+
+    def test_non_object_record(self) -> None:
+        man = self.manifest()
+        ent = man["records"][0]
+        path = self.root / ent["path"]
+        path.write_text("[]")
+        ent["sha256"] = _sha(path)
+        self.write_manifest(man)
+        self.assertRefusedInEveryMode(ent["id"])
+
+    def test_malformed_dut_registry(self) -> None:
+        for value in ([], {"duts": []}):
+            with self.subTest(value=value):
+                (self.root / "sim/dut.json").write_text(json.dumps(value))
+                self.assertRefusedInEveryMode("sim/dut.json")
+
+    def test_non_object_extraction_report(self) -> None:
+        path = "layout/lvs/comparator.extract-rc.json"
+        (self.root / path).write_text("[]")
+        self.assertRefusedInEveryMode(path)
+
 
 class CoverageRejected(Base):
     """#289: distinct expected PVT corners, not just a point count."""
@@ -208,6 +280,23 @@ class CoverageRejected(Base):
         self.assertEqual(len(reduced["expected_grid"]["corner_ids"]), 9)
         self.assertTrue(set(reduced["expected_grid"]["corner_ids"]) <= set(M8.authoritative_grid()))
         self.assertEqual(len(M8.authoritative_grid()), 45)
+
+    def test_expected_grid_requires_exact_keys_and_typed_axes(self) -> None:
+        ent = self.manifest()["records"][0]
+        full = ent["expected_grid"]
+        for changes in (
+            {"extra": []},
+            {"corner_ids": list(M8.authoritative_grid())},
+            {"corners": dict.fromkeys(full["corners"])},
+            {"temps_c": [str(t) for t in full["temps_c"]]},
+            {"supplies_v": [False]},
+            {"supplies_v": [float("inf")]},
+            {"temps_c": [10**400]},
+        ):
+            with self.subTest(changes=changes):
+                want, problems = M8.expected_grid({**ent, "expected_grid": {**full, **changes}}, ent["id"])
+                self.assertIsNone(want)
+                self.assertTrue(any("expected_grid" in p for p in problems), problems)
 
     def test_45_repeats_of_one_noise_point_rejected(self) -> None:
         def m(rec):
