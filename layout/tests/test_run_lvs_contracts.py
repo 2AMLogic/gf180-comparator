@@ -376,5 +376,45 @@ class TwoGeometryCallersTests(_TempReference):
             ("ppolyf_u_1k", 120.0, 1.0): 2}))
 
 
+class ReviewRegressionTests(unittest.TestCase):
+    """#495 review: comments, bare MOS cards, suffix prefixes, quoted headers."""
+
+    def census(self, text, prefixes="X"):
+        return run_lvs.netlist_device_geometry(
+            text, parse=run_lvs._parse_m, prefixes=prefixes, source="")
+
+    def test_trailing_comment_cannot_hide_multiplicity(self):
+        for tail in ("m=2 ; previous m=1", "nf=2 $ nf=1", "m=2 ;nf=1"):
+            with self.subTest(tail=tail):
+                with self.assertRaises(ValueError):
+                    self.census(f"XM1 d g s b nfet_03v3 L=4u W=15u {tail}")
+
+    def test_comment_stripped_and_dollar_name_kept(self):
+        got = self.census("XM$1 d g s b nfet_03v3 L=4u W=15u ; m=2")
+        self.assertEqual(len(got), 1)
+
+    def test_bare_mos_survives_local_subckt_and_off_flag(self):
+        decl = ".subckt nfet_03v3 a b c d\n.ends\n"
+        self.assertEqual(len(self.census(
+            decl + "M1 d g s b nfet_03v3 L=4u W=15u", "MX")), 1)
+        self.assertEqual(len(self.census(
+            "M1 d g s b nfet_03v3 OFF L=4u W=15u", "MX")), 1)
+        self.assertEqual(self.census(
+            decl + "XA d g s b nfet_03v3 L=4u W=15u", "X"), [])
+
+    def test_feasibility_only_prefixes_rejected_with_units(self):
+        for text in ["4000000000fm", "4e-9km", "4fmeter", "4kmeters"]:
+            with self.subTest(text=text):
+                with self.assertRaises(ValueError):
+                    run_lvs._parse_m(text, where="t", param="L")
+        self.assertEqual(run_lvs._parse_m("4k", where="t", param="L"), 4000.0)
+        self.assertEqual(run_lvs._parse_m("4meg", where="t", param="L"), 4e6)
+
+    def test_quoted_header_default_adds_no_pins(self):
+        hdr = ".SUBCKT COMPARATOR " + " ".join(PINS) + " gain='2 * 1.65'\n"
+        self.assertEqual(
+            run_lvs.declared_subckts(hdr)["comparator"], tuple(PINS))
+
+
 if __name__ == "__main__":
     unittest.main()

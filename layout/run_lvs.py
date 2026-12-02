@@ -105,7 +105,7 @@ import sys
 
 from layout_common import (  # noqa: F401  (re-exported for importers)
     DECK, GDS, HERE, INTERFACE_PINS, REPO_ROOT, TOP, declared_subckts,
-    logical_lines, run_extract,
+    logical_lines, run_extract, split_tokens,
 )
 
 OUTDIR = os.path.join(HERE, "lvs")
@@ -330,8 +330,8 @@ def _scale_literal(value: str, suffixes: dict, *, where: str, param: str) -> flo
         raise ValueError(
             f"{where}: {param}={value!r} is not a plain numeric literal")
     number, suffix = match.group(1), match.group(2).lower()
-    if (suffix not in suffixes and suffix[:1] in suffixes
-            and suffix[1:] in _TRAILING_UNITS):
+    if (suffix not in suffixes and suffix[:1] in _UM_SUFFIXES
+            and suffix[:1] and suffix[1:] in _TRAILING_UNITS):
         suffix = suffix[:1]
     if suffix not in suffixes:
         raise ValueError(
@@ -385,11 +385,19 @@ def netlist_device_geometry(text: str, *, parse, prefixes: str = "X",
         params = {m.group(1).lower(): m.group(2) for m in _PARAM_RE.finditer(card)}
         first_param = _PARAM_RE.search(card)
         head = card[: first_param.start()] if first_param else card
-        tokens = head.split()
-        instance, model = tokens[0], tokens[-1].lower()
-        if model in subckts:
-            continue  # a hierarchy instance (XA/XL), not a PDK device
+        tokens = split_tokens(head)
+        instance = tokens[0]
         where = f"{source}: {instance}" if source else instance
+        if instance[:1].upper() == "M":
+            # bare MOS: `Mname d g s b model [...]` -- the model is the fifth
+            # token after the name, whatever flags (`OFF`) precede the params
+            if len(tokens) < 6:
+                raise ValueError(f"{where}: MOS card has no model token")
+            model = tokens[5].lower()
+        else:
+            model = tokens[-1].lower()
+            if model in subckts:
+                continue  # a hierarchy instance (XA/XL), not a PDK device
         if model not in DEVICE_GEOMETRY_MAP:
             raise ValueError(
                 f"{where}: device subcircuit {model!r} is not in "

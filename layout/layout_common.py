@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -30,13 +31,39 @@ TOP = "COMPARATOR"
 INTERFACE_PINS = ("vinp", "vinn", "clk", "ibias", "dout", "doutb", "vdd", "vss")
 
 
+_TOKEN_RE = re.compile(r"""(?:[^\s'"]|'[^']*'|"[^"]*")+""")
+
+
+def split_tokens(line: str) -> list[str]:
+    """`line` split on whitespace, except inside a single- or double-quoted
+    run: `gain='2 * 1.65'` stays one token."""
+    return _TOKEN_RE.findall(line)
+
+
+def strip_eol_comment(line: str) -> str:
+    """`line` without its SPICE end-of-line comment: from a `;`, or from a
+    `$` that follows whitespace (so an instance name such as `M$1` survives),
+    to the end. Quoted runs are left alone."""
+    quote = ""
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch == ";" or (ch == "$" and i > 0 and line[i - 1].isspace()):
+            return line[:i].rstrip()
+    return line
+
+
 def logical_lines(text: str) -> list[str]:
     """`text` as SPICE logical lines: stripped, with blank and `*` comment
-    lines dropped and every `+` continuation appended to the card it
-    continues (whether or not the `+` is indented)."""
+    lines dropped, end-of-line comments (`;`, ` $`) removed and every `+`
+    continuation appended to the card it continues (whether or not the `+`
+    is indented)."""
     out: list[str] = []
     for raw in text.splitlines():
-        stripped = raw.strip()
+        stripped = strip_eol_comment(raw.strip())
         if not stripped or stripped.startswith("*"):
             continue
         if stripped.startswith("+") and out:
@@ -58,7 +85,7 @@ def declared_subckts(text: str) -> dict[str, tuple[str, ...]]:
     """
     out: dict[str, tuple[str, ...]] = {}
     for line in logical_lines(text):
-        tokens = line.split()
+        tokens = split_tokens(line)
         if len(tokens) < 2 or tokens[0].lower() != ".subckt":
             continue
         out[tokens[1].lower()] = tuple(t for t in tokens[2:] if "=" not in t)
