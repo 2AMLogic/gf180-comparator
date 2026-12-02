@@ -26,40 +26,18 @@ report honestly scores two rows as misses (decision-time stretch at
 being laundered into a bare pass. ``signoff/README.md``'s item-8 section
 records this reading.
 
-Evidence chain (issue #275): before emitting ``pass`` the script validates
-``measurements/characterization-report.sources.json`` -- the report must be
-non-empty, contain each required section heading, cite each section's
-declared records by id and keep average power explicitly UNSCORED; each
-registered record must exist, match its pinned sha256 and declared scope
-(bench, DUT provenance, point count, clean tree). Source qualification
-(issue #296): each record declares a ``role`` -- ``current`` scored evidence,
-or ``historical``/``diagnostic`` context -- and only a ``current`` record may
-carry the ``summary_key`` a scored summary row is derived from; each record
-binds an expected DUT identity (``dut_id``) through the live ``sim/dut.json``
-registry (every role); a ``current`` schematic record must carry the current
-bytes of the netlist that entry binds, and a ``current`` extracted record
-binds through its declared committed ``extraction_report`` whose pinned input
-hash must still match the committed layout bytes (the scratch adapted netlist
-is never required to exist or be regenerated). ``historical``/``diagnostic``
-records keep the identity checks but are not compared with today's bytes, so
-the refresh contract is satisfiable: the design changed -- re-run, register
-the new record as ``current``, re-role the old one; and a current record whose bytes carry
-fleet provenance fields must be explicitly citable reference evidence with no
-refusal reasons (legacy local records carry no fleet fields and qualify
-through their committed context instead). A SHA pin proves which record bytes
-were read; these checks prove they are eligible for the current claim. The
-envelope's numeric summary is derived from those records, so a changed record
-cannot leave a stale summary. This is not an all-targets-met gate: disclosed
-misses pass. Narrative numbers (issue #293): the report's principal scored
-table claims (nominals, extrema, binding corners, target/stretch counts) are
-registered in ``spec/claim-registry.json`` and checked by
-``scripts/check_claim_drift.py`` against the same pinned records, so a
-narrative whose numbers disagree with its records is refused even when its
-envelope hash is refreshed. Every scored summary record must be covered by at
-least one ``scored`` claim; ``scored`` claims stay distinct from
-``diagnostic`` and ``historical`` ones. Average power is not registered and
-stays UNSCORED. On failure it prints named ``evidence-chain:`` diagnostics
-and writes nothing.
+The source manifest (#275) pins each record and declares the sections that
+must cite it. Record IDs and scored summary keys must be unique. The wrapper
+checks each record's scope, corner coverage and DUT identity (#296). Only
+current records can supply a summary. Fleet sources must meet item 5's
+citability rule. Legacy local sources qualify through their committed context.
+
+The summary counts use the DR-0002 bounds from item 5. Each scored source
+must also back a scored narrative claim in ``spec/claim-registry.json``.
+``scripts/check_claim_drift.py`` checks registered nominals, extrema, binding
+corners and counts against the pinned records (#293). Average power stays
+UNSCORED. Invalid evidence produces named ``evidence-chain:`` diagnostics
+before the wrapper writes an envelope.
 
 Usage (from the repo root):
 
@@ -76,7 +54,6 @@ unchanged report must reproduce the committed envelope byte-for-byte.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sys
 from pathlib import Path
@@ -84,9 +61,11 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO_ROOT / "sim"))
 sys.path.insert(0, str(REPO_ROOT / "scripts"))
+sys.path.insert(0, str(REPO_ROOT / "signoff"))
 
-from harness import corners  # noqa: E402
 import check_claim_drift as ccd  # noqa: E402
+import make_item5_envelope as m5  # noqa: E402
+from harness import corners  # noqa: E402
 
 REPORT = REPO_ROOT / "measurements" / "characterization-report.md"
 ENVELOPE = REPO_ROOT / "measurements" / "characterization-report.item8.json"
@@ -97,20 +76,19 @@ SOURCES = REPO_ROOT / "measurements" / "characterization-report.sources.json"
 # file-backed evidence paths against the repo root it is invoked from).
 SOURCE = "measurements/characterization-report.md"
 
-# Ratified DR-0002 bounds the numeric summary is derived against:
-# summary_key -> (where, field, target_max, stretch_max, unit).
-# ``derived`` = per-corner dict under rec["derived"]; ``points`` = list of
-# rec["points"][i]["measurements"]. A test pins these to make_item5_envelope.ROWS.
+# Each summary names its record field and uses its bench's DR-0002 bounds.
 SCORED = {
-    "offset": ("derived", "vos_3sig_total_cons_mv", 15.0, 8.0),
-    "noise": ("points", "vn_in_uv", 1000.0, 600.0),
-    "decision_schematic": ("points", "td_od50_ns", 1.5, 0.8),
-    "decision_extracted": ("points", "td_od50_ns", 1.5, 0.8),
-    "kickback_schematic_both": ("derived", "kick_1k_peak_mv", 5.0, 2.0),
-    "kickback_schematic_pnode": ("points", "kick_1k_peak_mv", 5.0, 2.0),
-    "kickback_extracted": ("points", "kick_1k_peak_mv", 5.0, 2.0),
+    "offset": ("derived", m5.OFFSET_TRAN_SCORED, *m5.ROW_BOUNDS[m5.OFFSET_TRAN_BENCH]),
+    "noise": ("points", "vn_in_uv", *m5.ROW_BOUNDS["comparator-preamp-noise"]),
+    "decision_schematic": ("points", "td_od50_ns", *m5.ROW_BOUNDS["comparator-regeneration"]),
+    "decision_extracted": ("points", "td_od50_ns", *m5.ROW_BOUNDS["comparator-regeneration"]),
+    "kickback_schematic_both": ("derived", m5.KICKBACK_FIELD, *m5.ROW_BOUNDS[m5.KICKBACK_BENCH]),
+    "kickback_schematic_pnode": ("points", m5.KICKBACK_FIELD, *m5.ROW_BOUNDS[m5.KICKBACK_BENCH]),
+    "kickback_extracted": ("points", m5.KICKBACK_FIELD, *m5.ROW_BOUNDS[m5.KICKBACK_BENCH]),
 }
 EXPECTED_POINTS = 45
+_sha_file = m5._sha
+
 
 def authoritative_grid() -> dict[str, tuple[str, float, float]]:
     """corner_id -> (corner, temp_c, vdd) of the ratified full grid: the default
@@ -132,7 +110,7 @@ def expected_grid(ent: dict, rid: str) -> tuple[set[str] | None, list[str]]:
     if not isinstance(decl, dict):
         return None, [f"record {rid}: manifest declares no expected_grid"]
     auth = authoritative_grid()
-    if "corner_ids" in decl:
+    if decl.keys() == {"corner_ids"}:
         ids = decl["corner_ids"]
         if not (isinstance(ids, list) and all(isinstance(i, str) for i in ids)):
             return None, [f"record {rid}: expected_grid.corner_ids malformed"]
@@ -141,18 +119,20 @@ def expected_grid(ent: dict, rid: str) -> tuple[set[str] | None, list[str]]:
         for i in sorted(set(ids) - set(auth)):
             probs.append(f"record {rid}: expected_grid id {i!r} is not in the authoritative grid (sim/harness/corners.py)")
         want = set(ids)
-    else:
-        try:
-            cn, tc, sv = decl["corners"], decl["temps_c"], decl["supplies_v"]
-            want = {corners.corner_id(c, float(t), float(v)) for c in cn for t in tc for v in sv}
-            n = len(cn) * len(tc) * len(sv)
-        except (KeyError, TypeError, ValueError):
-            return None, [f"record {rid}: expected_grid malformed"]
-        if len(want) != n:
+    elif decl.keys() == {"corners", "temps_c", "supplies_v"}:
+        cn, tc, sv = decl["corners"], decl["temps_c"], decl["supplies_v"]
+        if not (all(isinstance(axis, list) for axis in (cn, tc, sv))
+                and all(isinstance(c, str) for c in cn)
+                and all(m5._finite(t) for t in tc) and all(m5._finite(v) for v in sv)):
+            return None, [f"record {rid}: expected_grid axes malformed"]
+        want = {corners.corner_id(c, t, v) for c in cn for t in tc for v in sv}
+        if len(want) != len(cn) * len(tc) * len(sv):
             probs.append(f"record {rid}: expected_grid axes contain duplicates")
         if want != set(auth):
             probs.append(f"record {rid}: expected_grid axes do not equal the authoritative full grid "
                          f"({len(auth)} points, sim/harness/corners.py)")
+    else:
+        return None, [f"record {rid}: expected_grid has invalid keys {sorted(decl)}"]
     if len(want) != ent.get("points"):
         probs.append(f"record {rid}: expected_grid has {len(want)} points, manifest points is {ent.get('points')!r}")
     return want, probs
@@ -172,8 +152,7 @@ def _norm_id(cid: object, fields: dict | None, where: str) -> tuple[str | None, 
         return None, f"malformed identity {cid!r} at {where} ({e})"
     if fields is not None:
         fc, ft, fv = fields.get("corner"), fields.get("temp_c"), fields.get("vdd")
-        num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool)  # noqa: E731
-        if not (fc == corner and num(ft) and num(fv)
+        if not (fc == corner and m5._finite(ft) and m5._finite(fv)
                 and f"{float(ft):g}" == f"{temp:g}" and f"{float(fv):.2f}" == f"{vdd:.2f}"):
             return None, (f"identity {cid!r} at {where} disagrees with explicit fields "
                           f"corner={fc!r} temp_c={ft!r} vdd={fv!r}")
@@ -233,18 +212,13 @@ def _fleet_schema(rec: dict) -> bool:
 
 
 def fleet_problems(rec: dict, rid: str) -> list[str]:
-    """Fleet qualification a ``current`` record's bytes must carry (#296).
-
-    The record must be explicitly citable reference evidence with no refusal
-    reasons (the same qualification ``make_item5_envelope.py`` demands before
-    scoring a fleet source). Legacy local records never reach this check."""
-    cit, ref = rec.get("citable"), rec.get("reference")
-    ncr = rec.get("not_citable_reasons")
-    if cit is True and ref is True and ncr == []:
+    """Explain why a current fleet source fails the shared qualification rule."""
+    if m5.is_qualified_fleet_record(rec):
         return []
     return [
         f"record {rid}: fleet-schema source not qualified for a current claim: "
-        f"citable={cit!r}, reference={ref!r}, not_citable_reasons={ncr!r} "
+        f"citable={rec.get('citable')!r}, reference={rec.get('reference')!r}, "
+        f"not_citable_reasons={rec.get('not_citable_reasons')!r} "
         "(a SHA pin proves which bytes were read, not that they are citable)"
     ]
 
@@ -254,20 +228,25 @@ def _record_dut_fields(rec: dict) -> dict:
     dict or legacy `context`; neither schema is assumed a priori)."""
     dut = rec.get("dut") if isinstance(rec.get("dut"), dict) else {}
     ctx = rec.get("context") if isinstance(rec.get("context"), dict) else {}
+    if ("dut_provenance" in dut and "dut_provenance" in ctx
+            and dut["dut_provenance"] != ctx["dut_provenance"]):
+        raise ValueError(f"conflicting dut_provenance: dut={dut['dut_provenance']!r}, "
+                         f"context={ctx['dut_provenance']!r}")
     return {k: dut.get(k) or ctx.get(k)
             for k in ("dut_id", "dut_provenance", "dut_netlist", "dut_netlist_sha256")}
 
 
+def _read_object(path: Path) -> dict:
+    data = json.loads(path.read_text())
+    if not isinstance(data, dict):
+        raise TypeError("expected a JSON object")
+    return data
+
+
 def extraction_problems(root: Path, ent: dict, rid: str, current_role: bool = True) -> list[str]:
-    """Bind an extracted record through its declared committed extraction
-    report (#296). The scratch adapted netlist is never required to exist or
-    be regenerated: the report pins the extraction's input layout hash, and
-    for a ``current`` record that hash must still match the committed layout
-    bytes (freshness). A ``historical``/``diagnostic`` record must still
-    declare a report that pins an input, but is not held to today's layout
-    bytes -- it is context for the design it ran against. If the committed
-    metadata cannot establish the identity, a named diagnostic says so --
-    identity is never inferred from the word "extracted"."""
+    """Bind extraction through the report's input layout pin. Current records
+    also require matching committed layout bytes. The scratch adapted netlist
+    is unnecessary for either check."""
     rep_rel = ent.get("extraction_report")
     if not isinstance(rep_rel, str) or not rep_rel:
         return [f"record {rid}: extracted manifest entry declares no "
@@ -276,9 +255,8 @@ def extraction_problems(root: Path, ent: dict, rid: str, current_role: bool = Tr
     if not rep_path.is_file():
         return [f"record {rid}: declared extraction report {rep_rel} is missing"]
     try:
-        rep = json.loads(rep_path.read_text())
-        assert isinstance(rep, dict)
-    except (ValueError, AssertionError):
+        rep = _read_object(rep_path)
+    except (OSError, TypeError, ValueError):
         return [f"record {rid}: declared extraction report {rep_rel} is not a JSON object"]
     prov = rep.get("provenance") if isinstance(rep.get("provenance"), dict) else {}
     inp = prov.get("input") if isinstance(prov.get("input"), dict) else {}
@@ -309,38 +287,39 @@ def extraction_problems(root: Path, ent: dict, rid: str, current_role: bool = Tr
     return []
 
 
+def _load_dut_registry(root: Path) -> dict:
+    try:
+        duts = _read_object(root / DUT_REGISTRY).get("duts")
+        if not isinstance(duts, dict):
+            raise TypeError("expected duts to be an object")
+        return duts
+    except (OSError, TypeError, ValueError) as e:
+        raise EvidenceChainError([f"{DUT_REGISTRY} is missing or malformed; cannot bind DUT identity"]) from e
+
+
 def dut_binding_problems(root: Path, rec: dict, ent: dict, want: str, rid: str,
-                         current_role: bool = True) -> list[str]:
-    """Bind a record to the DUT the manifest declares it characterizes (#296).
-
-    Every role: the record's own identity metadata must name that DUT, the id
-    must resolve in the live ``sim/dut.json`` registry with the declared
-    provenance, and the record's stamped netlist path must be the one that
-    entry binds. A schematic record must stamp a ``dut_netlist_sha256``.
-
-    Freshness (``current`` role only): the stamped netlist must be the bytes
-    that entry binds *today* -- a schematic record is checked against the
-    current committed netlist bytes, an extracted record through
-    ``extraction_problems``' layout-hash check. ``historical``/``diagnostic``
-    records are context for the design they ran against and are not compared
-    with today's bytes; that is what makes the refresh contract satisfiable
-    (the design changed -- re-run, register the new record as ``current``,
-    re-role the old one ``historical``/``diagnostic``). They still cannot
-    back a scored summary row (``validate_chain`` refuses their
-    ``summary_key``)."""
+                         current_role: bool = True, duts: dict | None = None) -> list[str]:
+    """Bind every role to the registry's DUT ID, provenance and netlist path.
+    Current records must also match today's schematic or extracted layout
+    bytes. Historical and diagnostic records retain their original pins."""
     probs: list[str] = []
-    f = _record_dut_fields(rec)
+    try:
+        f = _record_dut_fields(rec)
+    except ValueError as e:
+        return [f"record {rid}: {e}"]
+    if f["dut_provenance"] != ent.get("dut_provenance"):
+        probs.append(f"record {rid}: scope dut_provenance is {f['dut_provenance']!r}, "
+                     f"expected {ent.get('dut_provenance')!r}")
     if not f["dut_id"]:
-        return [f"record {rid}: bytes declare no DUT identity (no dut.dut_id / "
-                f"context.dut_id); cannot bind them to the declared DUT {want!r}"]
+        return probs + [f"record {rid}: bytes declare no DUT identity (no dut.dut_id / "
+                        f"context.dut_id); cannot bind them to the declared DUT {want!r}"]
     if f["dut_id"] != want:
         probs.append(f"record {rid}: dut id {f['dut_id']!r} != manifest-declared {want!r}")
-    reg_path = root / DUT_REGISTRY
-    try:
-        duts = json.loads(reg_path.read_text()).get("duts")
-        assert isinstance(duts, dict)
-    except (OSError, ValueError, AssertionError):
-        return probs + [f"{DUT_REGISTRY} is missing or malformed; cannot bind DUT identity"]
+    if duts is None:
+        try:
+            duts = _load_dut_registry(root)
+        except EvidenceChainError as e:
+            return probs + e.problems
     entry = duts.get(want)
     if not isinstance(entry, dict):
         return probs + [f"record {rid}: declared DUT {want!r} is not an entry of the "
@@ -413,10 +392,6 @@ def check_narrative_claims(root: Path, records: dict) -> list[str]:
     return probs
 
 
-def _sha_file(path: Path) -> str:
-    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _sections(text: str) -> dict[str, str]:
     """heading line -> body up to the next heading of any level."""
     out: dict[str, list[str]] = {}
@@ -450,31 +425,52 @@ def _record_values(rec: dict, key: str) -> list[float] | str:
             items.append(pt["measurements"])
     for it in items:
         v = it.get(field) if isinstance(it, dict) else None
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float("inf"):
+        if not m5._finite(v):
             return f"field {field} missing or non-finite at a point"
         vals.append(float(v))
     return vals
 
 
-def validate_chain(root: Path = REPO_ROOT) -> tuple[dict, dict[str, tuple[int, int, int]]]:
-    """Validate the report against the source manifest and its records.
-
-    Returns (manifest, counts) where counts maps summary_key ->
-    (n_points, within_target, within_stretch). Raises EvidenceChainError
-    listing every problem (named, prefixed ``evidence-chain:``)."""
-    problems: list[str] = []
-    mpath = root / "measurements" / "characterization-report.sources.json"
-    if not mpath.is_file():
-        raise EvidenceChainError([f"source manifest {mpath.relative_to(root)} not found"])
+def _load_manifest(path: Path) -> tuple[dict, dict]:
+    """Index manifest records only after checking their IDs and summary keys."""
     try:
-        man = json.loads(mpath.read_text())
-        assert isinstance(man, dict) and man.get("schema_version") == 1
-        records = {r["id"]: r for r in man["records"]}
-        sections = man["sections"]
-        assert isinstance(sections, list) and sections
-    except (ValueError, AssertionError, KeyError, TypeError) as e:
-        raise EvidenceChainError([f"source manifest malformed: {e!r}"])
-    report = root / man.get("report", "")
+        man = _read_object(path)
+        if type(man.get("schema_version")) is not int or man["schema_version"] != 1:
+            raise ValueError("expected schema_version 1")
+        sections = man.get("sections")
+        if not isinstance(sections, list) or not sections or not all(isinstance(s, dict) for s in sections):
+            raise ValueError("sections must be a nonempty list of objects")
+        if not isinstance(man.get("records"), list):
+            raise TypeError("records must be a list")
+        records = {}
+        summary_keys: set[str] = set()
+        for ent in man["records"]:
+            rid = ent.get("id") if isinstance(ent, dict) else None
+            if not isinstance(rid, str) or not rid:
+                raise ValueError("records must be objects with a nonempty string id")
+            if rid in records:
+                raise ValueError(f"duplicate record id {rid!r}")
+            key = ent.get("summary_key")
+            if key is not None:
+                if not isinstance(key, str) or key not in SCORED:
+                    raise ValueError(f"record {rid}: unknown summary_key {key!r}")
+                if key in summary_keys:
+                    raise ValueError(f"record {rid}: duplicate summary_key {key!r}")
+                summary_keys.add(key)
+            records[rid] = ent
+        return man, records
+    except FileNotFoundError as e:
+        raise EvidenceChainError([f"source manifest {path.name} not found"]) from e
+    except (OSError, TypeError, ValueError) as e:
+        raise EvidenceChainError([f"source manifest malformed: {e}"]) from e
+
+
+def validate_chain(root: Path = REPO_ROOT) -> tuple[dict, dict[str, tuple[int, int, int]]]:
+    """Return the manifest and each summary's (points, within target, within stretch) counts."""
+    problems: list[str] = []
+    man, records = _load_manifest(root / "measurements/characterization-report.sources.json")
+    sections = man["sections"]
+    report = root / SOURCE
     if man.get("report") != SOURCE or not report.is_file():
         raise EvidenceChainError([f"manifest report {man.get('report')!r} is not {SOURCE} or is missing"])
     text = report.read_text()
@@ -499,12 +495,11 @@ def validate_chain(root: Path = REPO_ROOT) -> tuple[dict, dict[str, tuple[int, i
 
     # 2. Every registered record exists, is unchanged and has the declared scope.
     counts: dict[str, tuple[int, int, int]] = {}
+    duts = _load_dut_registry(root)
     cited = {rid for sec in sections for rid in sec.get("cites", [])}
     for rid, ent in records.items():
         if rid not in cited:
             problems.append(f"record {rid} is registered but required by no section")
-        # Declared qualification (issue #296): role and expected DUT identity
-        # are required of every entry, before anything else about the record.
         role = ent.get("role")
         if role not in ROLES:
             problems.append(f"record {rid}: manifest declares role {role!r}, not one of "
@@ -528,44 +523,32 @@ def validate_chain(root: Path = REPO_ROOT) -> tuple[dict, dict[str, tuple[int, i
             problems.append(f"record {rid}: sha256 differs from the manifest pin (record changed)")
             continue
         try:
-            rec = json.loads(path.read_text())
-        except ValueError:
-            problems.append(f"record {rid}: not valid JSON")
+            rec = _read_object(path)
+        except (OSError, TypeError, ValueError) as e:
+            problems.append(f"record {rid}: cannot read JSON object: {e}")
             continue
         ctx = rec.get("context") if isinstance(rec.get("context"), dict) else {}
-        dut = rec.get("dut") if isinstance(rec.get("dut"), dict) else {}
-        prov = ctx.get("dut_provenance") or dut.get("dut_provenance")
         bench = rec.get("bench") or path.parent.parent.name
         npts = len(rec["points"]) if isinstance(rec.get("points"), list) else rec.get("points")
         dirty = rec.get("dirty") if "dirty" in rec else ctx.get("dirty")
         for what, got, want in (("record_id", rec.get("record_id"), rid),
                                 ("bench", bench, ent.get("bench")),
-                                ("dut_provenance", prov, ent.get("dut_provenance")),
                                 ("points", npts, ent.get("points")),
                                 ("dirty", dirty, False)):
             if got != want:
                 problems.append(f"record {rid}: scope {what} is {got!r}, expected {want!r}")
-        # Qualification (issue #296): a current record whose bytes follow the
-        # fleet schema must be citable reference evidence with no refusal
-        # reasons; every record is bound to the DUT identity its entry declares.
         if role == "current" and _fleet_schema(rec):
             problems.extend(fleet_problems(rec, rid))
-        # Freshness against today's bytes applies to current records only; a
-        # malformed role (None) is held to the strict current checks.
+        # A malformed role is held to the current record's freshness checks.
         if want_dut is not None:
             problems.extend(dut_binding_problems(root, rec, ent, want_dut, rid,
-                                                 current_role=role in ("current", None)))
+                                                 current_role=role in ("current", None), duts=duts))
         # Coverage (distinct expected PVT corners) before any summary is derived.
         want, gprobs = expected_grid(ent, rid)
         problems.extend(gprobs)
         cprobs = check_coverage(rec, want, rid) if want is not None else []
         problems.extend(cprobs)
-        if key is None:
-            continue
-        if key not in SCORED:
-            problems.append(f"record {rid}: unknown summary_key {key!r}")
-            continue
-        if want is None or cprobs:
+        if key is None or want is None or cprobs:
             continue
         vals = _record_values(rec, key)
         if isinstance(vals, str):
@@ -612,34 +595,39 @@ def build_summary(counts: dict[str, tuple[int, int, int]]) -> str:
 
 def build_envelope(root: Path = REPO_ROOT) -> dict:
     _, counts = validate_chain(root)
-    digest = hashlib.sha256((root / "measurements" / "characterization-report.md").read_bytes()).hexdigest()
     return {
         "schema_version": 1,
         "kind": "generic",
         "status": "pass",
         "summary": build_summary(counts),
         "source": SOURCE,
-        "provenance": {"input": {"content_hash": f"sha256:{digest}"}},
+        "provenance": {"input": {"content_hash": _sha_file(root / SOURCE)}},
     }
 
 
+def _render_envelope(root: Path) -> tuple[str, str]:
+    envelope = build_envelope(root)
+    return json.dumps(envelope, indent=2) + "\n", envelope["provenance"]["input"]["content_hash"]
+
+
 def envelope_text(root: Path = REPO_ROOT) -> str:
-    return json.dumps(build_envelope(root), indent=2) + "\n"
+    text, _ = _render_envelope(root)
+    return text
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    argv = sys.argv[1:] if argv is None else argv
     if not REPORT.is_file():
         print(f"FATAL: {REPORT.relative_to(REPO_ROOT)} not found", file=sys.stderr)
         return 1
     try:
-        text = envelope_text()
+        text, content_hash = _render_envelope(REPO_ROOT)
     except EvidenceChainError as e:
         for p in e.problems:
             print(f"FAIL evidence-chain: {p}", file=sys.stderr)
         print("FAIL: item-8 evidence chain invalid; nothing written", file=sys.stderr)
         return 1
-    digest = hashlib.sha256(REPORT.read_bytes()).hexdigest()
-    if "--check" in sys.argv[1:]:
+    if "--check" in argv:
         if not ENVELOPE.is_file():
             print(
                 f"FATAL: {ENVELOPE.relative_to(REPO_ROOT)} not found -- run "
@@ -656,10 +644,10 @@ def main() -> int:
                 file=sys.stderr,
             )
             return 1
-        print(f"OK: envelope matches the current report (sha256:{digest[:16]}...)")
+        print(f"OK: envelope matches the current report ({content_hash[:23]}...)")
         return 0
     ENVELOPE.write_text(text)
-    print(f"wrote {ENVELOPE.relative_to(REPO_ROOT)} pinning {SOURCE} sha256:{digest}")
+    print(f"wrote {ENVELOPE.relative_to(REPO_ROOT)} pinning {SOURCE} {content_hash}")
     return 0
 
 
