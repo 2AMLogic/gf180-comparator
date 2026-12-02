@@ -19,6 +19,10 @@
 # repo fails the `discovery` step until its directory is added.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Keep a relative override anchored to the caller for both the gate and regrade.
+if [[ -n "${KLT:-}" && "$KLT" != /* ]]; then
+  export KLT="$PWD/$KLT"
+fi
 cd "$ROOT" || exit 2
 PY="${PYTHON:-python3}"
 # An unclosed file handle fails the step instead of scrolling past (issue #212).
@@ -84,8 +88,10 @@ def identity(klt, how):
     try:
         proc = subprocess.run(
             [klt, "version", "--format", "json"],
-            capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120,
+            capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=120,
         )
+    except UnicodeDecodeError as exc:
+        reject(f"{cmd} produced invalid UTF-8 from the klt at {klt} ({how}): {exc}")
     except (OSError, subprocess.TimeoutExpired) as exc:
         reject(f"klt at {klt} ({how}) could not be run: {exc}")
     if proc.returncode != 0:

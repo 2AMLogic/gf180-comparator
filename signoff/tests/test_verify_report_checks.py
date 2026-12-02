@@ -287,7 +287,8 @@ class FindKlt(unittest.TestCase):
     candidate), else beside the interpreter, else PATH."""
 
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        # These fixtures must be executable even when /tmp is mounted noexec.
+        tmp = tempfile.TemporaryDirectory(dir=REPO_ROOT)
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
         self.beside = self._stub(root / "py")
@@ -315,6 +316,18 @@ class FindKlt(unittest.TestCase):
     def test_env_override_wins_over_beside_interpreter_and_path(self) -> None:
         os.environ["KLT"] = str(self.override)
         self.assertEqual(VERIFY.find_klt(), str(self.override))
+
+    def test_relative_override_survives_grader_working_directory_change(self) -> None:
+        self.override.write_text("""#!/bin/sh
+echo '{"grader":"override"}'
+""")
+        os.environ.update(KLT="../envbin/klt", PATH=str(self.on_path.parent))
+        caller = Path.cwd()
+        try:
+            os.chdir(self.beside.parent)
+            self.assertEqual(VERIFY.fresh_signoff(VERIFY.MANIFEST), {"grader": "override"})
+        finally:
+            os.chdir(caller)
 
     def test_empty_env_override_is_ignored(self) -> None:
         os.environ["KLT"] = ""

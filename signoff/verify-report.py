@@ -247,7 +247,7 @@ def find_klt() -> str:
     verify with -- fail with the install version CI pins."""
     env = os.environ.get("KLT")
     if env:
-        override = Path(env)
+        override = Path(env).absolute()
         if override.is_file() and os.access(override, os.X_OK):
             return str(override)
         sys.exit(f"$KLT={env} is not an executable file")

@@ -120,6 +120,7 @@ def stub(version: str, git_tag, is_release: bool) -> str:
 
 
 BROKEN = {
+    "invalid-utf8": f"#!{BASH}\nprintf '\\377'\n",
     "non-json": f"#!{BASH}\nif [ \"$1\" = version ]; then echo 'not json'; exit 0; fi\n" + STUB_TAIL,
     "non-zero": f"#!{BASH}\nif [ \"$1\" = version ]; then echo 'boom' >&2; exit 3; fi\n" + STUB_TAIL,
 }
@@ -155,14 +156,15 @@ class Sandbox:
         if klt_env is not None:
             env["KLT"] = klt_env
         return subprocess.run(
-            [BASH, str(RUNNER), target], cwd=REPO_ROOT, env=env,
+            [BASH, str(RUNNER), target], cwd=self.root, env=env,
             capture_output=True, text=True, check=False,
         )
 
 
 class RegradeKltGate(unittest.TestCase):
     def setUp(self) -> None:
-        tmp = tempfile.TemporaryDirectory()
+        # The worker's default temporary filesystem may be mounted noexec.
+        tmp = tempfile.TemporaryDirectory(dir=REPO_ROOT)
         self.addCleanup(tmp.cleanup)
         self.box = Sandbox(tmp.name)
         self.dev = self.box.stub(self.box.bin, stub(DEV, None, False))
@@ -187,6 +189,7 @@ class RegradeKltGate(unittest.TestCase):
         self.assertNotIn("SKIP", r.stdout)
         self.assertIn(f"  FAILED:  {REGRADE}", r.stdout)
         self.assertIn(PINNED, r.stdout)
+        self.assertIn("set $KLT", r.stdout)
         for f in fragments:
             self.assertIn(f, r.stdout)
         self.assertNotIn("STUB-KLT-RAN", out)
@@ -246,6 +249,11 @@ class RegradeKltGate(unittest.TestCase):
         for ci in (False, True):
             with self.subTest(ci=ci):
                 self.assert_ran(self.box.run(klt_env=str(pinned), ci=ci), pinned, "from $KLT")
+
+    def test_relative_KLT_runs_the_callers_grader(self) -> None:
+        pinned = self.box.stub(self.box.root, stub(PIN, f"v{PIN}", True))
+        self.dev.write_text(f"#!{BASH}\necho 'wrong PATH grader' >&2\nexit 1\n")
+        self.assert_ran(self.box.run(klt_env="./klt"), pinned, "from $KLT")
 
     def test_KLT_pointing_at_nothing_does_not_fall_through_to_path(self) -> None:
         self.dev.write_text(stub(PIN, f"v{PIN}", True))
