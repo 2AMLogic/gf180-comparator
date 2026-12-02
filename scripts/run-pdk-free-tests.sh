@@ -2,7 +2,8 @@
 # The single enumeration of PDK-free tests and --check verifiers (issue #129).
 # `npm test` and .github/workflows/signoff.yml both run this script, so local
 # and CI answers cannot drift. Needs python3 only; steps that need the pinned
-# grader `klt` are skipped by name when it is absent. Does NOT run
+# grader `klt` are skipped by name when it is absent or is not the released
+# wheel signoff/regenerate.sh pins (CI fails closed instead). Does NOT run
 # sim/selftest.sh (needs ngspice >= 46; see `npm run check:ci`).
 #
 # Usage:
@@ -18,6 +19,10 @@
 # repo fails the `discovery` step until its directory is added.
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Keep a relative override anchored to the caller for both the gate and regrade.
+if [[ -n "${KLT:-}" && "$KLT" != /* ]]; then
+  export KLT="$PWD/$KLT"
+fi
 cd "$ROOT" || exit 2
 PY="${PYTHON:-python3}"
 # An unclosed file handle fails the step instead of scrolling past (issue #212).
@@ -29,10 +34,90 @@ export PYTHONWARNINGS="error::ResourceWarning"
 TEST_DIRS=(design/tests signoff/tests manifests layout/tests scripts/tests)
 UNITTEST_DIRS=(sim/harness/tests)
 
-have_klt() {
-  [ -n "${KLT:-}" ] && [ -x "$KLT" ] && return 0
-  [ -x "$(dirname "$("$PY" -c 'import sys;print(sys.executable)')")/klt" ] && return 0
-  command -v klt >/dev/null 2>&1
+# Gate for a needs-klt step (issue #485): resolve the grader the way
+# signoff/verify-report.py does and assert it is the released registry wheel
+# signoff/regenerate.sh grades with -- the identity that script asserts, since
+# a same-version dev snapshot grades differently and makes the committed
+# report drift. Prints one line: the klt accepted, or the reason it is not
+# usable (exit 1). Runs $PY once per needs-klt step only, so every other step
+# pays no klt startup cost. Candidate order: $KLT (when set, the only
+# candidate -- never a fall-through to PATH), beside $PY, then PATH.
+klt_gate() {
+  "$PY" - <<'EOF'
+import json, os, re, shutil, subprocess, sys
+from pathlib import Path
+
+SOURCE = "signoff/regenerate.sh"
+try:
+    pin = re.search(r'^KLT_VERSION="([^"]+)"', Path(SOURCE).read_text(), re.M)
+except OSError as exc:
+    print(f"cannot read the grader pin in {SOURCE} ({exc})")
+    sys.exit(1)
+if not pin:
+    print(f'no KLT_VERSION="..." assignment in {SOURCE}')
+    sys.exit(1)
+want = pin.group(1)
+
+
+def reject(reason):
+    print(
+        f"{reason}; this step needs the released klayout-tools=={want} registry wheel "
+        f"(package_version={want}, git_tag=v{want}, is_release=true) -- set $KLT to that klt"
+    )
+    sys.exit(1)
+
+
+def resolve():
+    env = os.environ.get("KLT")
+    if env:
+        candidate = Path(env)
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate), "from $KLT"
+        reject(f"$KLT={env} is not an executable file")
+    beside = Path(sys.executable).parent / "klt"
+    if beside.is_file():
+        return str(beside), "beside $PY"
+    on_path = shutil.which("klt")
+    if on_path:
+        return on_path, "on PATH"
+    reject(f"no klt found (looked at $KLT, beside $PY={sys.executable} and on PATH)")
+
+
+def identity(klt, how):
+    cmd = f"`{klt} version --format json`"
+    try:
+        proc = subprocess.run(
+            [klt, "version", "--format", "json"],
+            capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=120,
+        )
+    except UnicodeDecodeError as exc:
+        reject(f"{cmd} produced invalid UTF-8 from the klt at {klt} ({how}): {exc}")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        reject(f"klt at {klt} ({how}) could not be run: {exc}")
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[-300:]
+        reject(f"{cmd} exited {proc.returncode} for the klt at {klt} ({how}): {detail}")
+    try:
+        info = json.loads(proc.stdout)
+    except ValueError:
+        info = None
+    if not isinstance(info, dict):
+        reject(f"{cmd} printed invalid JSON from the klt at {klt} ({how}): {proc.stdout.strip()[:200]!r}")
+    if (
+        info.get("package_version") != want
+        or info.get("git_tag") != f"v{want}"
+        or info.get("is_release") is not True
+    ):
+        reject(
+            f"klt at {klt} ({how}) reports package_version={info.get('package_version')} "
+            f"git_tag={info.get('git_tag')} is_release={info.get('is_release')}"
+        )
+
+
+klt, how = resolve()
+identity(klt, how)
+print(f"klt {klt} ({how}) is the released klayout-tools=={want} registry wheel")
+EOF
 }
 
 run_test_dirs() {
@@ -136,13 +221,19 @@ for i in "${!STEP_IDS[@]}"; do
   id="${STEP_IDS[$i]}"
   [ -z "$TARGET" ] || [[ "$id" == *"$TARGET"* ]] || continue
   name="${STEP_NAMES[$i]}"
-  if [ "${STEP_KLT[$i]}" = 1 ] && ! have_klt; then
-    if [ -n "$CI" ]; then
-      echo "::error title=$name::klt missing in CI; refusing to skip"
-      FAILED+=("$name (klt missing)"); continue
+  if [ "${STEP_KLT[$i]}" = 1 ]; then
+    GATE_RC=0
+    GATE="$(klt_gate)" || GATE_RC=$?
+    GATE="${GATE:-klt gate failed; see stderr}"
+    if [ "$GATE_RC" = 0 ]; then
+      echo "$GATE"
+    elif [ -n "$CI" ]; then
+      echo "::error title=$name::$GATE (refusing to skip in CI)"
+      FAILED+=("$name (klt missing or not the pinned release)"); continue
+    else
+      echo "SKIP ($GATE): $name"
+      SKIPPED+=("$name"); continue
     fi
-    echo "SKIP (klt not found; set \$KLT): $name"
-    SKIPPED+=("$name"); continue
   fi
   RAN=$((RAN + 1))
   group "$name"
@@ -161,7 +252,7 @@ for i in "${!STEP_IDS[@]}"; do
   fi
 done
 
-if [ -n "$TARGET" ] && [ "$RAN" = 0 ] && [ "${#SKIPPED[@]}" = 0 ]; then
+if [ -n "$TARGET" ] && [ "$RAN" = 0 ] && [ "${#SKIPPED[@]}" = 0 ] && [ "${#FAILED[@]}" = 0 ]; then
   echo "no step or test file matches '$TARGET' (try --list)"; exit 2
 fi
 echo "=== summary: ran $RAN, failed ${#FAILED[@]}, skipped ${#SKIPPED[@]}"

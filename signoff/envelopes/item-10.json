@@ -59,7 +59,7 @@
         "role": "hygiene",
         "path": "scripts/run-pdk-free-tests.sh",
         "passed": true,
-        "content_hash": "sha256:38516f3ab8a3aec1c4e108ec1614f2cfdef05fe08c0b2b8b1eebbd3c3eade519"
+        "content_hash": "sha256:70e33dce222a91c4fdb5ea98bed63f69f30db6a86522d22146711f378bf7b843"
       },
       {
         "check": "present",
@@ -80,7 +80,7 @@
         "role": "hygiene",
         "path": "signoff/verify-report.py",
         "passed": true,
-        "content_hash": "sha256:cb3349f83431b22ca6a7d470a1097d5a4de9a2d3bf8f2f1d0246b953a7ecd19d"
+        "content_hash": "sha256:11524f968a82e0f7fbb927b2a19630d6e85c85e1718c1090a98896bf36965b9d"
       },
       {
         "check": "command",
