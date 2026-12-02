@@ -618,6 +618,22 @@ def _values(corner: dict) -> dict[str, float | None]:
     return {m["name"]: m["value"] for m in corner["measurements"]}
 
 
+def _trip_from_probe(probe: dict) -> dict[tuple[str, float, float], float | None]:
+    """The offset-probe trip point (`dut_vos_v`) at every PVT point of a probe
+    report, keyed like `_point_key`. vrmp is a linear PWL from -vspan at t=0
+    to +vspan at tramp, so the ramp value at the flip (the harness's
+    `find v(rmp) at=t_flip`) is exactly this line. A point whose probe found
+    no flip maps to None: present in the dict, never filled."""
+    vos: dict[tuple[str, float, float], float | None] = {}
+    for corner in probe["corners"]:
+        t_flip = _values(corner).get("t_flip")
+        vos[_point_key(corner)] = (
+            None if t_flip is None
+            else -PROBE_VSPAN + 2 * PROBE_VSPAN * t_flip / PROBE_TRAMP
+        )
+    return vos
+
+
 # --------------------------------------------------------------------------- #
 # Derived quantities and grading
 # --------------------------------------------------------------------------- #
@@ -770,16 +786,7 @@ def measure(side: str, netlist: str, workdir: str, backend: str,
     probe_req = narrowed(_request("probe.spice", processes, PROBE_MEAS,
                                   "100n 80u 0 100n", TIMEOUT_PROBE_S, ["vsup"]))
     probe = _run_klt_sim(probe_req, workdir, "probe", backend)
-    vos: dict[tuple[str, float, float], float | None] = {}
-    for corner in probe["corners"]:
-        t_flip = _values(corner).get("t_flip")
-        # vrmp is a linear PWL from -vspan at t=0 to +vspan at tramp, so the
-        # ramp value at the flip (the harness's `find v(rmp) at=t_flip`) is
-        # exactly this line.
-        vos[_point_key(corner)] = (
-            None if t_flip is None
-            else -PROBE_VSPAN + 2 * PROBE_VSPAN * t_flip / PROBE_TRAMP
-        )
+    vos = _trip_from_probe(probe)
 
     # Stage 2: the overdrive ladder, one request per process corner (the
     # dut_vos source is keyed on temperature and supply only).

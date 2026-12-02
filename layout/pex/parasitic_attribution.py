@@ -354,21 +354,16 @@ def load_extracted() -> str:
     return text
 
 
+#: One probe trip-point rule for every study and for `pex_measure.measure`
+#: itself: pex_measure's own helper, read by design_lever_study as
+#: `pa._trip_from_probe`.
+_trip_from_probe = pm._trip_from_probe
+
+
 def cited_vos(side: str) -> dict[tuple[str, float, float], float]:
     """The cited probe's trip point at every PVT point (pex_measure's rule)."""
     probe = json.loads((CITED_MEASURE / side / "probe.report.json").read_text())
-    out = {}
-    for c in probe["corners"]:
-        t = pm._values(c).get("t_flip")
-        if t is not None:
-            out[pm._point_key(c)] = -pm.PROBE_VSPAN + 2 * pm.PROBE_VSPAN * t / pm.PROBE_TRAMP
-    return out
-
-
-def cited_rows() -> dict[tuple[str, str], dict]:
-    rep = json.loads(CITED_REPORT.read_text())
-    return {(r["corner_id"], r["spec_row"]): r for r in rep["delta"]
-            if r["corner_id"] in CORNER_IDS.values()}
+    return {k: x for k, x in _trip_from_probe(probe).items() if x is not None}
 
 
 # --------------------------------------------------------------------------- #
@@ -392,6 +387,16 @@ def probe_request(processes) -> dict:
 
 def ladder_request(process: str) -> dict:
     return budget_ladder_request(f"ladder-{process}", (process, TEMP_C, VDD_V))
+
+
+def _probe_tag_229(_t, _v) -> str:
+    """#229 runs one probe at its single fixed (TEMP_C, VDD_V): `probe`."""
+    return "probe"
+
+
+def _ladder_tag_229(pt) -> str:
+    """#229 names a ladder by process alone: `ladder-tt`."""
+    return f"ladder-{pt[0]}"
 
 
 def sha(text: str) -> str:
@@ -479,28 +484,10 @@ def submit(vdir: Path, tag: str, deck: str, request: dict, backend: str,
 
 
 def run_variant(v: dict, outdir: Path, backend: str, processes) -> dict:
-    vdir = outdir / v["id"]
-    vdir.mkdir(parents=True, exist_ok=True)
-    log = {"id": v["id"], "jobs": {}}
-    vos: dict[str, float | None] = {p: None for p in processes}
-    if v["centre"] == "probed":
-        r = submit(vdir, "probe", probe_deck(v["dut"]), probe_request(processes), backend)
-        log["jobs"]["probe"] = {k: r[k] for k in ("ok", "rc", "stderr", "attempts") if k in r}
-        if not r["ok"]:
-            return log
-        for c in r["report"]["corners"]:
-            t = pm._values(c).get("t_flip")
-            vos[c["process"]] = (None if t is None else
-                                 -pm.PROBE_VSPAN + 2 * pm.PROBE_VSPAN * t / pm.PROBE_TRAMP)
-    for p in processes:
-        if v["centre"] == "probed" and vos[p] is None:
-            log["jobs"][f"ladder-{p}"] = {"ok": False, "stderr": "probe found no trip point"}
-            continue
-        deck = ladder_deck(v["dut"], v["side"], p, v["centre"], vos[p])
-        r = submit(vdir, f"ladder-{p}", deck, ladder_request(p), backend)
-        log["jobs"][f"ladder-{p}"] = {k: r[k] for k in ("ok", "rc", "stderr", "attempts")
-                                      if k in r}
-    return log
+    """The #229 fixed-corner runner: the stage runner over this study's
+    points (every process at TEMP_C / VDD_V) under #229's own file tags."""
+    return run_budget_variant(v, outdir, backend, [(p, TEMP_C, VDD_V) for p in processes],
+                              probe_tag=_probe_tag_229, ladder_tag=_ladder_tag_229)
 
 
 def cmd_run(args) -> int:
@@ -540,78 +527,36 @@ def cmd_run(args) -> int:
 # Analysis
 # --------------------------------------------------------------------------- #
 
-def _variant_values(vdir: Path, processes) -> dict[str, dict]:
-    out = {}
-    probe = None
-    if (vdir / "probe.report.json").exists():
-        probe = json.loads((vdir / "probe.report.json").read_text())
-    for p in processes:
-        path = vdir / f"ladder-{p}.report.json"
-        if not path.exists() or not path.read_text().strip():
-            continue
-        rep = json.loads(path.read_text())
-        (corner,) = [c for c in rep["corners"] if c["process"] == p]
-        d = pm._derive(pm._values(corner))
-        if probe:
-            (pc,) = [c for c in probe["corners"] if c["process"] == p]
-            t = pm._values(pc).get("t_flip")
-            d["dut_vos_v"] = None if t is None else (
-                -pm.PROBE_VSPAN + 2 * pm.PROBE_VSPAN * t / pm.PROBE_TRAMP)
-        d["job_ids"] = sorted({
-            (r.get("environment") or {}).get("remote", {}).get("job_id")
-            for r in ([rep, probe] if probe else [rep])} - {None})
-        d["ladder_netlist_sha256"] = rep["environment"]["netlist_sha256"]
-        out[p] = d
-    return out
-
-
 def analyze(outdir: Path) -> dict:
     text = load_extracted()
     plan = {v["id"]: v for v in variants(text)}
-    cited = cited_rows()
-    res: dict[str, dict] = {}
-    for vid in plan:
-        vdir = outdir / vid
-        if vdir.is_dir():
-            res[vid] = _variant_values(vdir, PROCESSES)
-    missing = [(vid, p) for vid in plan for p in PROCESSES if p not in res.get(vid, {})]
-
-    controls = {}
-    for p in PROCESSES:
-        cid = CORNER_IDS[p]
-        for vid, key in (("ctrl", "extracted_value"), ("sch", "schematic_value")):
-            want = cited[(cid, "td_od50_ns")][key]
-            got = (res.get(vid, {}).get(p) or {}).get("td_od50_ns")
-            controls[f"{vid}@{cid}"] = {
-                "cited_td_od50_ns": want, "rerun_td_od50_ns": got,
-                "abs_diff_ns": None if got is None else abs(got - want),
-                "reproduces": got is not None and abs(got - want) <= CONTROL_TOL_NS,
-            }
-        want_vos = cited[(cid, "dut_vos_v")]["extracted_value"]
-        got_vos = (res.get("ctrl", {}).get(p) or {}).get("dut_vos_v")
-        controls[f"ctrl@{cid}"]["cited_dut_vos_v"] = want_vos
-        controls[f"ctrl@{cid}"]["rerun_dut_vos_v"] = got_vos
+    points = budget_points("two")
+    # The stage report reader under #229's tags; `res` is keyed by point, as
+    # `stage_controls` reads it, and `missing` keeps #229's (variant, process).
+    res = {vid: _budget_values(outdir / vid, points, _probe_tag_229, _ladder_tag_229)
+           for vid in plan if (outdir / vid).is_dir()}
+    missing = [(vid, pt[0]) for vid in plan for pt in points if pt not in res.get(vid, {})]
+    controls, valid = stage_controls(res, points)
     # Deck identity: the control's ladder decks must be the cited decks.
-    for p in PROCESSES:
-        cited_sha = json.loads((CITED_MEASURE / "extracted" / f"ladder-{p}.report.json")
+    for pt in points:
+        cited_sha = json.loads((CITED_MEASURE / "extracted" / f"ladder-{pt[0]}.report.json")
                                .read_text())["environment"]["netlist_sha256"]
-        got = (res.get("ctrl", {}).get(p) or {}).get("ladder_netlist_sha256")
-        controls[f"ctrl@{CORNER_IDS[p]}"]["deck_sha256_matches_cited"] = got == cited_sha
-    valid = all(c["reproduces"] for c in controls.values()) and all(
-        c.get("deck_sha256_matches_cited", True) for c in controls.values())
+        got = (res.get("ctrl", {}).get(pt) or {}).get("ladder_netlist_sha256")
+        controls[f"ctrl@{pid(pt)}"]["deck_sha256_matches_cited"] = got == cited_sha
+    valid = valid and all(c.get("deck_sha256_matches_cited", True) for c in controls.values())
 
     rows = []
     for vid, v in plan.items():
         row = {"id": vid, "group": v["group"], "removes": v["removes"], "corners": {}}
-        for p in PROCESSES:
-            r = res.get(vid, {}).get(p)
-            c = res.get("ctrl", {}).get(p)
-            s = res.get("sch", {}).get(p)
+        for pt in points:
+            r = res.get(vid, {}).get(pt)
+            c = res.get("ctrl", {}).get(pt)
+            s = res.get("sch", {}).get(pt)
             if not (r and c and s) or None in (r["td_od50_ns"], c["td_od50_ns"], s["td_od50_ns"]):
-                row["corners"][CORNER_IDS[p]] = None
+                row["corners"][pid(pt)] = None
                 continue
             gap = c["td_od50_ns"] - s["td_od50_ns"]
-            row["corners"][CORNER_IDS[p]] = {
+            row["corners"][pid(pt)] = {
                 "td_od50_ns": r["td_od50_ns"],
                 "td_od1_ns": r["td_od1_ns"], "td_od01_ns": r["td_od01_ns"],
                 "tau_ps": r["tau_ps"], "e_dec_fj": r["e_dec_fj"],
@@ -620,7 +565,8 @@ def analyze(outdir: Path) -> dict:
                 "delta_vs_ctrl_ns": r["td_od50_ns"] - c["td_od50_ns"],
                 "share_of_gap": (c["td_od50_ns"] - r["td_od50_ns"]) / gap,
                 "meets_1p5ns": r["td_od50_ns"] <= pm.SPEC_TD_OD50_NS_MAX,
-                "job_ids": r["job_ids"],
+                # #229 records the ladder's and the probe's fleet jobs together
+                "job_ids": sorted(set(r["job_ids"]) | set(r["probe_job_ids"])),
             }
         shares = [x["share_of_gap"] for x in row["corners"].values() if x]
         row["mean_share"] = sum(shares) / len(shares) if len(shares) == len(PROCESSES) else None
@@ -688,39 +634,25 @@ def cmd_analyze(args) -> int:
 
 
 def cmd_verify(args) -> int:
-    """PDK-free: every committed request/report pair was produced from the
-    deck this script regenerates (sha256 of the netlist each report ran),
-    and attribution.json is what `analyze` derives from the reports."""
+    """PDK-free: every committed request/report pair of every variant was
+    produced from the deck this script regenerates (sha256 of the netlist
+    each report ran) from the request generated here, and attribution.json
+    and attribution-table.md are what `analyze` derives from the reports."""
     outdir = Path(args.outdir).resolve()
     check_bench()
     text = load_extracted()
-    errors = []
-    for v in variants(text):
-        vdir = outdir / v["id"]
-        if not vdir.is_dir():
-            errors.append(f"{v['id']}: no evidence directory")
-            continue
-        vals = _variant_values(vdir, PROCESSES)
-        if v["centre"] == "probed":
-            rep = json.loads((vdir / "probe.report.json").read_text())
-            if rep["environment"]["netlist_sha256"] != sha(probe_deck(v["dut"])):
-                errors.append(f"{v['id']}/probe: report ran a different deck")
-        for p in PROCESSES:
-            if p not in vals:
-                errors.append(f"{v['id']}/ladder-{p}: no report")
-                continue
-            deck = ladder_deck(v["dut"], v["side"], p, v["centre"], vals[p].get("dut_vos_v"))
-            if vals[p]["ladder_netlist_sha256"] != sha(deck):
-                errors.append(f"{v['id']}/ladder-{p}: report ran a different deck")
-            req = json.loads((vdir / f"ladder-{p}.request.json").read_text())
-            if req != ladder_request(p):
-                errors.append(f"{v['id']}/ladder-{p}: request differs from the generated one")
+    errors = verify_stage_reports(outdir, variants(text), budget_points("two"),
+                                  probe_tag=_probe_tag_229, ladder_tag=_ladder_tag_229)
     committed = outdir / "attribution.json"
-    if committed.exists():
-        if json.loads(committed.read_text()) != json.loads(json.dumps(analyze(outdir))):
-            errors.append("attribution.json is not what `analyze` derives from the reports")
-    else:
+    if not committed.exists():
         errors.append("attribution.json missing")
+    else:
+        a = analyze(outdir)
+        if json.loads(committed.read_text()) != json.loads(json.dumps(a)):
+            errors.append("attribution.json is not what `analyze` derives from the reports")
+        table = outdir / "attribution-table.md"
+        if not table.exists() or table.read_text().partition("\n")[2] != table_md(a):
+            errors.append("attribution-table.md is not what `analyze` generates")
     for e in errors:
         print(f"FAIL {e}")
     print(f"verify: {len(errors)} error(s)")
@@ -896,28 +828,26 @@ def budget_ladder_deck(dut: str, side: str, process: str, centre: str,
     return pm._flatten(dut, pm._main_body(), [pm._vos_source(table)])
 
 
-def _trip_from_probe(rep: dict) -> dict[tuple[str, float, float], float | None]:
-    out = {}
-    for c in rep["corners"]:
-        t = pm._values(c).get("t_flip")
-        out[pm._point_key(c)] = (None if t is None else
-                                 -pm.PROBE_VSPAN + 2 * pm.PROBE_VSPAN * t / pm.PROBE_TRAMP)
-    return out
-
-
 def _probe_tag(t, v):
     return f"probe-{tv_tag(t, v)}"
 
 
+def _ladder_tag(pt) -> str:
+    return f"ladder-{pid(pt)}"
+
+
 def run_budget_variant(v: dict, outdir: Path, backend: str, points, capacity_wait_s=None,
-                       validate_probe=None) -> dict:
+                       validate_probe=None, probe_tag=_probe_tag, ladder_tag=_ladder_tag) -> dict:
+    """Run one variant: a probe per (T, V) group of `points` when it is
+    probe-centred, then one ladder per point, each written under its tag
+    (`probe_tag(t, v)` / `ladder_tag(pt)`, the stage names by default)."""
     vdir = outdir / v["id"]
     vdir.mkdir(parents=True, exist_ok=True)
     log = {"id": v["id"], "jobs": {}}
     trips: dict[tuple[str, float, float], float | None] = {}
     if v["centre"] == "probed":
         for (t, vv), procs in tv_groups(points).items():
-            tag = _probe_tag(t, vv)
+            tag = probe_tag(t, vv)
             request = budget_probe_request(tag, procs, t, vv)
             r = submit(vdir, tag, probe_deck(v["dut"]), request, backend, capacity_wait_s)
             if r["ok"] and validate_probe is not None:
@@ -931,7 +861,7 @@ def run_budget_variant(v: dict, outdir: Path, backend: str, points, capacity_wai
         if any(not j.get("ok") for j in log["jobs"].values()):
             return log
     for pt in points:
-        tag = f"ladder-{pid(pt)}"
+        tag = ladder_tag(pt)
         if v["centre"] == "probed" and trips.get(pt) is None:
             log["jobs"][tag] = {"ok": False, "stderr": "probe found no trip point"}
             continue
@@ -1096,17 +1026,21 @@ def cmd_budget_plan(args) -> int:
     return 0
 
 
-def _budget_values(vdir: Path, points) -> dict:
+def _budget_values(vdir: Path, points, probe_tag=_probe_tag, ladder_tag=_ladder_tag) -> dict:
+    """Each point's ladder report, derived, plus its probed trip point and
+    the fleet job ids (the ladder's own, and the probes' separately). Reports
+    are read under the same tags `run_budget_variant` wrote them."""
     out = {}
     probes = {}
     probe_jobs: set[str] = set()
-    for f in sorted(vdir.glob("probe-*.report.json")):
-        if f.read_text().strip():
-            prep = json.loads(f.read_text())
+    for t, vv in tv_groups(points):
+        path = vdir / f"{probe_tag(t, vv)}.report.json"
+        if path.exists() and path.read_text().strip():
+            prep = json.loads(path.read_text())
             probes.update(_trip_from_probe(prep))
             probe_jobs.add(((prep.get("environment") or {}).get("remote") or {}).get("job_id"))
     for pt in points:
-        path = vdir / f"ladder-{pid(pt)}.report.json"
+        path = vdir / f"{ladder_tag(pt)}.report.json"
         if not path.exists() or not path.read_text().strip():
             continue
         rep = json.loads(path.read_text())
@@ -1418,42 +1352,60 @@ def cmd_budget_verify(args) -> int:
                         budget_analyze, budget_table_md)
 
 
-def verify_stage_reports(outdir: Path, plan: list[dict], points) -> list[str]:
+def _request_error(path: Path, generated: dict) -> str | None:
+    """Why the request at `path` is not the one generated here, or None when
+    it is. Never raises: a missing, unreadable or unparsable file is reported."""
+    if not path.exists():
+        return "no request"
+    try:
+        same = json.loads(path.read_text()) == generated
+    except (OSError, ValueError):
+        same = False
+    return None if same else "request differs from the generated one"
+
+
+def verify_stage_reports(outdir: Path, plan: list[dict], points, probe_tag=_probe_tag,
+                         ladder_tag=_ladder_tag) -> list[str]:
     """Every probe / ladder report of the plan ran the deck regenerated here
-    from the committed inputs, from the request generated here."""
+    from the committed inputs, from the request generated here. A missing
+    report, a missing or edited request, or a ladder whose probed trip point
+    is gone is a FAIL line naming the variant and its tag -- verification
+    reports, it never raises."""
     errors = []
     for v in plan:
         vdir = outdir / v["id"]
         if not vdir.is_dir():
             errors.append(f"{v['id']}: no evidence directory")
             continue
-        vals = _budget_values(vdir, points)
+        vals = _budget_values(vdir, points, probe_tag, ladder_tag)
         if v["centre"] == "probed":
             for (t, vv), procs in tv_groups(points).items():
-                tag = _probe_tag(t, vv)
+                tag = probe_tag(t, vv)
                 rp = vdir / f"{tag}.report.json"
                 if not rp.exists():
                     errors.append(f"{v['id']}/{tag}: no report")
-                    continue
-                if json.loads(rp.read_text())["environment"]["netlist_sha256"] != \
+                elif json.loads(rp.read_text())["environment"]["netlist_sha256"] != \
                         sha(probe_deck(v["dut"])):
                     errors.append(f"{v['id']}/{tag}: report ran a different deck")
-                if json.loads((vdir / f"{tag}.request.json").read_text()) != \
-                        budget_probe_request(tag, procs, t, vv):
-                    errors.append(f"{v['id']}/{tag}: request differs from the generated one")
+                e = _request_error(vdir / f"{tag}.request.json",
+                                   budget_probe_request(tag, procs, t, vv))
+                if e:
+                    errors.append(f"{v['id']}/{tag}: {e}")
         for pt in points:
-            tag = f"ladder-{pid(pt)}"
+            tag = ladder_tag(pt)
             if pt not in vals:
                 errors.append(f"{v['id']}/{tag}: no report")
-                continue
-            vos_at = {(t, vv): vals.get((p, t, vv), {}).get("dut_vos_v")
-                      for (p, t, vv) in points if p == pt[0]}
-            deck = budget_ladder_deck(v["dut"], v["side"], pt[0], v["centre"], vos_at)
-            if vals[pt]["ladder_netlist_sha256"] != sha(deck):
-                errors.append(f"{v['id']}/{tag}: report ran a different deck")
-            if json.loads((vdir / f"{tag}.request.json").read_text()) != \
-                    budget_ladder_request(tag, pt):
-                errors.append(f"{v['id']}/{tag}: request differs from the generated one")
+            else:
+                vos_at = {(t, vv): vals.get((p, t, vv), {}).get("dut_vos_v")
+                          for (p, t, vv) in points if p == pt[0]}
+                if v["centre"] == "probed" and any(x is None for x in vos_at.values()):
+                    errors.append(f"{v['id']}/{tag}: no probed trip point")
+                elif vals[pt]["ladder_netlist_sha256"] != sha(
+                        budget_ladder_deck(v["dut"], v["side"], pt[0], v["centre"], vos_at)):
+                    errors.append(f"{v['id']}/{tag}: report ran a different deck")
+            e = _request_error(vdir / f"{tag}.request.json", budget_ladder_request(tag, pt))
+            if e:
+                errors.append(f"{v['id']}/{tag}: {e}")
     return errors
 
 
