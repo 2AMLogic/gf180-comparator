@@ -254,6 +254,12 @@ def _finite(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
+def _requested_pvt_points(request: dict, vdd: float) -> list[tuple[str, float, float]]:
+    """Physical PVT coordinates of one supply leg, before corner-ID formatting."""
+    corners = request["corners"]
+    return [(p["name"], float(t), vdd) for p in corners["process"] for t in corners["temperature_c"]]
+
+
 def expected_units(request: dict, vdd: float) -> dict[str, set[str]]:
     """Saved request -> {corner_id: expected sample ids} (the requested grid).
 
@@ -262,12 +268,7 @@ def expected_units(request: dict, vdd: float) -> dict[str, set[str]]:
     (sample ids `mc0`..`mc{n-1}`; a plain corner has the single id "")."""
     n = (request.get("monte_carlo") or {}).get("n")
     samples = {f"mc{i}" for i in range(n)} if isinstance(n, int) and n > 0 else {""}
-    c = request["corners"]
-    return {
-        hc.corner_id(p["name"], float(t), vdd): set(samples)
-        for p in c["process"]
-        for t in c["temperature_c"]
-    }
+    return {hc.corner_id(*point): set(samples) for point in _requested_pvt_points(request, vdd)}
 
 
 def collect_checked(report: dict, request: dict, vdd: float, tag: str = "") -> tuple[dict, list, list]:
@@ -2125,30 +2126,31 @@ def mint_cm_index(a) -> int:
     reports, requests, link_notes, engine, pdk, unverified, drift = _qualify_reports(work, b, names, a)
     samples: dict = {}
     issues: list[str] = []
-    expected = 0
-    for n, (_, v) in names.items():
+    requested_grid = set()
+    for n, request in requests.items():
+        v = float(b["requests"][n]["vdd"])
         pair_cm_window_reports([reports[n]])  # one report per supply point, by construction
-        got, iss = collect_cm_index(reports[n], requests[n], v)
+        got, iss = collect_cm_index(reports[n], request, v)
         issues += [f"{n}: {i}" for i in iss]
-        expected += len(expected_units(requests[n], v))
+        requested_grid.update(_requested_pvt_points(request, v))
         for cid, smp in got.items():
             samples.setdefault(cid, {}).update(smp)
+    expected = len(requested_grid)
     mcs = {json.dumps(r.get("monte_carlo"), sort_keys=True) for r in requests.values()}
     if len(mcs) > 1:
         issues.append(f"MC_DECLARATION_MISMATCH: requests disagree on monte_carlo: {sorted(mcs)}")
     derived, dprob = derive_cm_window(samples)
     problems = issues + dprob
     complete = not problems and len(derived) == expected
-    # Full coverage is a claim about the staged manifest's WHOLE grid, never
-    # the requested subset (issue #480): exact corner-id sets, `mc_n`
-    # orthogonal. An unresolvable manifest grid establishes nothing.
+    # Display IDs round voltage and temperature. Compare the verified physical
+    # coordinates before granting full-grid reference status (issue #480).
     try:
-        manifest_grid = {p.corner_id for p in hc.build_grid(
+        manifest_grid = {(p.corner.name, p.temp_c, p.vdd) for p in hc.build_grid(
             hc.resolve_corners(list(tb.corners)), tb.temperatures_c,
             hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance))}
     except Exception:
         manifest_grid = None
-    full_grid = manifest_grid is not None and set(derived) == manifest_grid
+    full_grid = requested_grid == manifest_grid
     if not derived:
         print("\n".join(["no complete PVT point: nothing derived, no record written"] + problems[:60]), file=sys.stderr)
         raise SystemExit(f"EMPTY_RESULT: {bench} produced no complete PVT point; refusing to publish a record")
@@ -2170,11 +2172,14 @@ def mint_cm_index(a) -> int:
     elif not citable:
         claim = "NOT-CITABLE DIAGNOSTIC (full coverage NOT claimed; source identity not citable, see Commit)"
     else:
-        claim = ("COMPLETE for the REQUESTED PVT SUBSET: every requested point returned every draw with verified "
-                 "coordinates, but the bundle does not cover the staged manifest's full process x temperature x "
-                 "supply grid"
-                 + (f" ({len(derived)} of {len(manifest_grid)} points)" if manifest_grid else "")
-                 + "; full coverage NOT claimed -- not full-grid reference evidence")
+        claim = f"Requested PVT points complete ({len(derived)} of {expected}). "
+        if manifest_grid is None:
+            claim += "Staged manifest coverage could not be determined"
+        else:
+            overlap = len(requested_grid & manifest_grid)
+            claim += (f"Staged manifest points covered ({overlap} of {len(manifest_grid)}). "
+                      f"Additional off-grid points ({expected - overlap})")
+        claim += ". Exact manifest grid required for reference evidence (full coverage NOT claimed)"
     lines = [
         f"# Record {rid}", "",
         f"- **Record ID**: {rid}",

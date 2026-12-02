@@ -1713,42 +1713,43 @@ class CmIndexReplay(unittest.TestCase):
             with mock.patch.object(tp, "EXP", exp):
                 self.assertEqual(tp._record_path(None), exp / "records" / f"{rec['record_id']}.json")
 
-    def test_restricted_grid_replay_is_complete_but_not_full_coverage(self):
-        """Issue #480: a bundle generated with --corners / --temps / --supply-v
-        / --supply-tolerance ingests over its OWN grid (every requested point
-        completes, rc 0), yet the record must say it covers a subset --
-        `full_coverage` and `reference` false, a claim that does not read FULL
-        COVERAGE -- and the tolerance probe must refuse it as a full-grid input."""
+    def test_non_manifest_grid_replay_is_complete_but_not_full_coverage(self):
+        """A completed subset, shifted grid or superset cannot supply a full-grid reference."""
         procs, temps, rails = ("tt", "ff", "ss", "fs", "sf"), (-40, 27, 125), (2.97, 3.3, 3.63)
 
         def grid(ps, ts, vs):
             return {f"{p}_{t:g}c_{v:.2f}v" for p in ps for t in ts for v in vs}
+
+        # Each case pins the displayed record IDs and the physical manifest overlap independently.
         cases = (
-            ("--corners tt --temps 27 --supply-v 3.30", ("--corners", "tt", "--temps", "27", "--supply-v", "3.30"),
-             grid(("tt",), (27,), (3.3,))),
-            ("--corners tt --temps 27 (every rail)", ("--corners", "tt", "--temps", "27"), grid(("tt",), (27,), rails)),
-            ("--corners ss", ("--corners", "ss"), grid(("ss",), temps, rails)),
-            ("--supply-v 3.63", ("--supply-v", "3.63"), grid(procs, temps, (3.63,))),
-            # The full grid's POINT COUNT over other rails: a count-based gate would pass it.
-            ("--supply-tolerance 0.05", ("--supply-tolerance", "0.05"), grid(procs, temps, (3.135, 3.3, 3.465))),
+            ("--corners tt --temps 27 --supply-v 3.30", grid(("tt",), (27,), (3.3,)), 1),
+            ("--corners tt --temps 27", grid(("tt",), (27,), rails), 3),
+            ("--corners ss", grid(("ss",), temps, rails), 9),
+            ("--supply-v 3.63", grid(procs, temps, (3.63,)), 15),
+            ("--supply-tolerance 0.05", grid(procs, temps, (3.135, 3.3, 3.465)), 15),
+            # These grids have the same displayed IDs as the full manifest.
+            ("--supply-tolerance 0.101", grid(procs, temps, rails), 15),
+            ("--temps -40 27.00001 125", grid(procs, temps, rails), 30),
+            ("--temps -40 27 125 85", grid(procs, (*temps, 85), rails), 45),
         )
-        for label, extra, want in cases:
-            with self.subTest(label), tempfile.TemporaryDirectory() as td:
+        for flags, want, overlap in cases:
+            with self.subTest(flags), tempfile.TemporaryDirectory() as td:
                 td = Path(td)
-                rc, rec, _ = _ingest(td, _cm_index_work(td, 2, *extra), bench=mk.CM_INDEX_BENCH)
-                self.assertEqual(rc, 0, label)
-                self.assertEqual((rec["outcome"], rec["points"], rec["problems"]),
-                                 ("complete", rec["expected_points"], []), label)
-                self.assertTrue(rec["complete"] and rec["citable"], label)
-                self.assertEqual(rec["not_citable_reasons"], [], label)
-                self.assertFalse(rec["full_coverage"] or rec["reference"], label)
-                self.assertEqual(set(rec["derived"]), want, label)
+                rc, rec, _ = _ingest(td, _cm_index_work(td, 2, *flags.split()), bench=mk.CM_INDEX_BENCH)
+                self.assertEqual(rc, 0)
+                self.assertEqual((rec["outcome"], rec["points"], rec["expected_points"], rec["problems"]),
+                                 ("complete", len(want), len(want), []))
+                self.assertTrue(rec["complete"] and rec["citable"])
+                self.assertEqual(rec["not_citable_reasons"], [])
+                self.assertFalse(rec["full_coverage"] or rec["reference"])
+                self.assertEqual(set(rec["derived"]), want)
                 exp = td / "evidence" / mk.CM_INDEX_BENCH
                 md = _record_md(exp, rec)
                 claim = _claim_line(md)
-                self.assertIn("COMPLETE for the REQUESTED PVT SUBSET", claim)
+                self.assertIn(f"Requested PVT points complete ({len(want)} of {len(want)})", claim)
+                self.assertIn(f"Staged manifest points covered ({overlap} of 45)", claim)
+                self.assertIn(f"Additional off-grid points ({len(want) - overlap})", claim)
                 self.assertIn("full coverage NOT claimed", claim)
-                self.assertIn(f"({len(want)} of 45 points)", claim)
                 self.assertNotIn("FULL COVERAGE", md)
                 with mock.patch.object(tp, "EXP", exp):
                     with self.assertRaises(tp.ProbeRefused) as cm:
