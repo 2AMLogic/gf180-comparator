@@ -15,6 +15,8 @@ import copy
 import hashlib
 import importlib.util
 import json
+import os
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -278,6 +280,72 @@ class Pins(TreeCase):
         problems = VERIFY.verify_pins(m)
         self.assertEqual(len(problems), 1)
         self.assertIn("item 6 citation", problems[0])
+
+
+class FindKlt(unittest.TestCase):
+    """Resolution order of find_klt() (#485): $KLT when set (then the only
+    candidate), else beside the interpreter, else PATH."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.beside = self._stub(root / "py")
+        self.on_path = self._stub(root / "pathbin")
+        self.override = self._stub(root / "envbin")
+        environ = mock.patch.dict(os.environ)
+        environ.start()
+        self.addCleanup(environ.stop)
+        os.environ.pop("KLT", None)
+        for patcher in (
+            mock.patch.object(sys, "executable", str(root / "py" / "python3")),
+            mock.patch.object(VERIFY.shutil, "which", lambda name: str(self.on_path)),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    @staticmethod
+    def _stub(d: Path) -> Path:
+        d.mkdir(parents=True)
+        p = d / "klt"
+        p.write_text("#!/bin/sh\n")
+        p.chmod(0o755)
+        return p
+
+    def test_env_override_wins_over_beside_interpreter_and_path(self) -> None:
+        os.environ["KLT"] = str(self.override)
+        self.assertEqual(VERIFY.find_klt(), str(self.override))
+
+    def test_empty_env_override_is_ignored(self) -> None:
+        os.environ["KLT"] = ""
+        self.assertEqual(VERIFY.find_klt(), str(self.beside))
+
+    def test_beside_interpreter_wins_over_path(self) -> None:
+        self.assertEqual(VERIFY.find_klt(), str(self.beside))
+
+    def test_path_when_nothing_beside_interpreter(self) -> None:
+        self.beside.unlink()
+        self.assertEqual(VERIFY.find_klt(), str(self.on_path))
+
+    def test_env_override_pointing_at_nothing_fails_clearly(self) -> None:
+        os.environ["KLT"] = "/nonexistent/klt"
+        with self.assertRaises(SystemExit) as cm:
+            VERIFY.find_klt()
+        self.assertIn("$KLT=/nonexistent/klt", str(cm.exception))
+
+    def test_env_override_not_executable_fails_clearly(self) -> None:
+        self.override.chmod(0o644)
+        os.environ["KLT"] = str(self.override)
+        with self.assertRaises(SystemExit) as cm:
+            VERIFY.find_klt()
+        self.assertIn(str(self.override), str(cm.exception))
+
+    def test_nothing_found_fails_with_the_ci_pin(self) -> None:
+        self.beside.unlink()
+        with mock.patch.object(VERIFY.shutil, "which", lambda name: None):
+            with self.assertRaises(SystemExit) as cm:
+                VERIFY.find_klt()
+        self.assertIn("klayout-tools==", str(cm.exception))
 
 
 if __name__ == "__main__":

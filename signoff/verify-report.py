@@ -61,6 +61,10 @@ Run from anywhere inside the repository:
 
     python3 signoff/verify-report.py
 
+The grader is the klt named by ``$KLT``, else the one beside the running
+interpreter, else the one on PATH; use ``$KLT`` to name the pinned release
+when the klt on PATH is a different build.
+
 CI runs exactly this command (``.github/workflows/signoff.yml``), after
 installing the pinned grader (``klayout-tools==0.8.0``, the PyPI registry
 wheel -- the same distribution ``signoff/regenerate.sh`` grades with; see
@@ -79,6 +83,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -234,9 +239,18 @@ ITEM_FIELDS = ("tier", "id", "title", "status", "reason")
 
 
 def find_klt() -> str:
-    """Prefer the klt installed alongside this script's interpreter (CI's
-    venv layout), then any klt on PATH. Absent both, there is nothing to
+    """Resolve the grader the way scripts/run-pdk-free-tests.sh does: the
+    ``$KLT`` override when set (then the only candidate -- a ``$KLT`` that is
+    not an executable file is an error, never a silent fall-through to another
+    klt), else the klt installed alongside this script's interpreter (CI's
+    venv layout), else any klt on PATH. Absent all, there is nothing to
     verify with -- fail with the install version CI pins."""
+    env = os.environ.get("KLT")
+    if env:
+        override = Path(env)
+        if override.is_file() and os.access(override, os.X_OK):
+            return str(override)
+        sys.exit(f"$KLT={env} is not an executable file")
     beside_interpreter = Path(sys.executable).parent / "klt"
     if beside_interpreter.is_file():
         return str(beside_interpreter)
@@ -244,7 +258,7 @@ def find_klt() -> str:
     if on_path:
         return on_path
     sys.exit(
-        "no klt binary found (looked next to "
+        "no klt binary found (looked at $KLT, next to "
         f"{sys.executable} and on PATH) -- install the pinned grader per "
         "signoff/README.md, e.g.\n"
         "  python -m pip install klayout-tools==0.8.0"
