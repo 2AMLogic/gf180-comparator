@@ -33,7 +33,6 @@ Usage:  python3 layout/pex/preamp_noise_probe.py --outdir <dir>
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import math
 import os
@@ -47,10 +46,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO_ROOT, "sim"))
+sys.path.insert(0, os.path.join(REPO_ROOT, "sim", "tools"))
 sys.path.insert(0, os.path.join(REPO_ROOT, "layout"))
 
 import preamp_nodes  # noqa: E402
 import run_extract_sim  # noqa: E402
+from harness import corners as hc  # noqa: E402
+from mk_klt_request import sha256_file as sha256  # noqa: E402
 
 TB_SPICE = os.path.join(REPO_ROOT, "sim", "comparator-preamp-noise", "testbench",
                         "tb_preamp_noise.spice")
@@ -62,13 +64,8 @@ GDS = os.path.join(REPO_ROOT, "layout", "comparator.gds")
 TEMP_C = 27.0
 VDD = 3.3
 #: Typical bundle, the harness's own `tt` corner (sim/harness/corners.py).
-TT_SECTIONS = ("typical", "res_typical", "bjt_typical", "diode_typical",
-               "moscap_typical", "mimcap_typical")
+TT_SECTIONS = hc.resolve_corners(["tt"])[0].sections
 C_ROUTE_BENCH = "10f"  # the committed bench's stated routing allowance
-
-
-def sha256(path: str) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def _cmd(*argv: str) -> str:
@@ -166,12 +163,17 @@ def run_ngspice(deck: str, deck_path: str, log_path: str) -> dict[str, float]:
     return parse_measures(text)
 
 
+def finite_positive(v: object) -> bool:
+    return (isinstance(v, (int, float)) and not isinstance(v, bool)
+            and math.isfinite(v) and v > 0)
+
+
 def check_finite_positive(vals: dict[str, float], obs_names: list[str]) -> list[str]:
     bad = []
     for name in obs_names:
         for k in ("av_dc", "onoise_uv", "onoise_hf_uv", "vn_in_uv", "vn_in_hf_uv"):
             v = vals.get(f"m_{name}_{k}")
-            if v is None or not math.isfinite(v) or v <= 0:
+            if not finite_positive(v):
                 bad.append(f"{name}.{k}={v!r}")
     return bad
 
