@@ -254,6 +254,12 @@ def _finite(v) -> bool:
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
+def _requested_pvt_points(request: dict, vdd: float) -> list[tuple[str, float, float]]:
+    """Physical PVT coordinates of one supply leg, before corner-ID formatting."""
+    corners = request["corners"]
+    return [(p["name"], float(t), vdd) for p in corners["process"] for t in corners["temperature_c"]]
+
+
 def expected_units(request: dict, vdd: float) -> dict[str, set[str]]:
     """Saved request -> {corner_id: expected sample ids} (the requested grid).
 
@@ -262,12 +268,7 @@ def expected_units(request: dict, vdd: float) -> dict[str, set[str]]:
     (sample ids `mc0`..`mc{n-1}`; a plain corner has the single id "")."""
     n = (request.get("monte_carlo") or {}).get("n")
     samples = {f"mc{i}" for i in range(n)} if isinstance(n, int) and n > 0 else {""}
-    c = request["corners"]
-    return {
-        hc.corner_id(p["name"], float(t), vdd): set(samples)
-        for p in c["process"]
-        for t in c["temperature_c"]
-    }
+    return {hc.corner_id(*point): set(samples) for point in _requested_pvt_points(request, vdd)}
 
 
 def collect_checked(report: dict, request: dict, vdd: float, tag: str = "") -> tuple[dict, list, list]:
@@ -471,67 +472,70 @@ CM_WINDOW_COMMON_MODES = ("dn", "mid", "up")
 CM_COORD_TOL_V = 1e-6
 
 
-def check_cm_window_request(req: dict) -> list[str]:
-    """REQUEST_SHAPE_INVALID issues; [] only for ONE dc analysis per draw whose
-    18 values all index that one solve with the fixed label -> point mapping."""
+def _check_cm_request(req: dict, *, dc_args: str, sweep: str, measurements, key: str,
+                      forbidden: str, forbidden_why: str, enforce: bool = False) -> list[str]:
+    """The request-shape checks shared by both common-mode adapters: ONE dc
+    analysis over a mismatch draw set whose 18 measurements are exactly the
+    fixed six-point set, each reading its own point through `key` (`expr` for
+    the nested sweep, `spice` for the index cards) and never through the
+    other adapter's form."""
     issues = []
-    if req.get("analysis") != {"kind": "dc", "args": mk.CM_WINDOW_DC_ARGS}:
-        issues.append(f"REQUEST_SHAPE_INVALID: analysis {req.get('analysis')!r} is not the one nested "
-                      f"sweep `dc {mk.CM_WINDOW_DC_ARGS}`")
+    if req.get("analysis") != {"kind": "dc", "args": dc_args}:
+        issues.append(f"REQUEST_SHAPE_INVALID: analysis {req.get('analysis')!r} is not the one {sweep} "
+                      f"`dc {dc_args}`")
     mc = req.get("monte_carlo") or {}
     if mc.get("vary") != "mismatch" or not isinstance(mc.get("n"), int) or mc["n"] < 1:
         issues.append(f"REQUEST_SHAPE_INVALID: monte_carlo {req.get('monte_carlo')!r} is not a mismatch draw set")
-    want = {m["name"]: m["expr"] for m in mk.cm_window_measurements()}
+    want = {m["name"]: m[key] for m in measurements()}
     got = req.get("measurements") or []
     names = [m.get("name") for m in got]
     if sorted(map(str, names)) != sorted(want):
         issues.append(f"REQUEST_SHAPE_INVALID: measurements {sorted(map(str, names))} != the six-point set")
     for m in got:
-        if "spice" in m:
-            issues.append(f"REQUEST_SHAPE_INVALID: {m.get('name')!r} is a `.meas` card; `at=` on the nested "
-                          "sweep cannot select the outer common-mode coordinate")
-        elif m.get("name") in want and m.get("expr") != want[m["name"]]:
-            issues.append(f"REQUEST_SHAPE_INVALID: {m['name']!r} reads {m.get('expr')!r}, its point is "
+        if forbidden in m:
+            issues.append(f"REQUEST_SHAPE_INVALID: {m.get('name')!r} {forbidden_why}")
+        elif m.get("name") in want and m.get(key) != want[m["name"]]:
+            issues.append(f"REQUEST_SHAPE_INVALID: {m['name']!r} reads {m.get(key)!r}, its point is "
                           f"{want[m['name']]!r}")
-    if (req.get("batch") or {}).get("runner_version_check") != "enforce":
+    if enforce and (req.get("batch") or {}).get("runner_version_check") != "enforce":
         issues.append("REQUEST_SHAPE_INVALID: batch.runner_version_check must be 'enforce' (an older runner "
                       "must refuse before simulating, not be detected afterwards)")
     return issues
+
+
+def check_cm_window_request(req: dict) -> list[str]:
+    """REQUEST_SHAPE_INVALID issues; [] only for ONE dc analysis per draw whose
+    18 values all index that one solve with the fixed label -> point mapping."""
+    return _check_cm_request(
+        req, dc_args=mk.CM_WINDOW_DC_ARGS, sweep="nested sweep", measurements=mk.cm_window_measurements,
+        key="expr", forbidden="spice",
+        forbidden_why="is a `.meas` card; `at=` on the nested sweep cannot select the outer common-mode coordinate",
+        enforce=True)
 
 
 def check_cm_index_request(req: dict) -> list[str]:
     """REQUEST_SHAPE_INVALID issues; [] only for ONE monotonic-index dc analysis
     per draw whose 18 raw `.meas dc ... at=<k>` cards are exactly the fixed
     label -> index mapping (issue #218). No `expr` entry is accepted."""
-    issues = []
-    if req.get("analysis") != {"kind": "dc", "args": mk.CM_INDEX_DC_ARGS}:
-        issues.append(f"REQUEST_SHAPE_INVALID: analysis {req.get('analysis')!r} is not the one monotonic "
-                      f"index sweep `dc {mk.CM_INDEX_DC_ARGS}`")
-    mc = req.get("monte_carlo") or {}
-    if mc.get("vary") != "mismatch" or not isinstance(mc.get("n"), int) or mc["n"] < 1:
-        issues.append(f"REQUEST_SHAPE_INVALID: monte_carlo {req.get('monte_carlo')!r} is not a mismatch draw set")
-    want = {m["name"]: m["spice"] for m in mk.cm_index_measurements()}
-    got = req.get("measurements") or []
-    names = [m.get("name") for m in got]
-    if sorted(map(str, names)) != sorted(want):
-        issues.append(f"REQUEST_SHAPE_INVALID: measurements {sorted(map(str, names))} != the six-point set")
-    for m in got:
-        if "expr" in m:
-            issues.append(f"REQUEST_SHAPE_INVALID: {m.get('name')!r} is an `expr` entry; the index bench "
-                          "uses raw `.meas` cards")
-        elif m.get("name") in want and m.get("spice") != want[m["name"]]:
-            issues.append(f"REQUEST_SHAPE_INVALID: {m['name']!r} reads {m.get('spice')!r}, its point is "
-                          f"{want[m['name']]!r}")
-    return issues
+    return _check_cm_request(
+        req, dc_args=mk.CM_INDEX_DC_ARGS, sweep="monotonic index sweep", measurements=mk.cm_index_measurements,
+        key="spice", forbidden="expr", forbidden_why="is an `expr` entry; the index bench uses raw `.meas` cards")
+
+
+def _fleet_runners(report: dict) -> list | None:
+    """The fleet runner descriptors a report names (`environment.remote`):
+    the `fleet` shard list when present, else the single remote descriptor.
+    None when the report names no runner list at all."""
+    remote = (report.get("environment") or {}).get("remote")
+    runners = (remote.get("fleet") or [remote]) if isinstance(remote, dict) else remote
+    return runners if isinstance(runners, list) and runners else None
 
 
 def check_cm_index_executor(report: dict) -> list[str]:
     """The report must name the fleet runner that produced it (executor
     identity). No `expr` capability is needed, so no version gate."""
-    remote = (report.get("environment") or {}).get("remote")
-    runners = (remote.get("fleet") or [remote]) if isinstance(remote, dict) else remote
-    if not isinstance(runners, list) or not runners or not all(
-            isinstance(r, dict) and r.get("runner_klt_version") for r in runners):
+    runners = _fleet_runners(report)
+    if not runners or not all(isinstance(r, dict) and r.get("runner_klt_version") for r in runners):
         return ["UNSUPPORTED_EXECUTOR_CAPABILITY: report names no fleet runner (environment.remote)"]
     return []
 
@@ -545,9 +549,8 @@ def collect_cm_index(report: dict, request: dict, vdd: float) -> tuple[dict, lis
 def check_cm_window_executor(report: dict) -> list[str]:
     """UNSUPPORTED_EXECUTOR_CAPABILITY unless every runner that produced the
     report is a version-matched klt with `expr` (environment.remote)."""
-    remote = (report.get("environment") or {}).get("remote")
-    runners = (remote.get("fleet") or [remote]) if isinstance(remote, dict) else remote
-    if not isinstance(runners, list) or not runners:
+    runners = _fleet_runners(report)
+    if not runners:
         return ["UNSUPPORTED_EXECUTOR_CAPABILITY: report names no fleet runner (environment.remote)"]
     issues = []
     for r in runners:
@@ -2050,58 +2053,111 @@ def reproduce_line(bench: str, b: dict, r: dict, tb) -> str:
     return out
 
 
-def mint_cm_index(a) -> int:
-    """Issue #218: append-only record for the monotonic-index common-mode
-    bench. UNSCORED: no ratified bound exists, so there is no target/stretch
-    verdict and the consumer's rejection verdict stays Unknown. Full coverage
-    is claimed only when every requested PVT point is complete (`complete`)
-    AND the source identity is citable; draws are joined by identity inside
-    one report (`collect_cm_index`), never pooled across requests."""
-    bench = a.bench
-    work = Path(a.from_report or a.work or f"/tmp/klt-{bench}").resolve()
-    if not a.from_report:
-        work.mkdir(parents=True, exist_ok=True)
-        subprocess.check_call([sys.executable, str(HERE / "mk_klt_request.py"), bench, str(work),
-                               "--mc-n", str(a.mc_n)] + (["--dut", a.dut] if a.dut else []))
+def _load_bundle_context(work: Path, bench: str, dut_arg: str | None) -> tuple[dict, htb.Testbench]:
+    """The source bundle and its STAGED manifest (originating manifest +
+    `measure`): every identity below comes from the bundle written at request
+    time -- not from today's checkout (issue #151). Shared pre-derivation step
+    of both record writers; it stops at `load_bundle`, so a bundleless work
+    dir refuses before any other ingest flag is read."""
     b = load_bundle(work, bench)
-    check_dut_selection(b, a.dut)
-    d, t = b["dut"], b["testbench"]
-    tb = htb.load(_staged_path(work, t["staged_dir"]))
-    vdds = hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance)
-    names = {f"main-v{v:.2f}": ("main", v) for v in vdds}
-    verify_staged(work, b, names)
-    if not a.from_report:
-        dispatch(work, list(names))
+    check_dut_selection(b, dut_arg)
+    return b, htb.load(_staged_path(work, b["testbench"]["staged_dir"]))
+
+
+def _bundled_vdds(b: dict, tb) -> list[float]:
+    """The supply rails of a request set. The supply split is the one grid
+    dimension that lives in the request-SET naming (one request per supply
+    point, the rail baked into each body), so unlike process/temperature it
+    cannot be read back from a single request: take it from the bundle's own
+    recorded grid (#152: the expected grid comes from the bundled requests,
+    never a hard-coded count), so a set generated with --supply-v /
+    --supply-tolerance restricts -- the case reproduce_line's replay guidance
+    already describes -- instead of refusing; full-rail bundles (every
+    committed record) are unaffected. The staged manifest's nominal +/-
+    tolerance rails serve a bundle that records none."""
+    bundled = (b.get("parameters") or {}).get("supply_v")
+    return ([float(v) for v in bundled] if bundled
+            else hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance))
+
+
+def _qualify_reports(work: Path, b: dict, names: dict, a) -> tuple:
+    """Load a finished work dir's reports and bundled (hash-verified) requests
+    and run the qualification sequence both record writers share -- report
+    linkage, ngspice floor, PDK identity, origin commit, source drift --
+    -> (reports, requests, link_notes, engine, pdk, unverified, drift). One
+    copy of the sequence, so a qualification check cannot land in one writer
+    and be missed in the other."""
     reports = {n: json.loads((work / f"report-{n}.json").read_text()) for n in names}
     link_notes = verify_reports(work, b, names, reports)
     engine = check_engine_floor(b, reports, a.allow_engine_drift)
     pdk = check_pdk_identity(work, b, reports, a.allow_pdk_drift)
     unverified = verify_origin_commit(b)
     drift = checkout_drift(b)
+    # The expected grid comes from the bundled requests, never from a
+    # hard-coded count (#152).
     requests = {n: json.loads((work / b["requests"][n]["request"]).read_text()) for n in names}
+    return reports, requests, link_notes, engine, pdk, unverified, drift
+
+
+def mint_cm_index(a) -> int:
+    """Issue #218: append-only record for the monotonic-index common-mode
+    bench. UNSCORED: no ratified bound exists, so there is no target/stretch
+    verdict and the consumer's rejection verdict stays Unknown. Full coverage
+    is claimed only when every requested PVT point is complete (`complete`)
+    AND the derived points are exactly the staged manifest's full PVT grid
+    AND the source identity is citable; a --corners / --temps / --supply-v /
+    --supply-tolerance restricted bundle mints a complete record of its own
+    points with `full_coverage` and `reference` false. Draws are joined by
+    identity inside one report (`collect_cm_index`), never pooled across
+    requests."""
+    bench = a.bench
+    work = Path(a.from_report or a.work or f"/tmp/klt-{bench}").resolve()
+    if not a.from_report:
+        work.mkdir(parents=True, exist_ok=True)
+        subprocess.check_call([sys.executable, str(HERE / "mk_klt_request.py"), bench, str(work),
+                               "--mc-n", str(a.mc_n)] + (["--dut", a.dut] if a.dut else []))
+    b, tb = _load_bundle_context(work, bench, a.dut)
+    d, t = b["dut"], b["testbench"]
+    vdds = _bundled_vdds(b, tb)
+    names = {f"main-v{v:.2f}": ("main", v) for v in vdds}
+    verify_staged(work, b, names)
+    if not a.from_report:
+        dispatch(work, list(names))
+    reports, requests, link_notes, engine, pdk, unverified, drift = _qualify_reports(work, b, names, a)
     samples: dict = {}
     issues: list[str] = []
-    expected = 0
-    for n, (_, v) in names.items():
+    requested_grid = set()
+    for n, request in requests.items():
+        v = float(b["requests"][n]["vdd"])
         pair_cm_window_reports([reports[n]])  # one report per supply point, by construction
-        got, iss = collect_cm_index(reports[n], requests[n], v)
+        got, iss = collect_cm_index(reports[n], request, v)
         issues += [f"{n}: {i}" for i in iss]
-        expected += len(expected_units(requests[n], v))
+        requested_grid.update(_requested_pvt_points(request, v))
         for cid, smp in got.items():
             samples.setdefault(cid, {}).update(smp)
+    expected = len(requested_grid)
     mcs = {json.dumps(r.get("monte_carlo"), sort_keys=True) for r in requests.values()}
     if len(mcs) > 1:
         issues.append(f"MC_DECLARATION_MISMATCH: requests disagree on monte_carlo: {sorted(mcs)}")
     derived, dprob = derive_cm_window(samples)
     problems = issues + dprob
     complete = not problems and len(derived) == expected
+    # Display IDs round voltage and temperature. Compare the verified physical
+    # coordinates before granting full-grid reference status (issue #480).
+    try:
+        manifest_grid = {(p.corner.name, p.temp_c, p.vdd) for p in hc.build_grid(
+            hc.resolve_corners(list(tb.corners)), tb.temperatures_c,
+            hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance))}
+    except Exception:
+        manifest_grid = None
+    full_grid = requested_grid == manifest_grid
     if not derived:
         print("\n".join(["no complete PVT point: nothing derived, no record written"] + problems[:60]), file=sys.stderr)
         raise SystemExit(f"EMPTY_RESULT: {bench} produced no complete PVT point; refusing to publish a record")
     r = _archive_record(bench, work, b, tb, vdds, names, unverified, engine, pdk)
     rid, sha, exp, bundle_sha, ingest_sha, citable, noncite = (
         r[k] for k in ("rid", "sha", "exp", "bundle_sha", "ingest_sha", "citable", "noncite"))
-    reference = complete and citable
+    reference = complete and citable and full_grid
     full = reference
     rem = [rep["environment"].get("remote") for rep in reports.values()]
     ng = sorted({str(rep["environment"].get("engine_version")) for rep in reports.values()})
@@ -2113,8 +2169,17 @@ def mint_cm_index(a) -> int:
                  "FULL COVERAGE of the documented 1.55/1.65/1.75 V window, as schematic preamp DC characterization")
     elif not complete:
         claim = "NON-COMPLETE DIAGNOSTIC (full coverage NOT claimed; see INCOMPLETE / FAILED UNITS)" + ("; also NOT CITABLE, see Commit" if not citable else "")
-    else:
+    elif not citable:
         claim = "NOT-CITABLE DIAGNOSTIC (full coverage NOT claimed; source identity not citable, see Commit)"
+    else:
+        claim = f"Requested PVT points complete ({len(derived)} of {expected}). "
+        if manifest_grid is None:
+            claim += "Staged manifest coverage could not be determined"
+        else:
+            overlap = len(requested_grid & manifest_grid)
+            claim += (f"Staged manifest points covered ({overlap} of {len(manifest_grid)}). "
+                      f"Additional off-grid points ({expected - overlap})")
+        claim += ". Exact manifest grid required for reference evidence (full coverage NOT claimed)"
     lines = [
         f"# Record {rid}", "",
         f"- **Record ID**: {rid}",
@@ -2258,10 +2323,8 @@ def main() -> int:
 
     # Every identity below comes from the source bundle written at request
     # time -- not from today's checkout (issue #151).
-    b = load_bundle(work, a.bench)
-    check_dut_selection(b, a.dut)
+    b, tb = _load_bundle_context(work, a.bench, a.dut)
     d, t = b["dut"], b["testbench"]
-    tb = htb.load(_staged_path(work, t["staged_dir"]))  # originating manifest + `measure`
     # Sensitivity condition (issue #452): the BUNDLE's overrides and corner
     # subset govern -- they are what the requests were generated under. CLI
     # flags on an ingest are only a cross-check and a mismatch refuses, so a
@@ -2293,17 +2356,7 @@ def main() -> int:
                      else {"sensitivity_only": True, "overrides": {}})
         if bundle_params.get("corner_points"):
             condition["corner_points"] = list(bundle_params["corner_points"])
-    # The supply split is the one grid dimension that lives in the request-SET
-    # naming (one request per supply point, the rail baked into each body), so
-    # unlike process/temperature it cannot be read back from a single request.
-    # Take it from the bundle's own recorded grid (#152: the expected grid
-    # comes from the bundled requests, never a hard-coded count) so a set
-    # generated with --supply-v / --supply-tolerance restricts -- the case
-    # reproduce_line's replay guidance already describes -- instead of
-    # refusing; full-rail bundles (every committed record) are unaffected.
-    bundled_vdds = (b.get("parameters") or {}).get("supply_v")
-    vdds = ([float(v) for v in bundled_vdds] if bundled_vdds
-            else hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance))
+    vdds = _bundled_vdds(b, tb)
     if b.get("probe"):
         # Extracted two-phase bundle (issue #374): the request set covers both
         # phases -- per-supply probe requests plus per-PVT-point main
@@ -2325,15 +2378,7 @@ def main() -> int:
         else:
             dispatch(work, list(names))
 
-    reports = {n: json.loads((work / f"report-{n}.json").read_text()) for n in names}
-    link_notes = verify_reports(work, b, names, reports)
-    engine = check_engine_floor(b, reports, a.allow_engine_drift)
-    pdk = check_pdk_identity(work, b, reports, a.allow_pdk_drift)
-    unverified = verify_origin_commit(b)
-    drift = checkout_drift(b)
-    # The requests are the bundled (hash-verified) ones; the expected grid
-    # comes from them, never from a hard-coded count (#152).
-    requests = {n: json.loads((work / b["requests"][n]["request"]).read_text()) for n in names}
+    reports, requests, link_notes, engine, pdk, unverified, drift = _qualify_reports(work, b, names, a)
     # The probe leg (issue #374): re-derive every point's dut_vos from the
     # archived probe reports and cross-check what the main bodies baked,
     # BEFORE the derive path runs -- a mismatch here is a provenance problem,

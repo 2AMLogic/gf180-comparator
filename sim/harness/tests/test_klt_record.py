@@ -30,6 +30,7 @@ from unittest import mock
 SIM = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SIM / "tools"))
 
+import cm_tolerance_probe as tp  # noqa: E402
 import klt_record as kr  # noqa: E402
 import mk_klt_request as mk  # noqa: E402
 from harness import report as hr  # noqa: E402
@@ -1637,10 +1638,12 @@ class _FrozenClock:
         return datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=tz)
 
 
-def _cm_index_work(td: Path, n: int = 2) -> Path:
+def _cm_index_work(td: Path, n: int = 2, *extra) -> Path:
     """A generated common-mode index request set with clean synthetic reports:
-    every requested draw carries all 18 values, coordinates read back exactly."""
-    work = _generate(td, "--mc-n", str(n), bench=mk.CM_INDEX_BENCH)
+    every requested draw carries all 18 values, coordinates read back exactly.
+    `extra` rides to the generator, so a grid restriction (--corners / --temps
+    / --supply-v / --supply-tolerance) is replayed over its own grid."""
+    work = _generate(td, "--mc-n", str(n), *extra, bench=mk.CM_INDEX_BENCH)
     b = _bundle(work)
     vals = []
     for i, (label, (vcmd, vd, _)) in enumerate(mk.CM_WINDOW_POINTS.items()):
@@ -1661,6 +1664,16 @@ def _cm_index_work(td: Path, n: int = 2) -> Path:
             {"corners": corners, "measurements": [{"name": m["name"]} for m in req["measurements"]],
              "environment": env, "provenance": _prov()}))
     return work
+
+
+def _claim_line(md: str) -> str:
+    """The record Markdown's `- **Claim**:` line."""
+    return next(l for l in md.splitlines() if l.startswith("- **Claim**:"))
+
+
+def _record_md(exp: Path, rec: dict) -> str:
+    """The record Markdown klt_record wrote next to `rec`."""
+    return (exp / "records" / f"{rec['record_id']}.md").read_text()
 
 
 class CmIndexReplay(unittest.TestCase):
@@ -1691,6 +1704,72 @@ class CmIndexReplay(unittest.TestCase):
             self.assertEqual(list(rec)[:9], ["record_id", "bench", "commit", "dirty", "citable",
                                              "not_citable_reasons", "dut", "testbench", "source_bundle"])
             self.assertEqual(list(rec)[9:12], ["executor", "monte_carlo", "ingest"])
+            # Issue #480 positive control: the full 45-point replay keeps the
+            # full-coverage Markdown claim and is the one record the tolerance
+            # probe's `_record_path(None)` selects as its full-grid input.
+            self.assertEqual(rec["points"], 45)
+            self.assertEqual((rec["outcome"], rec["problems"]), ("complete", []))
+            self.assertIn("FULL COVERAGE", _claim_line(_record_md(exp, rec)))
+            with mock.patch.object(tp, "EXP", exp):
+                self.assertEqual(tp._record_path(None), exp / "records" / f"{rec['record_id']}.json")
+
+    def test_non_manifest_grid_replay_is_complete_but_not_full_coverage(self):
+        """A completed subset, shifted grid or superset cannot supply a full-grid reference."""
+        procs, temps, rails = ("tt", "ff", "ss", "fs", "sf"), (-40, 27, 125), (2.97, 3.3, 3.63)
+
+        def grid(ps, ts, vs):
+            return {f"{p}_{t:g}c_{v:.2f}v" for p in ps for t in ts for v in vs}
+
+        # Each case pins the displayed record IDs and the physical manifest overlap independently.
+        cases = (
+            ("--corners tt --temps 27 --supply-v 3.30", grid(("tt",), (27,), (3.3,)), 1),
+            ("--corners tt --temps 27", grid(("tt",), (27,), rails), 3),
+            ("--corners ss", grid(("ss",), temps, rails), 9),
+            ("--supply-v 3.63", grid(procs, temps, (3.63,)), 15),
+            ("--supply-tolerance 0.05", grid(procs, temps, (3.135, 3.3, 3.465)), 15),
+            # These grids have the same displayed IDs as the full manifest.
+            ("--supply-tolerance 0.101", grid(procs, temps, rails), 15),
+            ("--temps -40 27.00001 125", grid(procs, temps, rails), 30),
+            ("--temps -40 27 125 85", grid(procs, (*temps, 85), rails), 45),
+        )
+        for flags, want, overlap in cases:
+            with self.subTest(flags), tempfile.TemporaryDirectory() as td:
+                td = Path(td)
+                rc, rec, _ = _ingest(td, _cm_index_work(td, 2, *flags.split()), bench=mk.CM_INDEX_BENCH)
+                self.assertEqual(rc, 0)
+                self.assertEqual((rec["outcome"], rec["points"], rec["expected_points"], rec["problems"]),
+                                 ("complete", len(want), len(want), []))
+                self.assertTrue(rec["complete"] and rec["citable"])
+                self.assertEqual(rec["not_citable_reasons"], [])
+                self.assertFalse(rec["full_coverage"] or rec["reference"])
+                self.assertEqual(set(rec["derived"]), want)
+                exp = td / "evidence" / mk.CM_INDEX_BENCH
+                md = _record_md(exp, rec)
+                claim = _claim_line(md)
+                self.assertIn(f"Requested PVT points complete ({len(want)} of {len(want)})", claim)
+                self.assertIn(f"Staged manifest points covered ({overlap} of 45)", claim)
+                self.assertIn(f"Additional off-grid points ({len(want) - overlap})", claim)
+                self.assertIn("full coverage NOT claimed", claim)
+                self.assertNotIn("FULL COVERAGE", md)
+                with mock.patch.object(tp, "EXP", exp):
+                    with self.assertRaises(tp.ProbeRefused) as cm:
+                        tp._record_path(None)
+                self.assertEqual(cm.exception.code, "PVT_SELECTION_INVALID")
+
+    def test_restricted_grid_that_is_not_citable_keeps_the_not_citable_claim(self):
+        """The pre-existing claim strings keep their own conditions: a
+        restricted grid that is also non-citable stays a NOT-CITABLE
+        diagnostic, never the restricted-grid completion claim."""
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            rc, rec, _ = _ingest(td, _cm_index_work(td, 2, "--corners", "tt", "--temps", "27"),
+                                 bench=mk.CM_INDEX_BENCH, ingest_dirty=True)
+            self.assertEqual(rc, 0)
+            self.assertTrue(rec["complete"])
+            self.assertFalse(rec["citable"] or rec["reference"] or rec["full_coverage"])
+            md = _record_md(td / "evidence" / mk.CM_INDEX_BENCH, rec)
+            self.assertIn("NOT-CITABLE DIAGNOSTIC (full coverage NOT claimed", _claim_line(md))
+            self.assertNotIn("FULL COVERAGE", md)
 
     def test_dirty_tools_replay_is_not_citable(self):
         with tempfile.TemporaryDirectory() as td:
@@ -2445,6 +2524,102 @@ class CmWindowRequestContract(unittest.TestCase):
         res, _ = kr.derive_cm_window({"c": {f"mc{i}": _cmw_dv(d) for i, d in enumerate(CMW_DRAWS)}})
         self.assertEqual(set(res["c"]), set(tb.measure))
         self.assertNotIn(CMW, kr.SPEC)  # no ratified row, no score
+
+
+def _cmi_request(n: int = 4) -> dict:
+    """A well-formed monotonic-index request (`check_cm_index_request` -> [])."""
+    return {"analysis": {"kind": "dc", "args": mk.CM_INDEX_DC_ARGS},
+            **{k: v for k, v in mk.cm_index_leg(n).items() if k != "analysis"}}
+
+
+class CmAdapterSharedValidators(unittest.TestCase):
+    """Issue #480: both common-mode adapters validate their request shape and
+    their executor identity through one private helper each. Every diagnostic
+    string is pinned here so the shared helpers cannot drift them."""
+
+    BAD_SHAPE = {
+        "analysis": {"kind": "tran", "args": "vd 0 2m 2m"},
+        "monte_carlo": {"n": 0, "seed": 1, "vary": "all"},
+        "measurements": [{"name": "dv_dn_0", "expr": "v(dd)[4]", "spice": ".meas dc dv_dn_0 find v(dd) at=4"},
+                         {"name": "xcm_dn_0"}],
+        "batch": {"runner_version_check": "warn"},
+    }
+    NO_RUNNER = "UNSUPPORTED_EXECUTOR_CAPABILITY: report names no fleet runner (environment.remote)"
+
+    def test_request_shape_diagnostics_are_pinned(self):
+        self.assertEqual(kr.check_cm_window_request(json.loads(json.dumps(self.BAD_SHAPE))), [
+            "REQUEST_SHAPE_INVALID: analysis {'kind': 'tran', 'args': 'vd 0 2m 2m'} is not the one nested "
+            "sweep `dc vd 0 2m 2m vcmd -100m 100m 100m`",
+            "REQUEST_SHAPE_INVALID: monte_carlo {'n': 0, 'seed': 1, 'vary': 'all'} is not a mismatch draw set",
+            "REQUEST_SHAPE_INVALID: measurements ['dv_dn_0', 'xcm_dn_0'] != the six-point set",
+            "REQUEST_SHAPE_INVALID: 'dv_dn_0' is a `.meas` card; `at=` on the nested sweep cannot select the "
+            "outer common-mode coordinate",
+            "REQUEST_SHAPE_INVALID: 'xcm_dn_0' reads None, its point is 'v(cm)[0]-v(cmb)[0]'",
+            "REQUEST_SHAPE_INVALID: batch.runner_version_check must be 'enforce' (an older runner must refuse "
+            "before simulating, not be detected afterwards)",
+        ])
+        self.assertEqual(kr.check_cm_index_request(json.loads(json.dumps(self.BAD_SHAPE))), [
+            "REQUEST_SHAPE_INVALID: analysis {'kind': 'tran', 'args': 'vd 0 2m 2m'} is not the one monotonic "
+            "index sweep `dc vidx 0 5 1`",
+            "REQUEST_SHAPE_INVALID: monte_carlo {'n': 0, 'seed': 1, 'vary': 'all'} is not a mismatch draw set",
+            "REQUEST_SHAPE_INVALID: measurements ['dv_dn_0', 'xcm_dn_0'] != the six-point set",
+            "REQUEST_SHAPE_INVALID: 'dv_dn_0' is an `expr` entry; the index bench uses raw `.meas` cards",
+            "REQUEST_SHAPE_INVALID: 'xcm_dn_0' reads None, its point is '.meas dc xcm_dn_0 find v(xcm) at=0'",
+        ])
+        # The per-point read-back diagnostic names the adapter's own form ...
+        req = _cmw_request()
+        req["measurements"][0]["expr"] = "v(dd)[4]"
+        self.assertEqual(kr.check_cm_window_request(req),
+                         ["REQUEST_SHAPE_INVALID: 'dv_dn_0' reads 'v(dd)[4]', its point is 'v(dd)[0]'"])
+        req = _cmi_request()
+        req["measurements"][0]["spice"] = ".meas dc dv_dn_0 find v(dd) at=4"
+        self.assertEqual(kr.check_cm_index_request(req), [
+            "REQUEST_SHAPE_INVALID: 'dv_dn_0' reads '.meas dc dv_dn_0 find v(dd) at=4', "
+            "its point is '.meas dc dv_dn_0 find v(dd) at=0'"])
+        # ... and only the nested-sweep adapter gates on the runner version check.
+        req = _cmi_request()
+        req["batch"] = {"runner_version_check": "warn"}
+        self.assertEqual(kr.check_cm_index_request(req), [])
+
+    def test_executor_diagnostics_are_pinned(self):
+        shard = {"runner_klt_version": "0.7.0", "runner_compatibility": "match"}
+        cap = "UNSUPPORTED_EXECUTOR_CAPABILITY: "
+        for remote in (dict(shard), {"fleet": [dict(shard)]}, [shard]):  # one capable runner, three spellings
+            rep = {"environment": {"remote": remote}}
+            self.assertEqual(kr.check_cm_index_executor(rep), [])
+            self.assertEqual(kr.check_cm_window_executor(rep), [])
+        # No runner LIST at all: the shared unpacking names the same defect for both adapters.
+        for remote in (None, "aws-batch", {"fleet": "x"}, {"fleet": {"a": 1}}):
+            with self.subTest(remote=remote):
+                rep = {"environment": {"remote": remote}}
+                self.assertEqual(kr.check_cm_index_executor(rep), [self.NO_RUNNER])
+                self.assertEqual(kr.check_cm_window_executor(rep), [self.NO_RUNNER])
+        # A list that IS there but holds a versionless shard: the index adapter
+        # has no version gate of its own and names the missing runner; the
+        # window adapter reports that shard's capability gap.
+        for remote in ({}, {"runner_compatibility": "match"}, {"fleet": []}, [shard, "junk"]):
+            with self.subTest(remote=remote):
+                rep = {"environment": {"remote": remote}}
+                self.assertEqual(kr.check_cm_index_executor(rep), [self.NO_RUNNER])
+                self.assertEqual(kr.check_cm_window_executor(rep), [cap + mk.cm_window_capability_gap(None)])
+        rep = {"environment": {"remote": {"runner_klt_version": "0.7.0", "runner_compatibility": "mismatch"}}}
+        self.assertEqual(kr.check_cm_index_executor(rep), [])
+        self.assertEqual(kr.check_cm_window_executor(rep), [cap + "runner_compatibility 'mismatch', not 'match'"])
+        rep = {"environment": {"remote": {"fleet": [dict(shard), {"runner_klt_version": "0.5.0",
+                                                                 "runner_compatibility": "mismatch"}]}}}
+        self.assertEqual(kr.check_cm_index_executor(rep), [])
+        self.assertEqual(kr.check_cm_window_executor(rep), [cap + mk.cm_window_capability_gap("0.5.0")])
+
+    def test_public_validators_delegate_to_the_shared_helpers(self):
+        req, rep = _cmw_request(), {"environment": {"remote": {"runner_klt_version": "0.7.0"}}}
+        for public in (kr.check_cm_window_request, kr.check_cm_index_request):
+            with mock.patch.object(kr, "_check_cm_request", return_value=["x"]) as shared:
+                self.assertEqual(public(req), ["x"])
+                self.assertIs(shared.call_args.args[0], req)
+        for public in (kr.check_cm_window_executor, kr.check_cm_index_executor):
+            with mock.patch.object(kr, "_fleet_runners", return_value=[]) as shared:
+                self.assertEqual(public(rep), [self.NO_RUNNER])
+                self.assertIs(shared.call_args.args[0], rep)
 
 
 class CmWindowDerivation(unittest.TestCase):
