@@ -175,8 +175,22 @@ class CommittedNetlist(unittest.TestCase):
     def test_bench_consumed_fields_pinned(self):
         pa.check_bench()
 
+    def test_one_trip_rule_shared_with_pex_measure(self):
+        """#483: `pa._trip_from_probe` (read by design_lever_study) IS
+        pex_measure's own rule, and `cited_vos` is that rule over the cited
+        probe with the flip-less points dropped."""
+        self.assertIs(pa._trip_from_probe, pa.pm._trip_from_probe)
+        probe = json.loads((pa.CITED_MEASURE / "extracted" / "probe.report.json").read_text())
+        trips = pa.pm._trip_from_probe(probe)
+        self.assertEqual(len(trips), 45)
+        self.assertEqual(pa.cited_vos("extracted"),
+                         {k: x for k, x in trips.items() if x is not None})
+        self.assertNotIn(None, pa.cited_vos("extracted").values())
+
 
 class CommittedEvidence(unittest.TestCase):
+    ARCHIVE = pa.HERE / "artifacts" / "parasitic-attribution" / "20261010-120720-230574b"
+
     def test_verify_every_committed_run(self):
         runs = sorted(p for p in (pa.HERE / "artifacts" / "parasitic-attribution").glob("*")
                       if (p / "attribution.json").exists())
@@ -185,6 +199,144 @@ class CommittedEvidence(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 rc = pa.main(["verify", str(run)])
             self.assertEqual(rc, 0, f"{run.name}:\n{out.getvalue()}")
+
+    def scratch(self) -> Path:
+        """A scratch copy of the committed #229 run (removed with the test)."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        run = Path(tmp.name) / "run"
+        shutil.copytree(self.ARCHIVE, run)
+        return run
+
+    @staticmethod
+    def verify(run: Path) -> tuple[int, str]:
+        # Called in-process: an uncaught exception fails the test, which is
+        # the point -- verification reports, it never crashes (#483).
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = pa.main(["verify", str(run)])
+        return rc, out.getvalue()
+
+    def test_intact_copy_verifies(self):
+        self.assertEqual(self.verify(self.scratch()), (0, "verify: 0 error(s)\n"))
+
+    def test_verify_rejects_edited_or_missing_table(self):
+        run = self.scratch()
+        table = run / "attribution-table.md"
+        table.write_text(table.read_text() + "| `bogus` | n/a | 1.0 | +0.0 % | 1.0 | +0.0 % | +0.0 % |\n")
+        for case in ("edited", "missing"):
+            with self.subTest(case=case):
+                if case == "missing":
+                    table.unlink()
+                rc, text = self.verify(run)
+                self.assertEqual(rc, 1)
+                self.assertIn("FAIL attribution-table.md is not what `analyze` generates", text)
+                self.assertIn("verify: 1 error(s)", text)
+
+    def test_verify_rejects_edited_or_missing_requests(self):
+        """The probe request was never checked and a missing ladder request
+        raised; both are FAIL lines now, naming the variant and the tag."""
+        for rel, tag in (("ctrl/probe.request.json", "ctrl/probe"),
+                         ("cg0-sn/ladder-ss.request.json", "cg0-sn/ladder-ss")):
+            with self.subTest(rel=rel):
+                run = self.scratch()
+                request = run / rel
+                request.write_text("{}")
+                rc, text = self.verify(run)
+                self.assertEqual(rc, 1)
+                self.assertIn(f"FAIL {tag}: request differs from the generated one", text)
+                self.assertIn("verify: 1 error(s)", text)
+                request.unlink()
+                rc, text = self.verify(run)
+                self.assertEqual(rc, 1)
+                self.assertIn(f"FAIL {tag}: no request", text)
+                self.assertIn("verify: 1 error(s)", text)
+
+    def test_missing_probe_report_is_a_fail_not_a_crash(self):
+        run = self.scratch()
+        (run / "ctrl" / "probe.report.json").unlink()
+        rc, text = self.verify(run)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL ctrl/probe: no report", text)
+        for p in pa.PROCESSES:
+            self.assertIn(f"FAIL ctrl/ladder-{p}: no probed trip point", text)
+        self.assertIn("FAIL attribution.json is not what `analyze` derives", text)
+
+
+class FixedCornerRunner(unittest.TestCase):
+    """`run_variant` (#229) is the stage runner under #229's own file tags.
+    It only ever talks to the batch fleet, so `submit` is faked: what it is
+    handed must be exactly the decks and requests the #229 constructors build."""
+
+    def setUp(self):
+        self.plan = {v["id"]: v for v in pa.variants(pa.load_extracted())}
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.calls = []
+        self.probe_ok = True
+        self.flips = {p: pa.pm.PROBE_TRAMP / 2 for p in pa.PROCESSES}
+        real, pa.submit = pa.submit, self._submit
+        self.addCleanup(setattr, pa, "submit", real)
+
+    def _submit(self, vdir, tag, deck, request, backend, capacity_wait_s=None):
+        self.calls.append((vdir.name, tag, deck, request))
+        if tag == "probe" and not self.probe_ok:
+            return {"tag": tag, "ok": False, "rc": 3, "stderr": "boom", "attempts": 1}
+        report = {"corners": [
+            {"process": proc["name"], "temperature_c": pa.TEMP_C, "supply_v": {"vsup": pa.VDD_V},
+             "measurements": [{"name": "t_flip", "value": self.flips[proc["name"]]}]}
+            for proc in request["corners"]["process"]]}
+        if tag == "probe":
+            self.probe_report = report
+        return {"tag": tag, "ok": True, "report": report, "resumed": False, "attempts": 1}
+
+    def handed(self, tag):
+        (call,) = [c for c in self.calls if c[1] == tag]
+        return call[2], call[3]
+
+    def test_probed_variant_submits_probe_then_ladders_under_229_tags(self):
+        v = self.plan["ctrl"]
+        log = pa.run_variant(v, self.tmp, "batch", pa.PROCESSES)
+        self.assertEqual([c[:2] for c in self.calls],
+                         [("ctrl", "probe"), ("ctrl", "ladder-tt"), ("ctrl", "ladder-ss")])
+        self.assertEqual(list(log["jobs"]), ["probe", "ladder-tt", "ladder-ss"])
+        self.assertTrue(all(j["ok"] for j in log["jobs"].values()))
+        self.assertEqual(self.handed("probe"), (pa.probe_deck(v["dut"]), pa.probe_request(pa.PROCESSES)))
+        trips = pa._trip_from_probe(self.probe_report)
+        for p in pa.PROCESSES:
+            self.assertEqual(self.handed(f"ladder-{p}"), (
+                pa.ladder_deck(v["dut"], v["side"], p, "probed", trips[(p, pa.TEMP_C, pa.VDD_V)]),
+                pa.ladder_request(p)), p)
+
+    def test_zero_centred_variants_submit_ladders_only(self):
+        for vid in ("ctrl-ctr0", "sch"):
+            with self.subTest(vid=vid):
+                self.calls.clear()
+                v = self.plan[vid]
+                log = pa.run_variant(v, self.tmp, "batch", pa.PROCESSES)
+                self.assertEqual([c[1] for c in self.calls], ["ladder-tt", "ladder-ss"])
+                for p in pa.PROCESSES:
+                    self.assertEqual(self.handed(f"ladder-{p}"), (
+                        pa.ladder_deck(v["dut"], v["side"], p, "zero", None), pa.ladder_request(p)), p)
+                self.assertEqual(list(log["jobs"]), ["ladder-tt", "ladder-ss"])
+
+    def test_corner_subset_narrows_probe_and_ladders(self):
+        pa.run_variant(self.plan["ctrl"], self.tmp, "batch", ("ss",))
+        self.assertEqual([c[1] for c in self.calls], ["probe", "ladder-ss"])
+        self.assertEqual(self.handed("probe")[1], pa.probe_request(("ss",)))
+        self.assertEqual(len(self.probe_report["corners"]), 1)
+
+    def test_failed_probe_stops_before_any_ladder(self):
+        self.probe_ok = False
+        log = pa.run_variant(self.plan["ctrl"], self.tmp, "batch", pa.PROCESSES)
+        self.assertEqual([c[1] for c in self.calls], ["probe"])
+        self.assertEqual(log["jobs"], {"probe": {"ok": False, "rc": 3, "stderr": "boom", "attempts": 1}})
+
+    def test_probe_without_a_flip_skips_that_ladder_only(self):
+        self.flips["tt"] = None
+        log = pa.run_variant(self.plan["ctrl"], self.tmp, "batch", pa.PROCESSES)
+        self.assertEqual([c[1] for c in self.calls], ["probe", "ladder-ss"])
+        self.assertEqual(log["jobs"]["ladder-tt"], {"ok": False, "stderr": "probe found no trip point"})
+        self.assertTrue(log["jobs"]["ladder-ss"]["ok"])
 
 
 class BudgetScaling(unittest.TestCase):
@@ -317,6 +469,24 @@ class BudgetCommittedEvidence(unittest.TestCase):
                     self.assertIn("FAIL budget-table.md is not what `budget-analyze` generates",
                                   out.getvalue())
                     self.assertIn("budget-verify: 1 error(s)", out.getvalue())
+
+    def test_missing_probe_report_is_a_fail_not_a_crash(self):
+        """#483: a missing probe report used to escape `budget-verify` as an
+        uncaught ValueError from the ladder-deck rebuild."""
+        source = next((pa.HERE / "artifacts" / "ground-c-budget").glob("*/stage1-*/stage.json"))
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            shutil.copytree(source.parent, stage)
+            (stage / "ctrl" / "probe-125c_2.97v.report.json").unlink()
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = pa.main(["budget-verify", str(stage)])
+            self.assertEqual(rc, 1)
+            for line in ("FAIL ctrl/probe-125c_2.97v: no report",
+                         "FAIL ctrl/ladder-tt_125c_2.97v: no probed trip point",
+                         "FAIL ctrl/ladder-ss_125c_2.97v: no probed trip point"):
+                self.assertIn(line, out.getvalue())
+            # every other variant still verified: only ctrl is named
+            self.assertNotIn("cgs-", out.getvalue())
 
     def test_source_edit_alone_cannot_break_committed_verification(self):
         """#249: an edit to pex_measure.py / this script / the tb.json pin
