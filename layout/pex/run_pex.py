@@ -35,9 +35,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(HERE))
 
-# The interface pin contract is defined once, in layout/layout_common.py.
+# The interface pin contract, deck and top cell are defined once, in
+# layout/layout_common.py.
 sys.path.insert(0, os.path.join(REPO_ROOT, "layout"))
-from layout_common import INTERFACE_PINS  # noqa: E402
+from layout_common import DECK, INTERFACE_PINS, TOP  # noqa: E402
 
 KLT_PEX_VERSION = "0.7.0"
 REPORT = os.path.join(HERE, "comparator.pex.json")
@@ -58,8 +59,8 @@ def main() -> int:
 
     cmd = [
         *klt, "pex", "layout/comparator.gds",
-        "--deck", "gf180mcu",
-        "--top", "COMPARATOR",
+        "--deck", DECK,
+        "--top", TOP,
         "--pins", ",".join(INTERFACE_PINS),
         "--measure-command", f"python3 {rel(os.path.join(HERE, 'pex_measure.py'))}",
         "--reference-netlist", "design/comparator.spice",

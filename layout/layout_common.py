@@ -1,6 +1,8 @@
 """Layout-flow facts shared by `run_drc.py`, `run_lvs.py` and
-`run_extract_sim.py`: paths, deck/top cell, the interface pin contract and the
-single `klt extract` invocation. Defined once here so the scripts cannot drift.
+`run_extract_sim.py`: paths, deck/top cell, the interface pin contract, the
+single `klt extract` invocation, and the SPICE netlist line/subcircuit-header
+readers every layout-side parser shares (#487). Defined once here so the
+scripts cannot drift.
 """
 
 from __future__ import annotations
@@ -26,6 +28,41 @@ TOP = "COMPARATOR"
 #: itself prove pin order); `sim/harness/dut.py` deliberately keeps an
 #: independent textual copy as a drift check.
 INTERFACE_PINS = ("vinp", "vinn", "clk", "ibias", "dout", "doutb", "vdd", "vss")
+
+
+def logical_lines(text: str) -> list[str]:
+    """`text` as SPICE logical lines: stripped, with blank and `*` comment
+    lines dropped and every `+` continuation appended to the card it
+    continues (whether or not the `+` is indented)."""
+    out: list[str] = []
+    for raw in text.splitlines():
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("*"):
+            continue
+        if stripped.startswith("+") and out:
+            out[-1] += " " + stripped[1:].strip()
+        else:
+            out.append(stripped)
+    return out
+
+
+def declared_subckts(text: str) -> dict[str, tuple[str, ...]]:
+    """`{subckt name (lowercase): (pins...)}` for every `.subckt` header in
+    `text`, in each header's own declared pin ORDER.
+
+    Read off `logical_lines`, so an indented, mixed-case or `+`-continued
+    header parses the same as a plain one. A later redeclaration of a name
+    wins. `name=value` default-parameter tokens are dropped (they are not
+    pins); pin tokens keep their declared case, so a caller that compares
+    case-insensitently says so itself.
+    """
+    out: dict[str, tuple[str, ...]] = {}
+    for line in logical_lines(text):
+        tokens = line.split()
+        if len(tokens) < 2 or tokens[0].lower() != ".subckt":
+            continue
+        out[tokens[1].lower()] = tuple(t for t in tokens[2:] if "=" not in t)
+    return out
 
 
 def run_extract(netlist: str, report_path: str, parasitics: bool = False) -> dict:

@@ -42,11 +42,18 @@ non-zero, they never fall back to a guess.
 
 from __future__ import annotations
 
+import os
 import re
+import sys
 from collections import defaultdict
 
-TOP = "COMPARATOR"
-INTERFACE_PINS = ("vinp", "vinn", "clk", "ibias", "dout", "doutb", "vdd", "vss")
+HERE = os.path.dirname(os.path.abspath(__file__))
+if os.path.dirname(HERE) not in sys.path:
+    sys.path.insert(0, os.path.dirname(HERE))
+from layout_common import INTERFACE_PINS, TOP, logical_lines  # noqa: E402
+
+#: `extracted_tran_feasibility.mos_cards()` reads the shared joiner by this name.
+_logical_lines = logical_lines
 
 _LEG_RE = re.compile(r"^(?P<hub>.+)__t(?P<n>\d+)$", re.IGNORECASE)
 MOS_MODELS = {"nfet_03v3": "n", "pfet_03v3": "p"}
@@ -55,16 +62,6 @@ RES_MODEL = "ppolyf_u_1k"
 
 class MappingError(Exception):
     """The preamp observation mapping could not be derived unambiguously."""
-
-
-def _logical_lines(text: str) -> list[str]:
-    out: list[str] = []
-    for raw in text.splitlines():
-        if raw.startswith("+") and out:
-            out[-1] += " " + raw[1:].strip()
-        elif raw.strip() and not raw.lstrip().startswith("*"):
-            out.append(raw.strip())
-    return out
 
 
 def parse_top(text: str, top: str = TOP) -> dict:

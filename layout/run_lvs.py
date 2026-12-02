@@ -104,7 +104,8 @@ import subprocess
 import sys
 
 from layout_common import (  # noqa: F401  (re-exported for importers)
-    DECK, GDS, HERE, INTERFACE_PINS, REPO_ROOT, TOP, run_extract,
+    DECK, GDS, HERE, INTERFACE_PINS, REPO_ROOT, TOP, declared_subckts,
+    logical_lines, run_extract,
 )
 
 OUTDIR = os.path.join(HERE, "lvs")
@@ -150,9 +151,23 @@ UNIT_MULTIPLICITY_PARAMS = ("nf", "m")
 #: `key=value` (or `key='expr with spaces'`) on a SPICE device card.
 _PARAM_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*=\s*('[^']*'|\"[^\"]*\"|\S+)")
 
-#: SPICE engineering suffixes, as a multiplier into micrometres. A bare
+#: SPICE engineering suffixes as a multiplier into MICROMETRES -- the LVS
+#: signoff policy, i.e. the spellings `design/comparator.spice` uses. A bare
 #: number (no suffix) is metres, SPICE's own default for a geometry value.
 _UM_SUFFIXES = {"": 1e6, "m": 1e3, "u": 1.0, "n": 1e-3, "p": 1e-6}
+
+#: The feasibility census's policy (`extracted_tran_feasibility.device_
+#: multiset`): every exact SPICE scale suffix, as a multiplier into METRES.
+#: `meg` is resolved as this whole token before any trailing-unit rule below.
+_M_SUFFIXES = {"": 1.0, "f": 1e-15, "p": 1e-12, "n": 1e-9, "u": 1e-6,
+               "m": 1e-3, "k": 1e3, "meg": 1e6}
+
+#: SPICE's convention that a trailing unit spelling is ignorable ("1.6um",
+#: "0.18umeter"): keep the multiplier letter, drop the unit that follows it
+#: -- and only these unit spellings (`1mil`, a bare `1meter`, stay rejected).
+_TRAILING_UNITS = ("m", "meter", "meters")
+
+_LITERAL_RE = re.compile(r"([+-]?[0-9.]+(?:[eE][+-]?[0-9]+)?)\s*([A-Za-z]*)")
 
 
 def lvs_request(engine: str, **options: object) -> dict:
@@ -260,10 +275,10 @@ def reference_pin_order() -> list[str]:
     declares -- read from the file rather than restated here, so this check
     tracks the schematic's own netlist and not a copy of it."""
     with open(REFERENCE) as f:
-        for line in f:
-            if line.lower().startswith(f".subckt {REFERENCE_TOP} "):
-                return line.split()[2:]
-    sys.exit(f"no '.subckt {REFERENCE_TOP}' line in {REFERENCE}")
+        pins = declared_subckts(f.read()).get(REFERENCE_TOP.lower())
+    if pins is None:
+        sys.exit(f"no '.subckt {REFERENCE_TOP}' line in {REFERENCE}")
+    return list(pins)
 
 
 def check_interface_contract(extract_report: dict) -> list[str]:
@@ -298,8 +313,35 @@ def check_interface_contract(extract_report: dict) -> list[str]:
     return problems
 
 
+def _scale_literal(value: str, suffixes: dict, *, where: str, param: str) -> float:
+    """A SPICE geometry literal (`4u`, `120u`, `1e-6`, `'4u'`, `1.6um`) times
+    the `suffixes` multiplier for its (case-insensitive) suffix.
+
+    The one tokenizer behind both `_parse_um` and `_parse_m`: which suffixes
+    exist is the caller's policy, how a literal is split is not. An exact
+    suffix lookup wins before the trailing-unit rule runs, so `meg` is never
+    read as `m` + `eg`. Raises `ValueError` on anything else -- a parameter
+    expression (`'W/nf * 0.18u'`), a unit the caller's table does not cover
+    -- rather than guessing.
+    """
+    token = value.strip().strip("'\"")
+    match = _LITERAL_RE.fullmatch(token)
+    if match is None:
+        raise ValueError(
+            f"{where}: {param}={value!r} is not a plain numeric literal")
+    number, suffix = match.group(1), match.group(2).lower()
+    if (suffix not in suffixes and suffix[:1] in suffixes
+            and suffix[1:] in _TRAILING_UNITS):
+        suffix = suffix[:1]
+    if suffix not in suffixes:
+        raise ValueError(
+            f"{where}: {param}={value!r} has an unsupported unit suffix")
+    return float(number) * suffixes[suffix]
+
+
 def _parse_um(value: str, *, where: str, param: str) -> float:
-    """A SPICE geometry literal (`4u`, `120u`, `1e-6`) in micrometres.
+    """A SPICE geometry literal (`4u`, `120u`, `1e-6`) in micrometres, on the
+    signoff suffix policy (`_UM_SUFFIXES`).
 
     Raises `ValueError` on anything this repo's netlist does not actually
     use -- a parameter expression (`'W/nf * 0.18u'`), a unit this table does
@@ -308,21 +350,66 @@ def _parse_um(value: str, *, where: str, param: str) -> float:
     `design/comparator.spice`; the expression-valued ones (`ad`/`as`/`pd`/
     `ps`/`nrd`/`nrs`) are never read here.
     """
-    token = value.strip().strip("'\"")
-    match = re.fullmatch(r"([+-]?[0-9.]+(?:[eE][+-]?[0-9]+)?)\s*([A-Za-z]*)", token)
-    if match is None:
-        raise ValueError(
-            f"{where}: {param}={value!r} is not a plain numeric literal")
-    number, suffix = match.group(1), match.group(2).lower()
-    # SPICE's convention that a trailing unit spelling ("1.6um", "0.18meter")
-    # is ignorable: keep the multiplier letter, drop the unit that follows it.
-    if (suffix not in _UM_SUFFIXES and suffix[:1] in _UM_SUFFIXES
-            and suffix[1:] in ("m", "meter", "meters")):
-        suffix = suffix[:1]
-    if suffix not in _UM_SUFFIXES:
-        raise ValueError(
-            f"{where}: {param}={value!r} has an unsupported unit suffix")
-    return float(number) * _UM_SUFFIXES[suffix]
+    return _scale_literal(value, _UM_SUFFIXES, where=where, param=param)
+
+
+def _parse_m(value: str, *, where: str, param: str) -> float:
+    """The same literal in metres, on the feasibility suffix policy
+    (`_M_SUFFIXES`, which also admits the exact `f`, `k` and `meg`)."""
+    return _scale_literal(value, _M_SUFFIXES, where=where, param=param)
+
+
+def netlist_device_geometry(text: str, *, parse, prefixes: str = "X",
+                            source: str = "design/comparator.spice") -> list[tuple]:
+    """Every device card in the SPICE `text`, as
+    `[(model, device_class, length, width)]` with the two geometry literals
+    through `parse(value, *, where, param)` -- the one traversal behind both
+    geometry censuses, `reference_device_geometry()` (signoff, `_parse_um`)
+    and `extracted_tran_feasibility.device_multiset()` (metres, `_parse_m`).
+
+    A device card is one whose first character is in `prefixes`: an `X`
+    subcircuit call, or an extracted bare `M` instance when feasibility asks
+    for `MX`. Its model is the last token before the first `key=value`. A
+    call of a `.subckt` declared in the same `text` (the `XA`/`XL` hierarchy
+    instances) is skipped; every other model must be in `DEVICE_GEOMETRY_MAP`
+    or this raises `ValueError` -- as does a folded/multiplied card (a
+    `UNIT_MULTIPLICITY_PARAMS` value that is not exactly 1), a missing
+    geometry parameter or a literal `parse` rejects. Messages are prefixed
+    `"{source}: {instance}: "` (just `{instance}: ` when `source` is empty).
+    """
+    subckts = set(declared_subckts(text))
+    out: list[tuple] = []
+    for card in logical_lines(text):
+        if card[:1].upper() not in prefixes:
+            continue
+        params = {m.group(1).lower(): m.group(2) for m in _PARAM_RE.finditer(card)}
+        first_param = _PARAM_RE.search(card)
+        head = card[: first_param.start()] if first_param else card
+        tokens = head.split()
+        instance, model = tokens[0], tokens[-1].lower()
+        if model in subckts:
+            continue  # a hierarchy instance (XA/XL), not a PDK device
+        where = f"{source}: {instance}" if source else instance
+        if model not in DEVICE_GEOMETRY_MAP:
+            raise ValueError(
+                f"{where}: device subcircuit {model!r} is not in "
+                f"run_lvs.py's DEVICE_GEOMETRY_MAP -- declare how its drawn "
+                f"geometry is verified before it can be counted")
+        device_class, length_param, width_param = DEVICE_GEOMETRY_MAP[model]
+        for mult in UNIT_MULTIPLICITY_PARAMS:
+            given = params.get(mult, "1").strip().strip("'\"")
+            if given not in ("1", "1.0"):
+                raise ValueError(
+                    f"{where}: {mult}={params[mult]} -- this census counts one "
+                    f"card as one drawn device and cannot account for "
+                    f"folded/multiplied instances")
+        for param in (length_param, width_param):
+            if param not in params:
+                raise ValueError(f"{where}: no {param!r} on the device card")
+        length = parse(params[length_param], where=where, param=length_param)
+        width = parse(params[width_param], where=where, param=width_param)
+        out.append((model, device_class, length, width))
+    return out
 
 
 def reference_device_geometry() -> collections.Counter:
@@ -338,52 +425,9 @@ def reference_device_geometry() -> collections.Counter:
     resolve through `DEVICE_GEOMETRY_MAP` or this raises.
     """
     with open(REFERENCE) as f:
-        raw = f.read().splitlines()
-
-    # Join SPICE '+' continuation lines, and drop comments/directives.
-    cards: list[str] = []
-    for line in raw:
-        stripped = line.strip()
-        if not stripped or stripped.startswith("*"):
-            continue
-        if stripped.startswith("+") and cards:
-            cards[-1] += " " + stripped[1:].strip()
-        else:
-            cards.append(stripped)
-
-    subckts = {c.split()[1].lower()
-               for c in cards if c.lower().startswith(".subckt ")}
-
+        text = f.read()
     census: collections.Counter = collections.Counter()
-    for card in cards:
-        if card[:1].upper() != "X":
-            continue
-        params = {m.group(1).lower(): m.group(2) for m in _PARAM_RE.finditer(card)}
-        first_param = _PARAM_RE.search(card)
-        head = card[: first_param.start()] if first_param else card
-        tokens = head.split()
-        instance, model = tokens[0], tokens[-1].lower()
-        if model in subckts:
-            continue  # a hierarchy instance (XA/XL), not a PDK device
-        where = f"design/comparator.spice: {instance}"
-        if model not in DEVICE_GEOMETRY_MAP:
-            raise ValueError(
-                f"{where}: device subcircuit {model!r} is not in "
-                f"run_lvs.py's DEVICE_GEOMETRY_MAP -- declare how its drawn "
-                f"geometry is verified before this signoff can run")
-        device_class, length_param, width_param = DEVICE_GEOMETRY_MAP[model]
-        for mult in UNIT_MULTIPLICITY_PARAMS:
-            given = params.get(mult, "1").strip().strip("'\"")
-            if given not in ("1", "1.0"):
-                raise ValueError(
-                    f"{where}: {mult}={params[mult]} -- this check compares one "
-                    f"reference call against one extracted device and cannot "
-                    f"account for folded/multiplied instances")
-        for param in (length_param, width_param):
-            if param not in params:
-                raise ValueError(f"{where}: no {param!r} on the device card")
-        l_um = _parse_um(params[length_param], where=where, param=length_param)
-        w_um = _parse_um(params[width_param], where=where, param=width_param)
+    for _model, device_class, l_um, w_um in netlist_device_geometry(text, parse=_parse_um):
         census[(device_class, round(l_um, 6), round(w_um, 6))] += 1
     return census
 
