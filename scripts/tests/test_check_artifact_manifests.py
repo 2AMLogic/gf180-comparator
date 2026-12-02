@@ -175,7 +175,8 @@ class Verify(unittest.TestCase):
         rc, _, err = self.run_verify(None, self.manifest(entry(self.a)),
                                      env={chk.ENV_BROKER: f"http://127.0.0.1:{port}"})
         self.assertEqual(rc, 2)
-        self.assertIn("failing closed", err)
+        self.assertEqual(err, "ERROR: cannot reach the artifact broker "
+                              "(ConnectionRefusedError); failing closed\n")
 
     def test_no_broker_configured_is_not_a_pass(self):
         rc, _, err = self.run_verify(None, self.manifest(entry(self.a)), env={})
@@ -190,15 +191,19 @@ class Verify(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertIn("unknown field", err)
 
-    def test_broker_url_with_query_or_fragment_refused(self):
-        for bad in ("http://127.0.0.1:1?token=secret", "http://127.0.0.1:1#myfragtoken"):
+    def test_invalid_broker_url_diagnostics(self):
+        cases = {
+            "ftp://127.0.0.1:1": "is not a plain http(s) URL",
+            "http://user:secret@127.0.0.1:1": "is not a plain http(s) URL",
+            "http://127.0.0.1:1?token=secret": "must not carry a query or fragment",
+            "http://127.0.0.1:1#secret": "must not carry a query or fragment",
+        }
+        for bad, reason in cases.items():
             with self.subTest(bad=bad):
                 rc, _, err = self.run_verify(None, self.manifest(entry(self.a)),
                                              env={chk.ENV_BROKER: bad})
                 self.assertEqual(rc, 2)
-                self.assertIn("query or fragment", err)
-                self.assertNotIn("secret", err)
-                self.assertNotIn("myfragtoken", err)
+                self.assertEqual(err, f"ERROR: ${chk.ENV_BROKER} {reason}\n")
 
 
 class Schema(unittest.TestCase):
@@ -288,6 +293,25 @@ class Check(unittest.TestCase):
         rc, out, err = self.run_check()
         self.assertEqual(rc, 0, err)
         self.assertIn("1 manifest(s), 1 entry", out)
+
+    def test_sparse_checkout_reports_how_to_install_shared_validator(self):
+        script = "scripts/check_artifact_manifests.py"
+        for path in (script, "sim/harness/__init__.py", "sim/harness/evidence_store.py"):
+            self.write(path, (ROOT / path).read_text())
+        self.add_manifest(entry(b"x"))
+        self.commit()
+        self.git("sparse-checkout", "set", "--cone", "scripts")
+        command = [sys.executable, "-I", script, "check", "--tree", "HEAD"]
+        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, chk.EXIT_ERROR)
+        self.assertIn("git sparse-checkout add sim/harness", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+        self.git("sparse-checkout", "add", "sim/harness")
+        self.assertFalse((self.root / "manifests").exists())
+        result = subprocess.run(command, cwd=self.root, capture_output=True, text=True)
+        self.assertEqual(result.returncode, chk.EXIT_OK, result.stderr)
+        self.assertIn("1 manifest(s), 1 entry", result.stdout)
 
     def test_committed_blob_beside_manifest_fails(self):
         self.add_manifest(entry(b"x"))

@@ -409,17 +409,14 @@ class Probe(unittest.TestCase):
         with self.assertRaisesRegex(es.StoreError, "unreachable"):
             es.probe_broker(f"http://127.0.0.1:{port}", REPO, timeout=5)
 
-    def test_url_with_credentials_refused(self):
-        with self.assertRaises(es.StoreError):
-            es.probe_broker("http://u:p@127.0.0.1:1", REPO)
-
-    def test_url_with_query_or_fragment_refused(self):
-        for bad in ("http://127.0.0.1:1?token=secret", "http://127.0.0.1:1#myfragtoken"):
+    def test_invalid_broker_url_diagnostics(self):
+        for bad in ("ftp://broker", "http://u:p@127.0.0.1:1",
+                    "http://127.0.0.1:1?token=secret", "http://127.0.0.1:1#myfragtoken"):
             with self.subTest(bad=bad):
                 with self.assertRaises(es.StoreError) as cm:
                     es.probe_broker(bad, REPO)
-                self.assertNotIn("secret", str(cm.exception))
-                self.assertNotIn("myfragtoken", str(cm.exception))
+                self.assertEqual(str(cm.exception),
+                                 f"${es.ENV_BROKER} is not a plain http(s) base URL")
 
 
 class CampaignCli(unittest.TestCase):

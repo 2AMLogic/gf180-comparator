@@ -211,12 +211,9 @@ def parse_http_url(url: str, what: str, *, allow_query: bool = False,
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname \
             or parts.username is not None or parts.password is not None:
-        noun = "URL" if allow_query else "base URL"
-        raise error_cls(f"{what} is not a plain http(s) {noun}")
+        raise error_cls(f"{what} is not a plain http(s) URL")
     if not allow_query and (parts.query or parts.fragment):
-        raise error_cls(
-            f"{what} must not carry a query or fragment (is not a plain http(s) base URL)"
-        )
+        raise error_cls(f"{what} must not carry a query or fragment")
     return parts
 
 
@@ -228,6 +225,8 @@ def open_http_connection(parts, timeout: float) -> http.client.HTTPConnection:
 class Broker:
     """``POST <base>/v1/<op>`` with a JSON body. Holds no credential: the
     broker identifies callers by network identity."""
+
+    unreachable_message = "artifact broker unreachable"
 
     def __init__(self, base: str, *, timeout: float = PROBE_TIMEOUT_S,
                  max_body: int = 64 << 10,
@@ -251,9 +250,7 @@ class Broker:
             status, raw = resp.status, resp.read(self.max_body)
         except (OSError, http.client.HTTPException) as exc:
             suffix = f"; {self.unreachable_detail}" if self.unreachable_detail else ""
-            raise self.error_cls(
-                f"artifact broker unreachable ({type(exc).__name__}){suffix}"
-            ) from None
+            raise self.error_cls(f"{self.unreachable_message} ({type(exc).__name__}){suffix}") from None
         finally:
             conn.close()
         try:
@@ -290,8 +287,11 @@ def probe_broker(base: str, repo: str, timeout: float = PROBE_TIMEOUT_S) -> None
     """One ``stat`` of the empty digest: proves the broker is reachable and
     admits this caller for ``repo`` before any simulation time is spent. A
     ``200`` (present or not) or ``404`` passes; anything else raises."""
-    status, payload = Broker(base, timeout=timeout, max_body=64 << 10).call(
-        "stat", {"kind": KIND, "repo": repo, "sha256": _EMPTY_SHA256})
+    try:
+        broker = Broker(base, timeout=timeout, max_body=64 << 10)
+    except StoreError:
+        raise StoreError(f"${ENV_BROKER} is not a plain http(s) base URL") from None
+    status, payload = broker.call("stat", {"kind": KIND, "repo": repo, "sha256": _EMPTY_SHA256})
     if status in (200, 404):
         return
     err = payload.get("error")

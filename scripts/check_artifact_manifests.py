@@ -10,8 +10,10 @@ public (operator decision 1.1, 2026-10-22). This script is the git-side check
 of that contract. Two subcommands:
 
 ``check --tree REV``
-    Reads every manifest committed in ``REV`` (blob contents via git, so a
-    sparse working tree does not matter) and fails if one is malformed: wrong
+    Reads every manifest committed in ``REV`` from git, including manifests
+    outside the sparse checkout. The checker needs ``scripts/`` and its shared
+    validator in ``sim/harness/``; from a scripts-only checkout run
+    ``git sparse-checkout add sim/harness``. It fails if a manifest has a wrong
     schema, an unknown or missing field, a ``uri`` that is not the logical
     ``artifact:<key>`` (an ``s3`` bucket uri or any other scheme is refused),
     a key that does not end in the entry's sha256, a ``name`` that is not a
@@ -59,6 +61,11 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+EXIT_OK, EXIT_INVALID, EXIT_ERROR, EXIT_FAILED = 0, 1, 2, 3
+if __name__ == "__main__" and not (REPO_ROOT / "sim/harness/evidence_store.py").is_file():
+    print("ERROR: missing sim/harness/evidence_store.py. In a sparse checkout, "
+          "run `git sparse-checkout add sim/harness`.", file=sys.stderr)
+    sys.exit(EXIT_ERROR)
 sys.path.insert(0, str(REPO_ROOT / "sim"))
 
 from harness import evidence_store as es  # noqa: E402
@@ -90,8 +97,6 @@ BROKER_TIMEOUT_S = 60
 TRANSFER_TIMEOUT_S = 600
 CHUNK = 1 << 20
 MAX_BROKER_BODY = 1 << 20
-
-EXIT_OK, EXIT_INVALID, EXIT_ERROR, EXIT_FAILED = 0, 1, 2, 3
 
 
 class ToolError(Exception):
@@ -195,6 +200,8 @@ def _conn(parts, timeout):
 class Broker(es.Broker):
     """``POST <base>/v1/<op>`` with a JSON body. Holds no credential: the broker
     identifies callers by network identity."""
+
+    unreachable_message = "cannot reach the artifact broker"
 
     def __init__(self, base: str):
         super().__init__(base, timeout=BROKER_TIMEOUT_S, max_body=MAX_BROKER_BODY,
