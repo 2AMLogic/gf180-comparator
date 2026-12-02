@@ -75,9 +75,13 @@ from harness import corners as hc  # noqa: E402
 # One definition of the shared helpers (incl. the dirty-state semantics that
 # evidence-gating tools must agree on) lives in the sim tooling.
 from mk_klt_request import (  # noqa: E402,F401
-    git_state, parse_klt_version, sha256_bytes, sha256_file)
-# klt's raw corner id ('tt/27C[/mcN]') is translated in exactly one place.
+    BATCH_CAPACITY_WAIT_S, BUNDLE_NAME, EXPR_MIN_RUNNER_KLT as MIN_RUNNER_KLT,
+    NGSPICE_INIT, PDK_VARIANT, SINGLE_THREAD_CONTROL, SOURCE_SHA_PREFIX,
+    declared_source_shas, git_state, parse_klt_version, sha256_bytes, sha256_file)
 import klt_record as kr  # noqa: E402
+
+finite_positive = pnp.finite_positive
+report_netlist_sha = kr._report_netlist_sha
 
 ISSUE = 209
 NOMINAL_DIR = REPO / "layout" / "pex" / "artifacts" / "preamp-noise"
@@ -87,11 +91,9 @@ SCHEMATIC_DUT = REPO / "design" / "comparator.spice"
 TB_JSON = REPO / "sim" / "comparator-preamp-noise" / "testbench" / "tb.json"
 DUT_JSON = REPO / "sim" / "dut.json"
 
-BUNDLE_NAME = "source-bundle.json"
 BUNDLE_SCHEMA = "gf180-comparator/preamp-noise-pvt-bundle"
 BUNDLE_VERSION = 1
 SUMMARY_NAME = "paired-summary.json"
-SOURCE_SHA_PREFIX = "* source-sha256 "
 
 #: The two legs of the pair. `record_case` names the issue-#202 result whose
 #: DUT identity and nominal values this leg must reproduce.
@@ -102,15 +104,6 @@ LEG_SPEC = {
     "extracted": {"dut": EXTRACTED_DUT, "record_case": "extracted",
                   "nodes": None, "c_route": "0"},  # nodes: from #202's mapping
 }
-
-#: Runner features a request uses: `analysis_steps` (klt #2482) and
-#: `measurements[].expr` (klt #2533). Both ship in the 0.7.0 client.
-MIN_RUNNER_KLT = (0, 7, 0)
-#: Seconds `klt sim --backend batch` keeps retrying a Spot capacity refusal.
-BATCH_CAPACITY_WAIT_S = 1800
-NGSPICE_INIT = ["set measureprec=12", "set numdgt=12"]
-#: Pin ngspice to one device-evaluation thread per unit (issue #157).
-SINGLE_THREAD_CONTROL = [".control", "set num_threads=1", ".endc"]
 
 WHITE_BAND = (0.995e6, 1.005e6)
 WHITE_BW_HZ = WHITE_BAND[1] - WHITE_BAND[0]
@@ -147,11 +140,6 @@ class Refusal(SystemExit):
     def __init__(self, name: str, message: str):
         super().__init__(f"{name}: {message}")
         self.name = name
-
-
-def finite_positive(v) -> bool:
-    return (isinstance(v, (int, float)) and not isinstance(v, bool)
-            and math.isfinite(v) and v > 0)
 
 
 # --------------------------------------------------------------------------- #
@@ -270,7 +258,7 @@ def build_request(body: str, process: list[dict], temps: list[float], nodes: tup
     return {
         "netlist": body,
         "engine": "ngspice",
-        "models": {"pdk": "gf180mcuD", "lib": "libs.tech/ngspice/sm141064.ngspice"},
+        "models": {"pdk": PDK_VARIANT, "lib": "libs.tech/ngspice/sm141064.ngspice"},
         "corners": {"process": process, "temperature_c": temps},
         # A runner that cannot honour analysis_steps/expr must refuse BEFORE
         # simulating, never drop the keys and return something else.
@@ -492,14 +480,6 @@ def check_requests(bundle: dict, requests: dict[str, dict]) -> list[str]:
     return issues
 
 
-def report_netlist_sha(report: dict) -> str | None:
-    env = report.get("environment") or {}
-    if env.get("netlist_sha256"):
-        return env["netlist_sha256"]
-    h = ((report.get("provenance") or {}).get("input") or {}).get("content_hash") or ""
-    return h.split(":", 1)[1] if h.startswith("sha256:") else None
-
-
 def collect_leg(bundle: dict, reports: dict[str, dict], leg: str,
                 require_fleet: bool = True) -> tuple[dict, list[str]]:
     """-> ({corner id: {quantities..., source}}, issues) for one leg."""
@@ -656,7 +636,8 @@ def verify_staged(work: Path, bundle: dict) -> None:
     if bundle.get("schema") != BUNDLE_SCHEMA or bundle.get("version") != BUNDLE_VERSION:
         raise Refusal("SOURCE_BUNDLE_UNSUPPORTED", f"{work}/{BUNDLE_NAME} is not a "
                       f"{BUNDLE_SCHEMA} v{BUNDLE_VERSION} bundle")
-    for rel, want in sorted((bundle.get("staged") or {}).items()):
+    staged = bundle.get("staged") or {}
+    for rel, want in sorted(staged.items()):
         p = Path(rel)
         if p.is_absolute() or ".." in p.parts:
             raise Refusal("SOURCE_BUNDLE_INCONSISTENT", f"staged path {rel!r} escapes the work dir")
@@ -667,8 +648,12 @@ def verify_staged(work: Path, bundle: dict) -> None:
             raise Refusal("STAGED_SOURCE_TAMPERED", f"{rel} no longer has its recorded sha256")
     for tag, r in bundle["requests"].items():
         for k in ("request", "netlist"):
-            if bundle["staged"].get(r[k]) != r[f"{k}_sha256"]:
+            if r[k] not in staged or staged[r[k]] != r[f"{k}_sha256"]:
                 raise Refusal("SOURCE_BUNDLE_INCONSISTENT", f"{tag} {k} identity is not staged")
+        spec = bundle.get("legs", {}).get(r.get("leg"), {})
+        declared = declared_source_shas((work / r["netlist"]).read_text())
+        if declared != {spec.get("staged_dut"): spec.get("dut_sha256")}:
+            raise Refusal("SOURCE_BUNDLE_INCONSISTENT", f"{tag} source-sha256 lines do not match its DUT")
 
 
 def load_work(work: Path) -> tuple[dict, dict, dict]:
@@ -685,15 +670,13 @@ def load_work(work: Path) -> tuple[dict, dict, dict]:
 
 def run_klt(work: Path, tags: list[str], backend: str) -> dict[str, int]:
     """Run `klt sim` on the named requests; each report lands in report-<tag>.json."""
-    rcs = {}
-    procs = {t: subprocess.Popen(
-        ["klt", "sim", "--backend", backend, "--format", "json", "-o", str(work / f"out-{t}"),
-         str(work / f"request-{t}.json")],
-        stdout=(work / f"report-{t}.json").open("w"), stderr=(work / f"stderr-{t}.txt").open("w"))
-        for t in tags}
-    for t, p in procs.items():
-        rcs[t] = p.wait()
-    return rcs
+    procs = {}
+    for t in tags:
+        with (work / f"report-{t}.json").open("w") as out, (work / f"stderr-{t}.txt").open("w") as err:
+            procs[t] = subprocess.Popen(
+                ["klt", "sim", "--backend", backend, "--format", "json", "-o", str(work / f"out-{t}"),
+                 str(work / f"request-{t}.json")], stdout=out, stderr=err)
+    return {tag: proc.wait() for tag, proc in procs.items()}
 
 
 def nominal_comparison(bundle: dict, reports: dict) -> dict:
