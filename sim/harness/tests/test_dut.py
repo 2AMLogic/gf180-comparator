@@ -296,9 +296,10 @@ class HeaderSyntaxContractTest(_Fixture):
 
     def test_drifted_headers_are_refused(self):
         for label, header, needle in _DRIFTED_HEADERS:
-            with self.subTest(label), self.assertRaises(dut_mod.DutError) as ctx:
-                self._load(header)
-            self.assertIn(needle, str(ctx.exception))
+            with self.subTest(label):
+                with self.assertRaises(dut_mod.DutError) as ctx:
+                    self._load(header)
+                self.assertIn(needle, str(ctx.exception))
 
     def test_mixed_case_headers_match_case_insensitively(self):
         self.schematic.write_text(
