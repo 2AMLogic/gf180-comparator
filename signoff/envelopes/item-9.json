@@ -423,7 +423,7 @@
         "role": "testbench",
         "path": "sim/harness/tests/test_klt_record.py",
         "passed": true,
-        "content_hash": "sha256:a311e22ecca8c1c46363c8105f2768878e6afc7b1fa1ddc34fb022570054876e"
+        "content_hash": "sha256:ea1c0c13cc72cdce11aa5ae7f7e128e4145e5f6381dbd8c29d7cad8d45995f5e"
       },
       {
         "check": "present",
@@ -493,7 +493,7 @@
         "role": "testbench",
         "path": "sim/harness/tests/test_runner.py",
         "passed": true,
-        "content_hash": "sha256:29aaacaccf59d924a321c337dd2e938cf27f87632098380837d843e321ced757"
+        "content_hash": "sha256:3b9eb16a03860ae6e897b3901758780ca68c7a42912bd077d351ce40d97978a9"
       },
       {
         "check": "present",
