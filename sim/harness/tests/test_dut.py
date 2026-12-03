@@ -9,6 +9,11 @@ tests pin the load-time contract that change relies on:
   error naming what IS available otherwise),
 * the provenance-conditional subckt requirement (a flat extraction defines
   only ``comparator_dut``; a schematic binding must still define all three),
+* the interface header read as SPICE logical cards (issue #510): the same
+  reader the layout adapter uses, so a pin moved onto a ``+`` line is a
+  drift and a ``PARAMS:``/comment-carrying header is not -- pinned through
+  ``dut.load`` in-process and again from a fresh interpreter started the
+  way ``sim/run_corners.py`` is launched directly,
 * ``Dut.provides`` and the fragment-compatibility scan it feeds
   (``Dut.missing_fragment_subckt``) plus the two wrappers that report it --
   the CLI's bench/DUT compatibility check and the fleet request builder's
@@ -24,6 +29,7 @@ ngspice, or repo-tree mutation involved.
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 import tempfile
 import types
@@ -59,6 +65,61 @@ M$1 sp qp vss vss2 nfet_03v3 L=0.5U W=2U
 Xlayout_dut vinp vinn clk ibias dout doutb vdd vss COMPARATOR
 .ends
 """
+
+#: Issue #510's header matrix over the ``comparator_dut`` interface, in
+#: contract order. A conforming netlist may spread the pins over ``+`` lines
+#: and carry ``PARAMS:`` defaults or a ``;`` comment; the comparison against
+#: ``REQUIRED_SUBCKTS`` ignores case.
+CONTRACT_PINS = dut_mod.REQUIRED_SUBCKTS["comparator_dut"]
+_CONFORMING_HEADERS = (
+    ("header as shown", f".subckt comparator_dut {' '.join(CONTRACT_PINS)}"),
+    ("final four pins on a `+` line",
+     f".subckt comparator_dut {' '.join(CONTRACT_PINS[:4])}\n"
+     f"+ {' '.join(CONTRACT_PINS[4:])}"),
+    ("PARAMS: default after the pins",
+     f".subckt comparator_dut {' '.join(CONTRACT_PINS)} PARAMS: gain=2"),
+    ("semicolon comment after the pins",
+     f".subckt comparator_dut {' '.join(CONTRACT_PINS)} ; trailing comment"),
+    ("mixed case",
+     f".SUBCKT COMPARATOR_DUT {' '.join(p.upper() for p in CONTRACT_PINS)}"),
+)
+#: (label, header, what the refusal must name)
+_DRIFTED_HEADERS = (
+    ("ninth pin on a `+` line",
+     f".subckt comparator_dut {' '.join(CONTRACT_PINS)}\n+ extra", "extra"),
+    (".subcktX directive",
+     f".subcktX comparator_dut {' '.join(CONTRACT_PINS)}", "must define"),
+    ("first two pins swapped",
+     ".subckt comparator_dut "
+     + " ".join(CONTRACT_PINS[1:2] + CONTRACT_PINS[:1] + CONTRACT_PINS[2:]),
+     "pin order"),
+)
+
+#: Run by a fresh interpreter with ``sim/`` as its only non-stdlib entry on
+#: ``sys.path`` -- the shape ``python3 sim/run_corners.py`` starts with. The
+#: premise is asserted before ``harness.dut`` is imported; the module has to
+#: put ``layout/`` on the path itself.
+_FRESH_INTERPRETER_PROBE = """\
+import sys
+
+assert not any(p.rstrip("/").endswith("/layout") for p in sys.path), sys.path
+from harness import dut  # noqa: E402
+
+try:
+    dut.load(sys.argv[1])
+except dut.DutError as exc:
+    print("REFUSED:", exc)
+else:
+    print("LOADED")
+"""
+
+
+def _extracted_netlist(header: str) -> str:
+    """A flat extracted-style netlist whose only subckt header is ``header``."""
+    return (
+        "* fixture: flat post-layout extraction\n"
+        f"{header}\nM1 d g s vss nfet_03v3 L=0.5U W=2U\n.ends\n"
+    )
 
 
 class _Fixture(unittest.TestCase):
@@ -205,6 +266,107 @@ class ProvenanceConditionalSubcktsTest(_Fixture):
         with self.assertRaises(dut_mod.DutError) as ctx:
             dut_mod.load(path)
         self.assertIn("run_extract_sim.py", str(ctx.exception))
+
+
+class HeaderSyntaxContractTest(_Fixture):
+    """Issue #510: ``dut.load`` reads the ``comparator_dut`` header as a SPICE
+    logical card through the reader ``layout/layout_common.py`` gives the
+    layout adapter, so both checkers agree on every header syntax. The
+    physical-line parser this replaces took the tokens of one line only: it
+    accepted a ninth pin on a ``+`` line and a ``.subcktX`` directive, and
+    refused a conforming header written with continuations, ``PARAMS:`` or a
+    ``;`` comment."""
+
+    def _load(self, header: str) -> dut_mod.Dut:
+        self.extracted.write_text(_extracted_netlist(header))
+        return dut_mod.load(
+            self.binding(
+                {
+                    "netlist": str(self.extracted),
+                    "id": "the-dut",
+                    "provenance": "extracted",
+                }
+            )
+        )
+
+    def test_equivalent_headers_load(self):
+        for label, header in _CONFORMING_HEADERS:
+            with self.subTest(label):
+                self.assertEqual(self._load(header).provenance, "extracted")
+
+    def test_drifted_headers_are_refused(self):
+        for label, header, needle in _DRIFTED_HEADERS:
+            with self.subTest(label), self.assertRaises(dut_mod.DutError) as ctx:
+                self._load(header)
+            self.assertIn(needle, str(ctx.exception))
+
+    def test_mixed_case_headers_match_case_insensitively(self):
+        self.schematic.write_text(
+            "\n".join(
+                line.upper() if line.lower().startswith(".subckt") else line
+                for line in SCHEMATIC_NETLIST.splitlines()
+            )
+        )
+        dut = dut_mod.load(
+            self.binding(
+                {
+                    "netlist": str(self.schematic),
+                    "id": "the-dut",
+                    "provenance": "schematic",
+                }
+            )
+        )
+        for name in dut_mod.REQUIRED_SUBCKTS:
+            with self.subTest(name):
+                self.assertTrue(dut.provides(name))
+
+
+class DirectLaunchImportPathTest(_Fixture):
+    """``harness.dut`` reaches the shared reader from a fresh interpreter
+    started the way ``sim/run_corners.py`` is launched directly: ``sim/`` is
+    the only entry the caller puts on ``sys.path``, so ``harness.dut`` itself
+    must find ``layout/``. (The other directly launched consumer,
+    ``manifests/verify-integrator.py``, is driven by its own sandbox matrix.)"""
+
+    def _probe(self, header: str) -> subprocess.CompletedProcess:
+        self.extracted.write_text(_extracted_netlist(header))
+        binding = self.binding(
+            {
+                "netlist": str(self.extracted),
+                "id": "the-dut",
+                "provenance": "extracted",
+            }
+        )
+        return subprocess.run(
+            [sys.executable, "-c", _FRESH_INTERPRETER_PROBE, str(binding)],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=str(dut_mod.SIM_DIR),
+        )
+
+    def test_runner_script_launches(self):
+        proc = subprocess.run(
+            [sys.executable, str(dut_mod.SIM_DIR / "run_corners.py"), "--list"],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=str(self.root),
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_contract_holds_under_the_runner_import_path(self):
+        for label, header in _CONFORMING_HEADERS:
+            with self.subTest(label):
+                proc = self._probe(header)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("LOADED", proc.stdout)
+        for label, header, needle in _DRIFTED_HEADERS:
+            with self.subTest(label):
+                proc = self._probe(header)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("REFUSED:", proc.stdout)
+                self.assertIn(needle, proc.stdout)
 
 
 class CompatibilityCheckTest(_Fixture):

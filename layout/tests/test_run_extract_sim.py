@@ -195,6 +195,37 @@ class InterfaceContract(Base):
         self.assertIn("pin order", str(cm.exception))
         self.assertIn(" ".join(head + tail[1:] + tail[:1]).lower(), str(cm.exception))
 
+    #: Issue #510's header matrix, each row as this adapter sees it:
+    #: (label, header lines, whether the contract holds).
+    HEADER_MATRIX = (
+        ("header as shown",
+         (".subckt comparator_dut " + " ".join(res.INTERFACE_PINS),), True),
+        ("final four pins on a `+` line",
+         (".subckt comparator_dut " + " ".join(res.INTERFACE_PINS[:4]),
+          "+ " + " ".join(res.INTERFACE_PINS[4:])), True),
+        ("PARAMS: default after the pins",
+         (".subckt comparator_dut " + " ".join(res.INTERFACE_PINS) + " PARAMS: gain=2",), True),
+        ("semicolon comment after the pins",
+         (".subckt comparator_dut " + " ".join(res.INTERFACE_PINS) + " ; comment",), True),
+        ("ninth pin on a `+` line",
+         (".subckt comparator_dut " + " ".join(res.INTERFACE_PINS), "+ extra"), False),
+        (".subcktX directive",
+         (".subcktX comparator_dut " + " ".join(res.INTERFACE_PINS),), False),
+        ("first two pins swapped",
+         (".subckt comparator_dut " + " ".join(
+             res.INTERFACE_PINS[1:2] + res.INTERFACE_PINS[:1] + res.INTERFACE_PINS[2:]),), False),
+    )
+
+    def test_header_matrix_agrees_with_the_harness(self):
+        for label, header, holds in self.HEADER_MATRIX:
+            with self.subTest(label):
+                Path(self.dut).write_text("\n".join(header) + "\n.ends\n")
+                if holds:
+                    res._check_interface_contract(self.dut)
+                else:
+                    with self.assertRaises(SystemExit):
+                        res._check_interface_contract(self.dut)
+
 
 class CheckReport(unittest.TestCase):
     GOOD = {"parasitics": {"nets": {"n1": {}}},
