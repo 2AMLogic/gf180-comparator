@@ -61,6 +61,9 @@ sys.path.insert(0, str(REPO / "sim"))
 sys.path.insert(0, str(REPO / "sim/tools"))
 
 import klt_record as kr  # noqa: E402
+from klt_qualify import (  # noqa: E402
+    check_engine_floor, check_pdk_identity, load_bundle, verify_reports, verify_staged)
+from klt_summary import decision_correctness  # noqa: E402
 import pex_measure as pm  # noqa: E402
 import pex_netlist as netlist  # noqa: E402
 import pex_stage as stage  # noqa: E402
@@ -520,9 +523,9 @@ def kickback_stage(root, variant):
     for phase, count in (("probe", 1), ("main", 2)):
         referral = ["--from-probe", str(work / kr.mk.PROBE_RESULTS_NAME)] if phase == "main" else []
         subprocess.run([*generate, "--emit", phase, *referral], check=True)
-        bundle = kr.load_bundle(work, bench)
+        bundle = load_bundle(work, bench)
         names = kr.names_from_bundle(bundle)
-        kr.verify_staged(work, bundle, names)
+        verify_staged(work, bundle, names)
         legs = kr.names_from_bundle(bundle, leg=phase)
         if len(legs) != count:
             raise ValueError(f"{bench}/{phase}: {len(legs)} requests, expected {count}")
@@ -532,12 +535,12 @@ def kickback_stage(root, variant):
         requests = {n: json.loads((work / bundle["requests"][n]["request"]).read_text()) for n in names}
         for n in names:
             validate_combined_report(reports[n], requests[n], f"{bench}/{variant['id']}/{n}")
-        kr.verify_reports(work, bundle, names, reports)
+        verify_reports(work, bundle, names, reports)
         if phase == "probe":
             kr.derive_probe_results(work, bundle, legs)
 
-    kr.check_engine_floor(bundle, reports, False)
-    kr.check_pdk_identity(work, bundle, reports, False)
+    check_engine_floor(bundle, reports, False)
+    check_pdk_identity(work, bundle, reports, False)
     vos, errors = kr.verify_probe_provenance(work, bundle, names, requests, reports)
     main, coverage, _ = kr._collect_checked_legs(bench, legs, reports, requests)
     tb = kr.htb.load(sim / bench)
@@ -546,7 +549,7 @@ def kickback_stage(root, variant):
     if set(derived) != set(stage.CORNER_IDS.values()) or errors or coverage or problems:
         raise ValueError(f"{bench}/{variant['id']}: incomplete corner evidence: {errors + coverage + problems}")
     return {"dut_sha256": stage.sha(variant["dut"]), "job_ids": jobs,
-            "decision_checks": kr.decision_correctness(bench, tb, derived, set(derived)),
+            "decision_checks": decision_correctness(bench, tb, derived, set(derived)),
             "corners": {cid: {"dut_vos_v": vos[cid], "kick_1k_peak_mv": d["kick_1k_peak_mv"]}
                         for cid, d in derived.items()}}
 

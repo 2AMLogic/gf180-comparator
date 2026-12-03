@@ -66,6 +66,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(SIM))
 
 import klt_record as kr  # noqa: E402
+from klt_qualify import git_state, load_bundle, verify_reports, verify_staged  # noqa: E402
 import mk_klt_request as mk  # noqa: E402
 from harness import corners as hc  # noqa: E402
 
@@ -199,8 +200,8 @@ def load_unit(work: Path, profile: str, point: dict) -> dict:
     vdd = point["supply_v"]
     n = f"main-v{vdd:.2f}"
     names = {n: ("main", vdd)}
-    b = kr.load_bundle(work, BENCH)
-    kr.verify_staged(work, b, names)
+    b = load_bundle(work, BENCH)
+    verify_staged(work, b, names)
     tp = (b.get("parameters") or {}).get("tolerance_profile") or {}
     if tp.get("name") != profile or tp.get("cards") != mk.tolerance_option_lines(profile):
         raise ProbeRefused("TOLERANCE_NOT_BOUND", f"{work}: bundle names profile {tp.get('name')!r}, expected {profile!r}")
@@ -208,7 +209,7 @@ def load_unit(work: Path, profile: str, point: dict) -> dict:
     if not rpath.is_file() or not rpath.read_text().strip():
         raise ProbeRefused("REPORT_MISSING", f"{rpath} absent: nothing to compare")
     report = json.loads(rpath.read_text())
-    kr.verify_reports(work, b, names, {n: report})  # report quotes the bundled body sha256
+    verify_reports(work, b, names, {n: report})  # report quotes the bundled body sha256
     req_meta = b["requests"][n]
     body = (work / req_meta["netlist"]).read_text()
     check_tolerance_body(body, profile)
@@ -469,7 +470,7 @@ def write_artifact(root: Path, plan: dict, data: dict | None, res: dict | None, 
                    exp: Path = EXP) -> str:
     """Append-only: a fresh id, exclusive directories, never an existing path."""
     ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S%f")
-    commit, dirty = kr.git_state()
+    commit, dirty = git_state()
     rid = f"{ts}-{commit[:7]}-tolerance-probe" + ("-refused" if refusal else "")
     for sub in ("records", "probes"):
         (exp / sub).mkdir(exist_ok=True)
