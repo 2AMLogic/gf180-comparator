@@ -2954,7 +2954,12 @@ class DecisionCorrectness(unittest.TestCase):
 
 
 class SiblingModules(unittest.TestCase):
-    """Each extracted sibling loads without the recorder CLI (issue #507)."""
+    """Import compatibility after splitting the recorder CLI (issue #507)."""
+
+    def test_legacy_repo_import_resolves_to_checkout_root(self):
+        from klt_record import REPO as record_repo
+
+        self.assertEqual(record_repo, SIM.parent)
 
     def test_each_sibling_imports_without_the_cli(self):
         for mod in ("klt_qualify", "klt_summary"):

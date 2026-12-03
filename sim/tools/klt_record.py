@@ -151,7 +151,7 @@ from harness import testbench as htb  # noqa: E402
 sys.path.insert(0, str(HERE))
 import mk_klt_request as mk  # noqa: E402
 from klt_qualify import (  # noqa: E402
-    check_dut_selection, check_engine_floor, check_pdk_identity, checkout_drift, git_blob, git_state,
+    REPO, check_dut_selection, check_engine_floor, check_pdk_identity, checkout_drift, git_blob, git_state,
     klt_version, load_bundle, refuse, report_pdk_identity, report_netlist_sha, same_commit, staged_path,
     verify_origin_commit, verify_reports, verify_staged)
 from klt_summary import (  # noqa: E402
