@@ -27,12 +27,27 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SIM_DIR = REPO_ROOT / "sim"
 DUT_CONFIG = SIM_DIR / "dut.json"
+
+#: The SPICE subcircuit-header reader shared with the layout side
+#: (``layout/layout_common.py``, #487), read here as logical cards so a
+#: ``+``-continued or ``PARAMS:``-carrying header parses exactly as it does
+#: in the layout adapter's ``_check_interface_contract`` (#510). The layout
+#: scripts import that module bare, so ``layout/`` goes on ``sys.path``
+#: here: an entry point that loads ``harness.dut`` without ``layout/`` on
+#: the path (``sim/run_corners.py``, ``manifests/verify-integrator.py``)
+#: must not fail to find it.
+LAYOUT_DIR = REPO_ROOT / "layout"
+if str(LAYOUT_DIR) not in sys.path:
+    sys.path.insert(0, str(LAYOUT_DIR))
+
+from layout_common import declared_subckts  # noqa: E402
 
 #: ``provenance`` values a DUT binding may declare, and what each means for
 #: the records produced against it.
@@ -129,7 +144,7 @@ class Dut:
         of that contract: the CLI consults it before running a bench whose
         fragment instantiates ``name``.
         """
-        return name in _declared_subckts(self.netlist.read_text())
+        return name in declared_pins(self.netlist.read_text())
 
     def missing_fragment_subckt(self, fragment: str) -> str | None:
         """The first ``REQUIRED_SUBCKTS`` name ``fragment`` instantiates (as
@@ -163,19 +178,22 @@ class Dut:
         }
 
 
-def _declared_subckts(text: str) -> dict[str, tuple[str, ...]]:
-    found: dict[str, tuple[str, ...]] = {}
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line.lower().startswith(".subckt"):
-            continue
-        tokens = line.split()
-        if len(tokens) < 2:
-            continue
-        # Drop trailing `name=value` default-parameter tokens; they are not pins.
-        pins = tuple(t.lower() for t in tokens[2:] if "=" not in t)
-        found[tokens[1].lower()] = pins
-    return found
+def declared_pins(text: str) -> dict[str, tuple[str, ...]]:
+    """``{subckt name (lowercase): (pins...)}`` for every ``.subckt`` in
+    ``text``, in each header's own declared pin order with the pins
+    lowercased -- the form ``REQUIRED_SUBCKTS`` is compared against.
+
+    Read through ``layout_common.declared_subckts``, so the harness and the
+    layout adapter see the same pins for the same header (#510): a pin moved
+    onto a ``+`` continuation line is part of the interface here too, and a
+    ``PARAMS:`` default or ``;`` comment is not. Pin spelling is left as
+    declared by that reader for the layout consumers; only this comparison
+    ignores case.
+    """
+    return {
+        name: tuple(pin.lower() for pin in pins)
+        for name, pins in declared_subckts(text).items()
+    }
 
 
 def load(path: str | Path | None = None, select: str | None = None) -> Dut:
@@ -246,7 +264,7 @@ def load(path: str | Path | None = None, select: str | None = None) -> Dut:
         )
 
     text = netlist.read_text()
-    declared = _declared_subckts(text)
+    declared = declared_pins(text)
     required = REQUIRED_SUBCKTS_BY_PROVENANCE[provenance]
     for name, pins in required.items():
         if name not in declared:

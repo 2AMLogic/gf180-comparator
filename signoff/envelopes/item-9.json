@@ -297,7 +297,7 @@
         "role": "testbench",
         "path": "sim/harness/dut.py",
         "passed": true,
-        "content_hash": "sha256:601d069cf2b427e2a066b880e7d6726700366fea2f5313bed8a859bc49486c76"
+        "content_hash": "sha256:4e5a3bf5c793bed17536f974b0e9324a6b98068f854641db134709d40b698802"
       },
       {
         "check": "present",
@@ -402,7 +402,7 @@
         "role": "testbench",
         "path": "sim/harness/tests/test_dut.py",
         "passed": true,
-        "content_hash": "sha256:b81e3fcdb0ad56e80617ac4923d6770c3a8cf18d7dbfd5ac65eed536d3f60b0a"
+        "content_hash": "sha256:491baaa8b956e611c138a3c1b420736977de3ba5eaa8f5ea0bc65e07f8af7c81"
       },
       {
         "check": "present",
