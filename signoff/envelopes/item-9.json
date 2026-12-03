@@ -346,7 +346,7 @@
         "role": "testbench",
         "path": "sim/harness/tests/klt_record_fixtures.py",
         "passed": true,
-        "content_hash": "sha256:f9b474a6b54674dd7bbf35e239395796ca3efeb4da25d1c57ce69cda3be01106"
+        "content_hash": "sha256:62f104051ad32b052d2aaf672db63c89be9069bc15d037f85d00ae111b48f2d8"
       },
       {
         "check": "present",
@@ -423,7 +423,7 @@
         "role": "testbench",
         "path": "sim/harness/tests/test_klt_record.py",
         "passed": true,
-        "content_hash": "sha256:067a944fe477bbdc225d255332549df9121dfc83c3b383e7faf9a388308ddad6"
+        "content_hash": "sha256:bcad9c6050794de4259c6dbd202fac065f80e001907368f484ea2a31e65a7c05"
       },
       {
         "check": "present",
