@@ -2336,10 +2336,6 @@ class KickbackBothNodes(unittest.TestCase):
         self.assertIn("PARTIAL", kr.node_coverage_line(legacy))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class DerivedValidation(unittest.TestCase):
     """#154: derived outputs are validated like the raw ingredients."""
 
@@ -3824,3 +3820,7 @@ class AvgPowerExtractedProbe(unittest.TestCase):
             # Same binding: no refusal (the comparison runs, naming its gaps).
             cmp = kr.compare_local_record(str(p), derived, local_provenance="schematic")
             self.assertEqual(cmp["status"], "INCOMPLETE_COMPARISON")
+
+
+if __name__ == "__main__":
+    unittest.main()

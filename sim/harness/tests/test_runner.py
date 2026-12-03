@@ -225,10 +225,6 @@ class OffsetProbeWarningsTest(unittest.TestCase):
                 self.assertIn("TIMEOUT after 600s", self._read(result.log))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class ParseMeasurementsFiniteTest(unittest.TestCase):
     def test_finite_values_kept(self):
         from harness.runner import parse_measurements
@@ -240,3 +236,6 @@ class ParseMeasurementsFiniteTest(unittest.TestCase):
         self.assertEqual(parse_measurements("m_a = 1e999\nm_b = 3\n", bad), {"b": 3.0})
         self.assertEqual(bad, ["a"])
 
+
+if __name__ == "__main__":
+    unittest.main()
