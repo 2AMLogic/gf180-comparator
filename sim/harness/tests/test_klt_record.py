@@ -18,6 +18,7 @@ import json
 import math
 import os
 import statistics
+import subprocess
 import sys
 import tempfile
 import types
@@ -32,6 +33,7 @@ sys.path.insert(0, str(SIM / "tools"))
 
 import cm_tolerance_probe as tp  # noqa: E402
 import klt_record as kr  # noqa: E402
+import klt_summary as ks  # noqa: E402
 import mk_klt_request as mk  # noqa: E402
 from harness import report as hr  # noqa: E402
 from harness import testbench as htb  # noqa: E402
@@ -2942,6 +2944,29 @@ class DecisionCorrectness(unittest.TestCase):
         self.assertEqual(dc["status"], "incomplete")
         self.assertIsNone(dc["per_corner"]["tt_27c_3.30v"]["checks"]["dout_1k_end"]["value"])
         json.dumps(dc, allow_nan=False)  # strict JSON
+
+    def test_huge_int_raises_overflow_error_through_both_entry_points(self):
+        tb = types.SimpleNamespace(checks={n: {"min": 0} for n in kr.DECISION_CHECKS["comparator-kickback"]})
+        derived = {"tt_27c_3.30v": {"dout_1k_end": 10 ** 400, "dout_float_small_end": 1, "dout_float_big_end": 1}}
+        for entry in (kr.decision_correctness, ks.decision_correctness):
+            with self.assertRaises(OverflowError):
+                entry("comparator-kickback", tb, derived, {"tt_27c_3.30v"})
+
+
+class SiblingModules(unittest.TestCase):
+    """Import compatibility after splitting the recorder CLI (issue #507)."""
+
+    def test_legacy_repo_import_resolves_to_checkout_root(self):
+        from klt_record import REPO as record_repo
+
+        self.assertEqual(record_repo, SIM.parent)
+
+    def test_each_sibling_imports_without_the_cli(self):
+        for mod in ("klt_qualify", "klt_summary"):
+            code = (f"import sys; sys.path.insert(0, {str(SIM / 'tools')!r}); import {mod}; "
+                    "assert 'klt_record' not in sys.modules, sorted(m for m in sys.modules if m.startswith('klt_'))")
+            r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
+            self.assertEqual(r.returncode, 0, (mod, r.stderr))
 
 
 class DecisionCorrectnessIngest(unittest.TestCase):

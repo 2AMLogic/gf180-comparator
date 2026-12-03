@@ -29,6 +29,7 @@ from unittest import mock
 SIM = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(SIM / "tools"))
 
+import klt_qualify as kq  # noqa: E402
 import klt_record as kr  # noqa: E402
 import mk_klt_request as mk  # noqa: E402
 
@@ -112,9 +113,9 @@ def _ingest(td: Path, work: Path, *extra, blob=_committed_blob, ingest_dirty=Fal
     out = io.StringIO()
     with mock.patch.object(sys, "argv", argv), \
             mock.patch.object(kr, "SIM", root), \
-            mock.patch.object(kr, "REPO", repo or REPO), \
+            mock.patch.object(kq, "REPO", repo or REPO), \
             mock.patch.object(kr, "git_state", return_value=(ingest_sha, ingest_dirty)), \
-            mock.patch.object(kr, "git_blob", side_effect=blob), \
+            mock.patch.object(kq, "git_blob", side_effect=blob), \
             mock.patch.object(kr, "klt_version", return_value="klt 0.0"), \
             redirect_stdout(out):
         try:

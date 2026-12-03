@@ -79,9 +79,9 @@ from mk_klt_request import (  # noqa: E402,F401
     NGSPICE_INIT, PDK_VARIANT, SINGLE_THREAD_CONTROL, SOURCE_SHA_PREFIX,
     declared_source_shas, git_state, parse_klt_version, sha256_bytes, sha256_file)
 import klt_record as kr  # noqa: E402
+from klt_qualify import report_netlist_sha  # noqa: E402
 
 finite_positive = pnp.finite_positive
-report_netlist_sha = kr._report_netlist_sha
 
 ISSUE = 209
 NOMINAL_DIR = REPO / "layout" / "pex" / "artifacts" / "preamp-noise"

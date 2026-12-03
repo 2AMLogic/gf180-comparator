@@ -83,6 +83,7 @@ sys.path.insert(0, str(REPO / "layout"))
 sys.path.insert(0, str(REPO / "layout" / "pex"))
 
 import klt_record as kr  # noqa: E402
+from klt_qualify import report_netlist_sha  # noqa: E402
 import mk_klt_request as mk  # noqa: E402
 import preamp_nodes as pn  # noqa: E402
 import run_lvs as rl  # noqa: E402
@@ -841,7 +842,7 @@ def cmd_evaluate(outdir: Path, point: str, campaign: bool = False) -> dict:
         raise Refusal("CENTRE_MISMATCH", "body netlist staircase centre differs from the probe's")
     req = json.loads((outdir / mcp["request"]).read_text())
     rep = json.loads((outdir / f"report-mc-{point}.json").read_text())
-    got = kr._report_netlist_sha(rep)
+    got = report_netlist_sha(rep)
     if got != mk.sha256_file(outdir / f"body-mc-{point}.spice"):
         raise Refusal("REPORT_UNLINKED", "report's netlist sha256 is not the submitted body's")
     collected, bad, issues = kr.collect_checked(rep, req, vdd, tag=point)

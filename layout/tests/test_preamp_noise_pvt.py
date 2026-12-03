@@ -249,9 +249,9 @@ class SourceIdentity(unittest.TestCase):
         self.assertEqual(s["verdict"], "incomplete")
 
     def test_shared_validators(self):
-        import klt_record as kr
+        import klt_qualify as kq
 
-        self.assertIs(pvt.report_netlist_sha, kr._report_netlist_sha)
+        self.assertIs(pvt.report_netlist_sha, kq.report_netlist_sha)
         self.assertIs(pvt.finite_positive, pnp.finite_positive)
 
     def test_unlinked_report(self):
