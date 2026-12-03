@@ -6,7 +6,7 @@ delta rows miss DR-0002's ratified `td_od50_ns <= 1.5 ns`. #229, #243 and #264
 showed that trimming extracted parasitics cannot close `ss_125c_2.97v`. This
 script measures DESIGN-side levers on the same cited extracted netlist
 (`layout/pex/artifacts/preamp-noise/comparator.dut-layout.cir`, hash-asserted
-by `parasitic_attribution.load_extracted`) at `tt_125c_2.97v` and
+by `pex_stage.load_extracted`) at `tt_125c_2.97v` and
 `ss_125c_2.97v`, and feeds the proposed DR-0007. It changes no spec row, no
 layout, no cited artifact, and scores nothing.
 
@@ -22,7 +22,7 @@ returns the source text object unchanged; non-positive, non-finite, bool and
 non-numeric factors, unknown devices and an empty device set fail closed.
 
 Every variant is probe-centred on its OWN offset-probe trip point (the cited
-convention, same harness as #264: `parasitic_attribution.run_stage`). The
+convention, same harness as #264: `pex_stage.run_stage`). The
 schematic control `sch` is centred at 0 V as cited.
 
 WHERE THE SIMULATION RUNS
@@ -61,7 +61,10 @@ sys.path.insert(0, str(REPO / "sim"))
 sys.path.insert(0, str(REPO / "sim/tools"))
 
 import klt_record as kr  # noqa: E402
-import parasitic_attribution as pa  # noqa: E402
+import pex_measure as pm  # noqa: E402
+import pex_netlist as netlist  # noqa: E402
+import pex_stage as stage  # noqa: E402
+from parasitic_attribution import combo_cells, combo_id  # noqa: E402
 from harness import corners as hc  # noqa: E402
 from harness.report import scalar_bound_failures  # noqa: E402
 
@@ -106,13 +109,13 @@ LARGER_PAIR = (("pair-x2", "latch input pair W x2", {"pair": 2.0}, False),)
 
 
 def validate_factor(f) -> float:
-    return pa._validate_factor(f, "W")
+    return netlist.validate_factor(f, "W")
 
 
 def _scale_card(line: str, factor: float) -> str:
     m = _MOS_CARD_RE.match(line)
     params = {p["k"].upper(): p["v"] for p in _PARAM_RE.finditer(m["params"])}
-    w_old = pa.si(params["W"])
+    w_old = netlist.si(params["W"])
     w_new = w_old * factor
     out = []
     for p in _PARAM_RE.finditer(m["params"]):
@@ -120,9 +123,9 @@ def _scale_card(line: str, factor: float) -> str:
         if k == "W":
             v = f"{w_new * 1e6:.12g}U"
         elif k in ("AS", "AD"):
-            v = f"{pa.si(v) * factor * 1e12:.12g}P"
+            v = f"{netlist.si(v) * factor * 1e12:.12g}P"
         elif k in ("PS", "PD"):
-            v = f"{(pa.si(v) + 2 * (w_new - w_old)) * 1e6:.12g}U"
+            v = f"{(netlist.si(v) + 2 * (w_new - w_old)) * 1e6:.12g}U"
         out.append(f"{p['k']}={v}")
     return f"{m['name']} {m['nodes']}{m['model']} " + " ".join(out)
 
@@ -134,7 +137,7 @@ def scale_devices(text: str, factors: dict[str, float]) -> str:
     if not factors:
         raise ValueError("no devices to scale")
     factors = {d: validate_factor(f) for d, f in factors.items()}
-    names = {m["name"] for m in map(_MOS_CARD_RE.match, pa._join_continuations(text)) if m}
+    names = {m["name"] for m in map(_MOS_CARD_RE.match, netlist.join_continuations(text)) if m}
     unknown = sorted(set(factors) - names)
     if unknown:
         raise ValueError(f"devices not in the netlist: {unknown}")
@@ -161,10 +164,10 @@ def scale_devices(text: str, factors: dict[str, float]) -> str:
 
 def device_widths_um(text: str) -> dict[str, float]:
     out = {}
-    for line in pa._join_continuations(text):
+    for line in netlist.join_continuations(text):
         m = _MOS_CARD_RE.match(line)
         if m:
-            out[m["name"]] = pa.si(dict((p["k"].upper(), p["v"])
+            out[m["name"]] = netlist.si(dict((p["k"].upper(), p["v"])
                                         for p in _PARAM_RE.finditer(m["params"]))["W"]) * 1e6
     return out
 
@@ -178,7 +181,7 @@ def lever_factors(spec: dict[str, float]) -> dict[str, float]:
 
 def combined_transform(text, factors, fc, fr):
     sized = scale_devices(text, factors) if factors else text
-    return pa.scale_cg_r(sized, fc, fr)
+    return netlist.scale_cg_r(sized, fc, fr)
 
 
 def controls(text):
@@ -186,7 +189,7 @@ def controls(text):
         {"id": "ctrl", "side": "extracted", "centre": "probed", "group": "control",
          "dut": text, "factors": {}, "description": "cited extracted DUT, unchanged"},
         {"id": "sch", "side": "schematic", "centre": "zero", "group": "control",
-         "dut": pa.SCHEMATIC_DUT.read_text(), "factors": {},
+         "dut": stage.SCHEMATIC_DUT.read_text(), "factors": {},
          "description": "schematic leg as cited (ladder at 0 V)"},
     ]
 
@@ -207,7 +210,7 @@ def lever_variants(text: str, levers=LEVERS) -> list[dict]:
 
 
 def check_budget(plan: list[dict], points) -> int:
-    n = pa.count_requests(plan, points)
+    n = stage.count_requests(plan, points)
     if n > LEVER_REQUEST_CAP:
         raise ValueError(f"plan needs {n} requests > cap {LEVER_REQUEST_CAP}")
     return n
@@ -221,12 +224,12 @@ def manifest(text: str, plan: list[dict], points, *, combined=False) -> dict:
         "scope": ("diagnostic only: device-W levers applied to the cited extracted netlist, "
                   "parasitic cards unchanged; each variant centred on its own probed trip point; "
                   "no spec row scored, T1 item 7 unchanged"),
-        "points": [pa.pid(p) for p in points],
-        "requests_planned": pa.count_requests(plan, points) if combined else check_budget(plan, points),
+        "points": [stage.pid(p) for p in points],
+        "requests_planned": stage.count_requests(plan, points) if combined else check_budget(plan, points),
         "request_cap": COMBINED_REQUEST_CAP if combined else LEVER_REQUEST_CAP,
         "source_sha256": {
-            **pa.common_source_sha256(text),
-            "design_lever_study_py": pa.file_sha(Path(__file__).resolve()),
+            **stage.common_source_sha256(text),
+            "design_lever_study_py": stage.file_sha(Path(__file__).resolve()),
         },
         "variants": [],
     }
@@ -235,8 +238,8 @@ def manifest(text: str, plan: list[dict], points, *, combined=False) -> dict:
                    scope="pre-cascode diagnostic, device W and global ground-C / series-R residue")
     for x in plan:
         e = {"id": x["id"], "side": x["side"], "centre": x["centre"],
-             "description": x["description"], "dut_sha256": pa.sha(x["dut"]),
-             "probe_deck_sha256": pa.sha(pa.probe_deck(x["dut"])),
+             "description": x["description"], "dut_sha256": stage.sha(x["dut"]),
+             "probe_deck_sha256": stage.sha(stage.probe_deck(x["dut"])),
              "cascode_independent": x.get("cascode_independent")}
         if x["side"] == "extracted":
             w = device_widths_um(x["dut"])
@@ -256,14 +259,14 @@ def _plan_from_manifest(man: dict, text: str) -> list[dict]:
 
 def analyze(outdir: Path) -> dict:
     man = json.loads((outdir / "stage.json").read_text())
-    text = pa.load_extracted()
+    text = stage.load_extracted()
     points = [hc.parse_corner_id(c) for c in man["points"]]
-    cids = [pa.pid(p) for p in points]
+    cids = [stage.pid(p) for p in points]
     plan = {x["id"]: x for x in _plan_from_manifest(man, text)}
-    res = {vid: pa._budget_values(outdir / vid, points) for vid in plan
+    res = {vid: stage.stage_values(outdir / vid, points) for vid in plan
            if (outdir / vid).is_dir()}
-    missing = [(vid, pa.pid(p)) for vid in plan for p in points if p not in res.get(vid, {})]
-    controls, valid = pa.stage_controls(res, points)
+    missing = [(vid, stage.pid(p)) for vid in plan for p in points if p not in res.get(vid, {})]
+    controls, valid = stage.stage_controls(res, points)
     rows = []
     for vid, x in plan.items():
         if vid == "sch":
@@ -276,18 +279,18 @@ def analyze(outdir: Path) -> dict:
         for pt in points:
             r, c = res.get(vid, {}).get(pt), res.get("ctrl", {}).get(pt)
             if not r or r["td_od50_ns"] is None:
-                row["corners"][pa.pid(pt)] = {"td_od50_ns": None, "missing": not r,
+                row["corners"][stage.pid(pt)] = {"td_od50_ns": None, "missing": not r,
                                               "unresolved_count": None}
                 continue
-            row["corners"][pa.pid(pt)] = pa._corner_cell(
-                r, c, {"unresolved_count": pa._unresolved_rungs(r)},
+            row["corners"][stage.pid(pt)] = stage.corner_cell(
+                r, c, {"unresolved_count": stage.unresolved_rungs(r)},
                 dout_od50_end=False)
         rows.append(row)
     levers = [r for r in rows if r["id"] != "ctrl"]
-    cands = [r for r in levers if all(pa._ok(r["corners"].get(c)) for c in cids)]
+    cands = [r for r in levers if all(stage.cell_ok(r["corners"].get(c)) for c in cids)]
     for r in cands:
         r["min_margin_ns"] = min(r["corners"][c]["margin_to_1p5ns_ns"] for c in cids)
-    ss = pa.CORNER_IDS["ss"]
+    ss = stage.CORNER_IDS["ss"]
     ranked = sorted((r for r in levers if (r["corners"].get(ss) or {}).get("td_od50_ns")
                      is not None), key=lambda r: r["corners"][ss]["td_od50_ns"])
     if not valid:
@@ -329,8 +332,8 @@ def table_md(a: dict, _man=None) -> str:
 
 
 def cmd_plan(args) -> int:
-    text = pa.load_extracted()
-    points = pa.budget_points("two")
+    text = stage.load_extracted()
+    points = stage.budget_points("two")
     plan = lever_variants(text)
     print(f"requests planned: {check_budget(plan, points)} (cap {LEVER_REQUEST_CAP})")
     for x in plan:
@@ -339,9 +342,9 @@ def cmd_plan(args) -> int:
 
 
 def cmd_run(args) -> int:
-    pa.check_bench()
-    text = pa.load_extracted()
-    points = pa.budget_points("two")
+    stage.check_bench()
+    text = stage.load_extracted()
+    points = stage.budget_points("two")
     plan = lever_variants(text)
     try:
         man = manifest(text, plan, points)
@@ -351,15 +354,15 @@ def cmd_run(args) -> int:
         sys.exit("--backend local is a single-request debug probe only")
     outdir = Path(args.outdir).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
-    return pa.run_stage(outdir, man, plan, points, args.backend, args.jobs, LEVER_ISSUE)
+    return stage.run_stage(outdir, man, plan, points, args.backend, args.jobs, LEVER_ISSUE)
 
 
 def cmd_analyze(args) -> int:
-    return pa.write_stage_analysis(args.outdir, "levers", analyze, table_md)
+    return stage.write_stage_analysis(args.outdir, "levers", analyze, table_md)
 
 
 def cmd_verify(args) -> int:
-    return pa.verify_stage(args.outdir, "verify", "levers", _plan_from_manifest,
+    return stage.verify_stage(args.outdir, "verify", "levers", _plan_from_manifest,
                            lambda text, plan, points, man: manifest(text, plan, points),
                            analyze, table_md)
 
@@ -368,8 +371,8 @@ def combined_grid(text, levers):
     plan = []
     for lever, desc, spec, indep in levers:
         factors = lever_factors(spec)
-        for fc, fr in [(1.0, 1.0), *pa.combo_cells()]:
-            plan.append({"id": f"{lever}-{pa.combo_id(fc, fr)}", "lever": lever,
+        for fc, fr in [(1.0, 1.0), *combo_cells()]:
+            plan.append({"id": f"{lever}-{combo_id(fc, fr)}", "lever": lever,
                          "group": "lever", "description": desc, "centre": "probed",
                          "side": "extracted", "cascode_independent": indep, "factors": factors,
                          "fc": fc, "fr": fr, "dut": combined_transform(text, factors, fc, fr)})
@@ -378,22 +381,22 @@ def combined_grid(text, levers):
 
 def combined_budget(ctrl, primary, larger, two, five):
     """Upper bounds of the two mutually exclusive paths, including item 5."""
-    fixed = pa.count_requests(ctrl + primary, two)
+    fixed = stage.count_requests(ctrl + primary, two)
     # The kickback bench uses #389's two-phase referral for each DUT, including
     # a comparison against an unmodified extracted DUT if any candidate passes.
-    kickback = pa.count_requests(ctrl[:1], two)
+    kickback = stage.count_requests(ctrl[:1], two)
 
     def follow(candidates):
-        return pa.count_requests(candidates, five) + (1 + len(candidates)) * kickback
+        return stage.count_requests(candidates, five) + (1 + len(candidates)) * kickback
 
     primary_max = fixed + follow(primary)
-    larger_max = fixed + pa.count_requests(larger, two) + follow(larger)
+    larger_max = fixed + stage.count_requests(larger, two) + follow(larger)
     maximum = max(primary_max, larger_max)
     if maximum > COMBINED_REQUEST_CAP:
         raise ValueError(f"combined plan needs {maximum} requests > cap {COMBINED_REQUEST_CAP}")
-    return {"controls": pa.count_requests(ctrl, two), "primary": pa.count_requests(primary, two),
-            "larger_if_no_pass": pa.count_requests(larger, two),
-            "remaining_five_per_pass": pa.count_requests(primary[:1], five),
+    return {"controls": stage.count_requests(ctrl, two), "primary": stage.count_requests(primary, two),
+            "larger_if_no_pass": stage.count_requests(larger, two),
+            "remaining_five_per_pass": stage.count_requests(primary[:1], five),
             "kickback_and_offset_per_dut": kickback, "primary_max": primary_max,
             "larger_max": larger_max, "cap": COMBINED_REQUEST_CAP}
 
@@ -435,14 +438,14 @@ def validate_combined_report(report, request, label):
 
 def validate_timing_probe(report, request, label):
     validate_combined_report(report, request, label)
-    for point, vos in pa._trip_from_probe(report).items():
-        if pa.pm._grade("dut_vos_v", vos, {}) != "pass":
-            raise ValueError(f"{label} {pa.pid(point)}: t_flip gives dut_vos_v={vos:g} V, "
-                             f"but the probe span requires |dut_vos_v| < {pa.pm.PROBE_VSPAN:g} V")
+    for point, vos in stage.trip_from_probe(report).items():
+        if pm._grade("dut_vos_v", vos, {}) != "pass":
+            raise ValueError(f"{label} {stage.pid(point)}: t_flip gives dut_vos_v={vos:g} V, "
+                             f"but the probe span requires |dut_vos_v| < {pm.PROBE_VSPAN:g} V")
 
 
 def timing_checks() -> dict:
-    checks = pa.pm._load_tb()["checks"]
+    checks = pm._load_tb()["checks"]
     return {
         "td_od50_ns": {bound: checks["td_od50_ns"][bound] for bound in ("min", "max")},
         "dout_od50_first": {"max": checks["dout_od50_first"]["max"]},
@@ -453,7 +456,7 @@ def timing_checks() -> dict:
 def combined_corner_cell(row: dict, ctrl_row: dict | None, checks: dict | None = None) -> dict:
     failures = list(row["decision_failures"] if "decision_failures" in row
                     else scalar_bound_failures(checks or timing_checks(), row))
-    cell = pa._corner_cell(row, ctrl_row, {
+    cell = stage.corner_cell(row, ctrl_row, {
         "dout_od50_first": row.get("dout_od50_first"),
         "decision_ok": not failures,
         "decision_failures": failures,
@@ -467,7 +470,7 @@ def combined_stage(root, name, text, plan, points, jobs):
     directory = root / name
     directory.mkdir()
     man = manifest(text, plan, points, combined=True)
-    if pa.run_stage(directory, man, plan, points, "batch", jobs, 453, capacity_wait_s=600,
+    if stage.run_stage(directory, man, plan, points, "batch", jobs, 453, capacity_wait_s=600,
                     validate_probe=validate_timing_probe):
         raise ValueError(f"{name}: fleet reports incomplete (see {name}/run-log.json)")
     checks = timing_checks()
@@ -477,23 +480,23 @@ def combined_stage(root, name, text, plan, points, jobs):
         vdir = directory / vid
         requests = {}
         if variant["centre"] == "probed":
-            for (t, v), processes in pa.tv_groups(points).items():
-                tag = pa._probe_tag(t, v)
-                requests[tag] = (pa.budget_probe_request(tag, processes, t, v), validate_timing_probe)
+            for (t, v), processes in stage.tv_groups(points).items():
+                tag = stage.probe_tag(t, v)
+                requests[tag] = (stage.budget_probe_request(tag, processes, t, v), validate_timing_probe)
         for pt in points:
-            tag = f"ladder-{pa.pid(pt)}"
-            requests[tag] = (pa.budget_ladder_request(tag, pt), validate_combined_report)
+            tag = f"ladder-{stage.pid(pt)}"
+            requests[tag] = (stage.budget_ladder_request(tag, pt), validate_combined_report)
         for tag, (request, validate) in requests.items():
             report = json.loads((vdir / f"{tag}.report.json").read_text())
             validate(report, request, f"{name}/{vid}/{tag}")
-        values = pa._budget_values(vdir, points)
+        values = stage.stage_values(vdir, points)
         for pt, row in values.items():
             failures = scalar_bound_failures(checks, row)
             if failures and (name == "controls" or variant.get("group") == "control"):
-                raise ValueError(f"{name}/{vid}/ladder-{pa.pid(pt)}: " + ", ".join(failures))
+                raise ValueError(f"{name}/{vid}/ladder-{stage.pid(pt)}: " + ", ".join(failures))
             row["decision_failures"] = failures
         results[vid] = values
-    errors = pa.verify_stage_reports(directory, plan, points)
+    errors = stage.verify_stage_reports(directory, plan, points)
     if errors:
         raise ValueError(f"{name}: " + ", ".join(errors))
     return results
@@ -512,8 +515,8 @@ def kickback_stage(root, variant):
     config = work / "binding.json"
     config.write_text(json.dumps(binding, indent=2) + "\n")
     generate = [sys.executable, str(sim / "tools/mk_klt_request.py"), bench, str(work),
-                "--dut", str(config), "--corners", *pa.PROCESSES, "--temps", str(pa.TEMP_C),
-                "--supply-v", str(pa.VDD_V)]
+                "--dut", str(config), "--corners", *stage.PROCESSES, "--temps", str(stage.TEMP_C),
+                "--supply-v", str(stage.VDD_V)]
     for phase, count in (("probe", 1), ("main", 2)):
         referral = ["--from-probe", str(work / kr.mk.PROBE_RESULTS_NAME)] if phase == "main" else []
         subprocess.run([*generate, "--emit", phase, *referral], check=True)
@@ -524,7 +527,7 @@ def kickback_stage(root, variant):
         if len(legs) != count:
             raise ValueError(f"{bench}/{phase}: {len(legs)} requests, expected {count}")
         kr.dispatch(work, list(legs), backend="batch",
-                    sim_command=[*pa.pm._klt("0.9.2"), "sim", "--wait-for-capacity", "600"])
+                    sim_command=[*pm._klt("0.9.2"), "sim", "--wait-for-capacity", "600"])
         reports = {n: json.loads((work / f"report-{n}.json").read_text()) for n in names}
         requests = {n: json.loads((work / bundle["requests"][n]["request"]).read_text()) for n in names}
         for n in names:
@@ -540,18 +543,18 @@ def kickback_stage(root, variant):
     tb = kr.htb.load(sim / bench)
     derived, problems = kr.derive(bench, tb, main)
     jobs = {n: report["environment"]["remote"]["job_id"] for n, report in reports.items()}
-    if set(derived) != set(pa.CORNER_IDS.values()) or errors or coverage or problems:
+    if set(derived) != set(stage.CORNER_IDS.values()) or errors or coverage or problems:
         raise ValueError(f"{bench}/{variant['id']}: incomplete corner evidence: {errors + coverage + problems}")
-    return {"dut_sha256": pa.sha(variant["dut"]), "job_ids": jobs,
+    return {"dut_sha256": stage.sha(variant["dut"]), "job_ids": jobs,
             "decision_checks": kr.decision_correctness(bench, tb, derived, set(derived)),
             "corners": {cid: {"dut_vos_v": vos[cid], "kick_1k_peak_mv": d["kick_1k_peak_mv"]}
                         for cid, d in derived.items()}}
 
 
 def cmd_combined(args) -> int:
-    text = pa.load_extracted()
-    two = pa.budget_points("two")
-    five = [pt for pt in pa.budget_points("seven") if pt not in two]
+    text = stage.load_extracted()
+    two = stage.budget_points("two")
+    five = [pt for pt in stage.budget_points("seven") if pt not in two]
     ctrl = controls(text)
     primary = combined_grid(text, PRIMARY_LEVERS)
     larger = combined_grid(text, LARGER_PAIR)
@@ -559,25 +562,25 @@ def cmd_combined(args) -> int:
     print(json.dumps(budget, indent=2), flush=True)
     if args.cmd == "combined-plan":
         return 0
-    pa.check_bench()
+    stage.check_bench()
     root = Path(args.outdir).resolve()
     root.mkdir(parents=True, exist_ok=False)
     summary = {"request_plan": budget, "controls_valid": False, "variants": {}}
     try:
         reference = combined_stage(root, "controls", text, ctrl, two, args.jobs)
-        summary["controls"], summary["controls_valid"] = pa.stage_controls(reference, two)
+        summary["controls"], summary["controls_valid"] = stage.stage_controls(reference, two)
         if not summary["controls_valid"]:
-            raise ValueError(f"controls: cited delay outside {pa.CONTROL_TOL_NS:g} ns tolerance")
+            raise ValueError(f"controls: cited delay outside {stage.CONTROL_TOL_NS:g} ns tolerance")
         checks = timing_checks()
         candidates = []
         for name, grid in (("primary", primary), ("larger-pair", larger)):
             results = combined_stage(root, name, text, grid, two, args.jobs)
             for v in grid:
                 r = results[v["id"]]
-                cells = {pa.pid(pt): combined_corner_cell(r[pt], reference["ctrl"][pt], checks)
+                cells = {stage.pid(pt): combined_corner_cell(r[pt], reference["ctrl"][pt], checks)
                          for pt in two}
                 summary["variants"][v["id"]] = cells
-                if all(pa._ok(c) for c in cells.values()):
+                if all(stage.cell_ok(c) for c in cells.values()):
                     candidates.append(v)
             if candidates:
                 break
@@ -586,15 +589,15 @@ def cmd_combined(args) -> int:
             rest = combined_stage(root, "remaining-five", text, candidates, five, args.jobs)
             for vid, r in rest.items():
                 summary["variants"][vid].update({
-                    pa.pid(pt): combined_corner_cell(r[pt], None, checks) for pt in five
+                    stage.pid(pt): combined_corner_cell(r[pt], None, checks) for pt in five
                 })
         variants = summary["variants"]
-        ss = pa.CORNER_IDS["ss"]
+        ss = stage.CORNER_IDS["ss"]
         summary["ranked_by_ss_td_od50"] = sorted(
             (vid for vid in variants if variants[vid][ss]["decision_ok"]),
             key=lambda vid: variants[vid][ss]["td_od50_ns"])
         summary["seven_corner_passes"] = [
-            v["id"] for v in candidates if all(pa._ok(c) for c in variants[v["id"]].values())]
+            v["id"] for v in candidates if all(stage.cell_ok(c) for c in variants[v["id"]].values())]
         if candidates:
             summary["kickback_and_offset"] = {}
             for variant in [ctrl[0], *candidates]:
