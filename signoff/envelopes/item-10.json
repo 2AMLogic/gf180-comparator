@@ -59,7 +59,7 @@
         "role": "hygiene",
         "path": "scripts/run-pdk-free-tests.sh",
         "passed": true,
-        "content_hash": "sha256:70e33dce222a91c4fdb5ea98bed63f69f30db6a86522d22146711f378bf7b843"
+        "content_hash": "sha256:db2596b66b3a606cb58028309fc6ce658321a365626c339805b739ab38a16ded"
       },
       {
         "check": "present",
