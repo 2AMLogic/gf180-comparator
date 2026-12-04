@@ -79,8 +79,8 @@ def _seconds(token: str) -> float:
     return float(token[:-1]) * scale if scale else float(token)
 
 
-class AvgPowerManifest(unittest.TestCase):
-    """Shared load + the param/DR-0006 correspondence."""
+class _AvgPowerFixture(unittest.TestCase):
+    """The one bench load every class below shares. Collects no tests."""
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -89,6 +89,10 @@ class AvgPowerManifest(unittest.TestCase):
         cls.params = dict(cls.tb.params)
         cls.analyses = list(cls.tb.analyses)
         cls.fragment = cls.tb.netlist.read_text()
+
+
+class AvgPowerManifest(_AvgPowerFixture):
+    """The param/DR-0006 correspondence and the harness contract."""
 
     # ---- params are DR-0006's numbers ---------------------------------
     def test_params_are_the_record_s_numbers(self) -> None:
@@ -120,7 +124,7 @@ class AvgPowerManifest(unittest.TestCase):
         self.assertEqual(self.tb.offset_probe["measure"]["dut_vos"], "vos_v")
 
 
-class WindowGeometry(AvgPowerManifest):
+class WindowGeometry(_AvgPowerFixture):
     """The literal `.meas` times must be DR-0006's window, exactly."""
 
     def _integ(self, vector: str) -> tuple[float, float]:
@@ -276,7 +280,7 @@ class WindowGeometry(AvgPowerManifest):
         self.assertLess(env["max"] - env["min"], 0.001 * t_per_ns)
 
 
-class StimulusTiming(AvgPowerManifest):
+class StimulusTiming(_AvgPowerFixture):
     """DR-0006's input-timing clause, read off the committed pulse statement."""
 
     def _stimulus_pulse(self) -> list[str]:
@@ -361,7 +365,7 @@ class StimulusTiming(AvgPowerManifest):
         self.assertEqual(len(duts), 1)
 
 
-class PowerDefinitions(AvgPowerManifest):
+class PowerDefinitions(_AvgPowerFixture):
     """Evaluate the committed ``measure`` expressions, as klt_record does."""
 
     #: Synthetic `.meas` values: a delivered (negative-in-ngspice) window
@@ -502,7 +506,7 @@ class PowerDefinitions(AvgPowerManifest):
         self.assertAlmostEqual(got, float(self.params["t_per"]) * 1e9, places=9)
 
 
-class DecisionCorrectness(AvgPowerManifest):
+class DecisionCorrectness(_AvgPowerFixture):
     """The per-cycle rollup must be fail-closed, not merely informative."""
 
     def _cycles(self) -> list[int]:
@@ -585,7 +589,7 @@ class DecisionCorrectness(AvgPowerManifest):
         self.assertEqual(self.tb.checks[f"doutb_c{cycles[-1]:02d}"]["min"], 0.9)
 
 
-class StaysUnscored(AvgPowerManifest):
+class StaysUnscored(_AvgPowerFixture):
     """AC2: no pass/fail bound against the supply / power row, anywhere."""
 
     POWERISH = ("p_avg_uw", "p_avg_vi_uw", "e_dec_fj")
