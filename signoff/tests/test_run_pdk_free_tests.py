@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""PDK-free regressions for the targeted-run path of scripts/run-pdk-free-tests.sh (#212).
+"""PDK-free regressions for scripts/run-pdk-free-tests.sh (#212, #518).
 
 A single-file targeted run must apply the same ResourceWarning policy as a
 named step: a finalizer-time leak is printed by Python but exits 0, so the
@@ -62,6 +62,27 @@ class TargetedRunWarningPolicy(unittest.TestCase):
             r = run_target(self._write(d, "test_leak.py", LEAK))
         self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("ResourceWarning", r.stdout)
+
+    def test_finalizer_leak_names_the_failed_step(self):
+        # Isolate discovery so the named unit-tests step runs only the probe.
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            runner = root / "scripts" / RUNNER.name
+            runner.parent.mkdir()
+            shutil.copy2(RUNNER, runner)
+            tests = root / "layout" / "tests"
+            tests.mkdir(parents=True)
+            (tests / "test_leak.py").write_text(LEAK)
+            r = subprocess.run(
+                [BASH, str(runner), "unit-tests"],
+                env=dict(os.environ, PYTHON=sys.executable, GITHUB_ACTIONS="true"),
+                capture_output=True, text=True,
+            )
+        name = "Unit tests: design/tests, signoff/tests, manifests, layout/tests"
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn(f"(unclosed file handle): {name}", r.stdout)
+        self.assertIn(f"::error title={name}::step failed", r.stdout)
+        self.assertIn("=== summary: ran 1, failed 1, skipped 0", r.stdout)
 
     def test_finalizer_leak_in_unittest_discovery_fails(self):
         # The runner matches sim/harness/tests/* by path prefix, so a temporary
