@@ -198,11 +198,12 @@ endgroup() { [ -n "$CI" ] && echo "::endgroup::"; return 0; }
 # ResourceWarning. One finalizer-time warning is printed but never changes the
 # exit code, so the output is scanned (single-file runs and named steps alike).
 checked() {
-  local out rc=0
+  local label="$1" out rc=0
+  shift
   out="$("$@" 2>&1)" || rc=1
   printf '%s\n' "$out"
   if [[ "$out" == *ResourceWarning* ]]; then
-    echo "ResourceWarning in output (unclosed file handle): $*"; rc=1
+    echo "ResourceWarning in output (unclosed file handle): $label"; rc=1
   fi
   return "$rc"
 }
@@ -210,8 +211,8 @@ checked() {
 # A path to a single test file: run just that.
 if [ -n "$TARGET" ] && [ -f "$TARGET" ]; then
   case "$TARGET" in
-    sim/harness/tests/*) checked "$PY" -m unittest discover -s sim/harness/tests -p "$(basename "$TARGET")" -v ;;
-    *) checked "$PY" "$TARGET" ;;
+    sim/harness/tests/*) checked "$TARGET" "$PY" -m unittest discover -s sim/harness/tests -p "$(basename "$TARGET")" -v ;;
+    *) checked "$TARGET" "$PY" "$TARGET" ;;
   esac
   exit $?
 fi
@@ -237,14 +238,8 @@ for i in "${!STEP_IDS[@]}"; do
   fi
   RAN=$((RAN + 1))
   group "$name"
-  # A ResourceWarning raised in a finalizer is printed but never changes the
-  # exit code, so scan the step's output for it and fail the step ourselves.
-  OUT="$(eval "${STEP_CMDS[$i]}" 2>&1 && echo "@@rc=0" || echo "@@rc=1")"
-  printf '%s\n' "${OUT%@@rc=*}"
-  if [ "${OUT##*@@rc=}" = 0 ]; then rc=0; else rc=1; fi
-  if [[ "$OUT" == *ResourceWarning* ]]; then
-    echo "ResourceWarning in step output (unclosed file handle): $name"; rc=1
-  fi
+  rc=0
+  checked "$name" eval "${STEP_CMDS[$i]}" || rc=$?
   endgroup
   if [ "$rc" != 0 ]; then
     [ -n "$CI" ] && echo "::error title=$name::step failed"
