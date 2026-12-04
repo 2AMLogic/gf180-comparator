@@ -367,7 +367,7 @@
         "role": "testbench",
         "path": "sim/harness/tests/test_avg_power_semantics.py",
         "passed": true,
-        "content_hash": "sha256:5c540d5d3f5e72dd3ff305c3c6cefafd6d84c819d33bbecab676bab454a00086"
+        "content_hash": "sha256:401dae9a1ffaffd773088d5b745bddfa86f8e395c95cd4b64f74054c35d0a3cd"
       },
       {
         "check": "present",
