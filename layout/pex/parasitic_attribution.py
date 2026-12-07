@@ -114,17 +114,12 @@ from pex_stage import (  # noqa: E402
 
 # Compatibility imports for callers of the original attribution module.
 from pex_netlist import (  # noqa: E402, F401
-    SCH_DIFF_LEN_UM, _CG_RE, _LEG_RE, join_continuations as _join_continuations,
-    scale_r, si, validate_factor as _validate_factor,
+    _CG_RE, _LEG_RE, scale_r, si,
 )
 from pex_stage import (  # noqa: E402, F401
-    BUDGET_PROVENANCE_CONSTANT_KEYS, BUDGET_PROVENANCE_FIELDS, CAPACITY_REFUSALS,
-    CAPACITY_RETRY_S, CAPACITY_WAIT_S, CITED_REPORT, CONTROL_TOL_NS,
-    LADDER_RUNG_KEYS, TB_JSON_CONSUMED_SHA256, append_only_conflict, budget_manifest_diff,
-    cell_ok as _ok, cited_vos, corner_cell as _corner_cell, failing_points,
-    is_provenance_source_key, probe_tag as _probe_tag, resume_exempt_source_keys,
-    stage_values as _budget_values, submit, tb_consumed_sha256, trip_from_probe as _trip_from_probe,
-    tv_groups, tv_tag, unresolved_rungs as _unresolved_rungs, verify_stage_reports,
+    CITED_REPORT, TB_JSON_CONSUMED_SHA256, append_only_conflict, budget_manifest_diff,
+    cited_vos, is_provenance_source_key, resume_exempt_source_keys,
+    tb_consumed_sha256, trip_from_probe as _trip_from_probe,
 )
 
 ISSUE = 229
