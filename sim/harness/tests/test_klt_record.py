@@ -58,24 +58,9 @@ class CornerIdCollect(unittest.TestCase):
         self.assertEqual(kr.corner_id("ss/-40C/mc7", 2.97), ("ss_-40c_2.97v", "mc7"))
         self.assertEqual(kr.corner_id("ff/125C", 3.63)[0], "ff_125c_3.63v")
 
-    def test_collect_round_trip(self):
-        rep = _report(("tt/27C/mc0", "pass", {"dv0": 1.0, "dv1": 2.0}),
-                      ("tt/27C/mc1", "pass", {"dv0": 3.0, "dv1": None}))
-        out, bad = kr.collect(rep, 3.3)
-        self.assertEqual(bad, [])
-        self.assertEqual(out, {"tt_27c_3.30v": {"mc0": {"dv0": 1.0, "dv1": 2.0},
-                                                "mc1": {"dv0": 3.0}}})  # None dropped
-
-    def test_collect_failed_leg_is_bad_not_data(self):
-        rep = _report(("tt/27C", "pass", {"a": 1.0}), ("ss/125C", "error", {"a": 9.0}))
-        out, bad = kr.collect(rep, 3.3)
-        self.assertEqual(list(out), ["tt_27c_3.30v"])
-        self.assertEqual(bad, [("ss/125C", "error")])
-
     def test_failed_leg_surfaces_in_problems(self):
-        rep = _report(("tt/27C", "pass", {"onoise_total": 1e-3, "inoise_total": 1e-5, "av_dc": 10.0}),
-                      ("ss/125C", "timeout", {}))
-        leg = kr.collect(rep, 3.3)
+        leg = ({"tt_27c_3.30v": {"": {"onoise_total": 1e-3, "inoise_total": 1e-5, "av_dc": 10.0}}},
+               [("ss/125C", "timeout")])
         _, problems = kr.derive("comparator-preamp-noise", None, {"noise": leg, "ac": leg})
         self.assertEqual(len(problems), 2)
         self.assertTrue(all("ss/125C -> timeout" in p for p in problems))

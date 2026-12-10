@@ -229,22 +229,6 @@ def corner_id(raw: str, vdd: float) -> tuple[str, str]:
     return hc.corner_id(proc, temp, vdd), sample
 
 
-def collect(report: dict, vdd: float) -> tuple[dict, list]:
-    """report -> ({corner_id: {sample: {name: value}}}, bad statuses)."""
-    out: dict = {}
-    bad = []
-    for c in report["corners"]:
-        cid, sample = corner_id(c["corner_id"], vdd)
-        if c["status"] != "pass":
-            bad.append((c["corner_id"], c["status"]))
-            continue
-        out.setdefault(cid, {})[sample] = {
-            m["name"]: m["value"] for m in c["measurements"] if m.get("value") is not None
-        }
-    return out, bad
-
-
-
 def _requested_pvt_points(request: dict, vdd: float) -> list[tuple[str, float, float]]:
     """Physical PVT coordinates of one supply leg, before corner-ID formatting."""
     corners = request["corners"]
@@ -265,7 +249,7 @@ def expected_units(request: dict, vdd: float) -> dict[str, set[str]]:
 def collect_checked(report: dict, request: dict, vdd: float, tag: str = "") -> tuple[dict, list, list]:
     """report + its saved request -> (collected, bad statuses, coverage issues).
 
-    Unlike `collect`, nothing is overwritten or silently dropped. Every issue is
+    Nothing is overwritten or silently dropped. Every issue is
     a string led by a named diagnostic code: DUPLICATE_UNIT, MISSING_UNIT,
     UNEXPECTED_UNIT, FAILED_UNIT, MC_DECLARATION_MISMATCH, NONFINITE_INGREDIENT,
     DUPLICATE_INGREDIENT, MALFORMED_CORNER_ID. Duplicates are judged on the
