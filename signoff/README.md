@@ -66,9 +66,10 @@ Grading this report reproducibly depends on two pinned things, and
    `$KLT` when set (then the only candidate), else the klt beside the
    interpreter, else PATH. The preflight asserts the identity above before
    the step runs, so the executable it accepts is the one the step grades
-   with; a klt that is missing or is not the released wheel skips the step
-   by name locally and fails closed in CI
-   ([#485](https://github.com/2AMLogic/gf180-comparator/issues/485)).
+   with. A missing or unusable grader produces an explicit rejection and
+   skips the step by name locally ([#485](https://github.com/2AMLogic/gf180-comparator/issues/485)).
+   CI treats a rejection as a failure. A preflight error, such as a missing
+   verifier dependency or an unreadable pin, fails the step in both environments.
 2. **The rulebook: `design-evidence-tiers.md`, vendored at klayout-tools
    commit `31a3e3c4` (sha256 pinned in `design-evidence-tiers.md.sha256`).**
    The checklist grew its **eleventh item** — *Power delivery (structural)*

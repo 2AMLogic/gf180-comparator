@@ -39,10 +39,10 @@ UNITTEST_DIRS=(sim/harness/tests)
 # step then grades with and asserts it is the released registry wheel
 # signoff/regenerate.sh grades with -- the identity that script asserts, since
 # a same-version dev snapshot grades differently and makes the committed
-# report drift. Prints one line: the klt accepted, or the reason it is not
-# usable (exit 1). Runs $PY once per needs-klt step only, so every other step
-# pays no klt startup cost. Candidate order: $KLT (when set, the only
-# candidate -- never a fall-through to PATH), beside $PY, then PATH.
+# report drift. An explicit verdict is one line and exit 0 (accepted) or 3
+# (rejected). Only a rejection can skip the step locally. Runs $PY once per
+# needs-klt step. Candidate order: $KLT when set (the only candidate), beside
+# $PY, then PATH.
 klt_gate() {
   "$PY" signoff/verify-report.py --preflight
 }
@@ -152,15 +152,24 @@ for i in "${!STEP_IDS[@]}"; do
   if [ "${STEP_KLT[$i]}" = 1 ]; then
     GATE_RC=0
     GATE="$(klt_gate)" || GATE_RC=$?
-    GATE="${GATE:-klt gate failed; see stderr}"
-    if [ "$GATE_RC" = 0 ]; then
+    if [ "$GATE_RC" = 0 ] && [ -n "$GATE" ]; then
       echo "$GATE"
-    elif [ -n "$CI" ]; then
-      echo "::error title=$name::$GATE (refusing to skip in CI)"
-      FAILED+=("$name (klt missing or not the pinned release)"); continue
+    elif [ "$GATE_RC" = 3 ] && [ -n "$GATE" ]; then
+      if [ -n "$CI" ]; then
+        echo "::error title=$name::$GATE (refusing to skip in CI)"
+        FAILED+=("$name (klt missing or not the pinned release)")
+      else
+        echo "SKIP ($GATE): $name"
+        SKIPPED+=("$name")
+      fi
+      continue
     else
-      echo "SKIP ($GATE): $name"
-      SKIPPED+=("$name"); continue
+      RAN=$((RAN + 1))
+      message="grader preflight failed (exit $GATE_RC): ${GATE:-no verdict}"
+      [ -n "$CI" ] && echo "::error title=$name::$message"
+      echo "FAIL: $name: $message"
+      FAILED+=("$name (grader preflight failed)")
+      continue
     fi
   fi
   RAN=$((RAN + 1))

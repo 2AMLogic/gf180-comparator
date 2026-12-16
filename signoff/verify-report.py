@@ -73,8 +73,9 @@ committing a refreshed report locally, run this too -- if the freshly graded
 report is not what got committed, or an artifact drifted, it fails.
 
 ``--preflight`` runs only the grader lookup above plus its release-identity
-check, and prints the verdict as one line (exit 1 when no klt is found or the
-one found is not the pinned release). It is the needs-klt gate of
+check, and prints the verdict as one line. Exit 0 accepts the grader, exit 3
+rejects an unavailable or unusable grader, and other codes signal a preflight
+failure. It is the needs-klt gate of
 ``scripts/run-pdk-free-tests.sh``'s ``regrade`` step (#485), and it shares
 this file's resolver (#535), so the executable the gate accepts is the one
 the step then grades with:
@@ -106,7 +107,7 @@ sys.path.insert(0, str(REPO_ROOT / "signoff"))
 
 # The grader pin's single source and its regex (issue #128): the preflight
 # reads the version signoff/regenerate.sh pins from there.
-import check_klt_pin as KLT_PIN  # noqa: E402
+import check_klt_pin as KLT_PIN
 
 # The single shared rulebook identity check (check 0, issue #168); the
 # expected hash lives only in its pin file, never here.
@@ -297,7 +298,9 @@ def resolve_klt() -> tuple[str, str]:
         return str(beside_interpreter), "beside $PY"
     on_path = shutil.which("klt")
     if on_path:
-        return on_path, "on PATH"
+        # The grading subprocess runs from the repo root, even when the
+        # caller found klt through a relative PATH entry in a subdirectory.
+        return str(Path(on_path).absolute()), "on PATH"
     raise KltResolutionError(None, sys.executable)
 
 
@@ -323,18 +326,15 @@ def find_klt() -> str:
 
 def pinned_klt_version() -> str:
     """The klayout-tools version ``signoff/regenerate.sh`` pins (its
-    ``KLT_VERSION`` is the single source). When it cannot be read, exit 1 with
-    the reason on stdout -- the preflight's contract with the runner, which
-    captures stdout to quote the reason."""
+    ``KLT_VERSION`` is the single source). An unreadable or missing pin is a
+    preflight failure, reported on stderr."""
     source = KLT_PIN.SOURCE
     try:
         pin = KLT_PIN.SOURCE_RE.search((REPO_ROOT / source).read_text())
     except OSError as exc:
-        print(f"cannot read the grader pin in {source} ({exc})")
-        sys.exit(1)
+        sys.exit(f"cannot read the grader pin in {source} ({exc})")
     if not pin:
-        print(f'no KLT_VERSION="..." assignment in {source}')
-        sys.exit(1)
+        sys.exit(f'no KLT_VERSION="..." assignment in {source}')
     return pin.group(1)
 
 
@@ -381,24 +381,24 @@ def release_identity(klt: str, how: str, want: str) -> None:
         )
 
 
-def preflight() -> None:
-    """The needs-klt gate of scripts/run-pdk-free-tests.sh (#485): print one
-    line -- the klt accepted, or the reason it is not usable -- and exit 0 or
-    1. Everything goes to stdout because the runner captures it to quote in
-    its SKIP line or CI error. Only the grader is examined: the rulebook pin
-    (check 0) is the runner's own ``rulebook-pin`` step, and nothing is
-    graded."""
+def preflight() -> int:
+    """Print one verdict line for the runner (#485). Return 0 on acceptance
+    or 3 on grader rejection. A preflight failure exits separately."""
     want = pinned_klt_version()
     try:
         klt, how = resolve_klt()
         release_identity(klt, how, want)
     except (KltResolutionError, KltIdentityError) as exc:
-        print(
+        verdict = (
             f"{exc}; this step needs the released klayout-tools=={want} registry wheel "
             f"(package_version={want}, git_tag=v{want}, is_release=true) -- set $KLT to that klt"
         )
-        sys.exit(1)
-    print(f"klt {klt} ({how}) is the released klayout-tools=={want} registry wheel")
+        status = 3
+    else:
+        verdict = f"klt {klt} ({how}) is the released klayout-tools=={want} registry wheel"
+        status = 0
+    print(" ".join(verdict.splitlines()))
+    return status
 
 
 def sha256_of(path: Path) -> str:
@@ -684,8 +684,7 @@ def verify_pins(manifest: dict) -> list[str]:
 def main(argv: list[str] | None = None) -> None:
     argv = sys.argv[1:] if argv is None else argv
     if "--preflight" in argv:
-        preflight()
-        return
+        sys.exit(preflight())
     if not MANIFEST.is_file():
         sys.exit(f"missing {MANIFEST.relative_to(REPO_ROOT)}")
     if not COMMITTED_REPORT.is_file():

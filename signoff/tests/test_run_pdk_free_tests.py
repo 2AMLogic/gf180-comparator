@@ -174,7 +174,10 @@ class Sandbox:
         p.chmod(0o755)
         return p
 
-    def run(self, target: str = "regrade", *, klt_env: str | None = None, ci: bool = False):
+    def run(
+        self, target: str = "regrade", *, klt_env: str | None = None,
+        ci: bool = False, runner: Path = RUNNER,
+    ):
         env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "KLT")}
         env.update(PATH=str(self.bin), PYTHON=str(self.py))
         if ci:
@@ -182,7 +185,7 @@ class Sandbox:
         if klt_env is not None:
             env["KLT"] = klt_env
         return subprocess.run(
-            [BASH, str(RUNNER), target], cwd=self.root, env=env,
+            [BASH, str(runner), target], cwd=self.root, env=env,
             capture_output=True, text=True, check=False,
         )
 
@@ -254,6 +257,29 @@ class RegradeKltGate(unittest.TestCase):
                 self.dev.write_text(body)
                 self.assert_skipped(self.box.run(), str(self.dev))
                 self.assert_failed_closed(self.box.run(ci=True), str(self.dev))
+
+    def test_preflight_without_a_verdict_fails_with_a_valid_grader(self) -> None:
+        self.dev.write_text(stub(PIN, f"v{PIN}", True))
+        files = ("verify-report.py", "check_klt_pin.py", "check_rulebook_pin.py", "regenerate.sh")
+        for missing in ("check_rulebook_pin.py", "regenerate.sh"):
+            root = self.box.root / missing
+            runner = root / "scripts" / RUNNER.name
+            runner.parent.mkdir(parents=True)
+            shutil.copy2(RUNNER, runner)
+            (root / "signoff").mkdir()
+            for name in files:
+                if name != missing:
+                    shutil.copy2(REPO_ROOT / "signoff" / name, root / "signoff" / name)
+            for ci in (False, True):
+                with self.subTest(missing=missing, ci=ci):
+                    r = self.box.run(ci=ci, runner=runner)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn(Path(missing).stem, r.stderr)
+                    self.assertIn("grader preflight failed", r.stdout)
+                    self.assertIn("=== summary: ran 1, failed 1, skipped 0", r.stdout)
+                    self.assertNotIn("SKIP", r.stdout)
+                    if ci:
+                        self.assertIn(f"::error title={REGRADE}::grader preflight failed", r.stdout)
 
     def test_beside_python_is_checked_before_path(self) -> None:
         # The first klt found is the one checked (and the one verify-report.py
