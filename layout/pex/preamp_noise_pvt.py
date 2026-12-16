@@ -79,7 +79,7 @@ from mk_klt_request import (  # noqa: E402,F401
     NGSPICE_INIT, PDK_VARIANT, SINGLE_THREAD_CONTROL, SOURCE_SHA_PREFIX,
     declared_source_shas, git_state, parse_klt_version, sha256_bytes, sha256_file)
 import klt_record as kr  # noqa: E402
-from klt_qualify import report_netlist_sha  # noqa: E402
+from klt_qualify import report_netlist_sha, verify_staged_integrity  # noqa: E402
 
 finite_positive = pnp.finite_positive
 
@@ -637,15 +637,7 @@ def verify_staged(work: Path, bundle: dict) -> None:
         raise Refusal("SOURCE_BUNDLE_UNSUPPORTED", f"{work}/{BUNDLE_NAME} is not a "
                       f"{BUNDLE_SCHEMA} v{BUNDLE_VERSION} bundle")
     staged = bundle.get("staged") or {}
-    for rel, want in sorted(staged.items()):
-        p = Path(rel)
-        if p.is_absolute() or ".." in p.parts:
-            raise Refusal("SOURCE_BUNDLE_INCONSISTENT", f"staged path {rel!r} escapes the work dir")
-        f = work / p
-        if not f.is_file():
-            raise Refusal("STAGED_SOURCE_MISSING", f"{rel} listed in the bundle but absent")
-        if sha256_file(f) != want:
-            raise Refusal("STAGED_SOURCE_TAMPERED", f"{rel} no longer has its recorded sha256")
+    verify_staged_integrity(work, staged, Refusal)
     for tag, r in bundle["requests"].items():
         for k in ("request", "netlist"):
             if r[k] not in staged or staged[r[k]] != r[f"{k}_sha256"]:

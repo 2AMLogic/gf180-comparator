@@ -314,10 +314,16 @@ class SourceIdentity(unittest.TestCase):
             with self.assertRaises(pvt.Refusal) as cm:
                 pvt.verify_staged(work, b)
             self.assertEqual(cm.exception.name, "STAGED_SOURCE_TAMPERED")
+            self.assertIn(f"{pvt.sha256_bytes(b'x')[:16]} != {pvt.sha256_bytes(b'y')[:16]}",
+                          str(cm.exception))
             b["staged"] = {"../a.txt": "0"}
             with self.assertRaises(pvt.Refusal) as cm:
                 pvt.verify_staged(work, b)
             self.assertEqual(cm.exception.name, "SOURCE_BUNDLE_INCONSISTENT")
+            b["staged"] = {"absent.txt": "0"}
+            with self.assertRaises(pvt.Refusal) as cm:
+                pvt.verify_staged(work, b)
+            self.assertEqual(cm.exception.name, "STAGED_SOURCE_MISSING")
 
     def test_body_must_declare_its_leg_dut_hash(self):
         with tempfile.TemporaryDirectory() as d:
