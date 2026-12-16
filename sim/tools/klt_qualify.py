@@ -139,8 +139,9 @@ def verify_staged_integrity(work: Path, staged: dict, refusal=refusal) -> None:
             raise refusal("STAGED_SOURCE_MISSING", f"{rel} is listed in the source bundle but absent")
         got = mk.sha256_file(f)
         if got != want:
+            expected = want[:16] if isinstance(want, str) else "<non-string digest>"
             raise refusal("STAGED_SOURCE_TAMPERED",
-                          f"{rel} sha256 {got[:16]} != {want[:16]} recorded at request generation")
+                          f"{rel} sha256 {got[:16]} != {expected} recorded at request generation")
 
 
 def verify_staged(work: Path, b: dict, names: dict) -> None:
