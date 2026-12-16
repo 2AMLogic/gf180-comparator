@@ -314,10 +314,30 @@ class SourceIdentity(unittest.TestCase):
             with self.assertRaises(pvt.Refusal) as cm:
                 pvt.verify_staged(work, b)
             self.assertEqual(cm.exception.name, "STAGED_SOURCE_TAMPERED")
+            self.assertIn(f"{pvt.sha256_bytes(b'x')[:16]} != {pvt.sha256_bytes(b'y')[:16]}",
+                          str(cm.exception))
             b["staged"] = {"../a.txt": "0"}
             with self.assertRaises(pvt.Refusal) as cm:
                 pvt.verify_staged(work, b)
             self.assertEqual(cm.exception.name, "SOURCE_BUNDLE_INCONSISTENT")
+            b["staged"] = {"absent.txt": "0"}
+            with self.assertRaises(pvt.Refusal) as cm:
+                pvt.verify_staged(work, b)
+            self.assertEqual(cm.exception.name, "STAGED_SOURCE_MISSING")
+
+    def test_non_string_staged_digest_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            work = Path(d)
+            (work / "a.txt").write_text("x")
+            bundle = {"schema": pvt.BUNDLE_SCHEMA, "version": pvt.BUNDLE_VERSION,
+                      "requests": {}}
+            for digest in (None, True, 123, 1.5, ["digest"], {"sha256": "digest"}):
+                with self.subTest(digest=digest):
+                    bundle["staged"] = {"a.txt": digest}
+                    (work / pvt.BUNDLE_NAME).write_text(json.dumps(bundle))
+                    with self.assertRaises(pvt.Refusal) as cm:
+                        pvt.load_work(work)
+                    self.assertEqual(cm.exception.name, "STAGED_SOURCE_TAMPERED")
 
     def test_body_must_declare_its_leg_dut_hash(self):
         with tempfile.TemporaryDirectory() as d:

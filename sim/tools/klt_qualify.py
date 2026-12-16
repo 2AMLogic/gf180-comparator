@@ -63,9 +63,14 @@ def klt_version() -> str:
     return subprocess.check_output(["klt", "--version"], text=True).strip()
 
 
+def refusal(code: str, msg: str) -> SystemExit:
+    """The named diagnostic `refuse` aborts with."""
+    return SystemExit(f"{code}: {msg}")
+
+
 def refuse(code: str, msg: str):
     """Abort BEFORE anything is published, with a named diagnostic."""
-    raise SystemExit(f"{code}: {msg}")
+    raise refusal(code, msg)
 
 
 def same_commit(a: str, b: str) -> bool:
@@ -79,10 +84,10 @@ def same_commit(a: str, b: str) -> bool:
     return len(short) >= 7 and full.startswith(short)
 
 
-def staged_path(work: Path, rel: str) -> Path:
+def staged_path(work: Path, rel: str, refusal=refusal) -> Path:
     p = Path(rel)
     if p.is_absolute() or ".." in p.parts:
-        refuse("SOURCE_BUNDLE_INCONSISTENT", f"staged path {rel!r} escapes the work dir")
+        raise refusal("SOURCE_BUNDLE_INCONSISTENT", f"staged path {rel!r} escapes the work dir")
     return work / p
 
 
@@ -123,17 +128,26 @@ def check_dut_selection(b: dict, dut_arg: str | None) -> None:
                f"(selector {d.get('selector')!r}); a report cannot be re-attributed to another DUT")
 
 
+def verify_staged_integrity(work: Path, staged: dict, refusal=refusal) -> None:
+    """Every staged file stays inside `work`, is present, and hashes to the
+    sha256 recorded at request generation. Shared by the fleet and paired-noise
+    validators (issue #537); `refusal` builds the stop each one raises, so the
+    codes are the same and only the exception type is the caller's."""
+    for rel, want in sorted(staged.items()):
+        f = staged_path(work, rel, refusal)
+        if not f.is_file():
+            raise refusal("STAGED_SOURCE_MISSING", f"{rel} is listed in the source bundle but absent")
+        got = mk.sha256_file(f)
+        if got != want:
+            expected = want[:16] if isinstance(want, str) else "<non-string digest>"
+            raise refusal("STAGED_SOURCE_TAMPERED",
+                          f"{rel} sha256 {got[:16]} != {expected} recorded at request generation")
+
+
 def verify_staged(work: Path, b: dict, names: dict) -> None:
     """Re-hash every staged input and cross-check the bundle's own fields."""
     staged = b.get("staged") or {}
-    for rel, want in sorted(staged.items()):
-        f = staged_path(work, rel)
-        if not f.is_file():
-            refuse("STAGED_SOURCE_MISSING", f"{rel} is listed in the source bundle but absent")
-        got = mk.sha256_file(f)
-        if got != want:
-            refuse("STAGED_SOURCE_TAMPERED",
-                   f"{rel} sha256 {got[:16]} != {want[:16]} recorded at request generation")
+    verify_staged_integrity(work, staged)
     d, t = b["dut"], b["testbench"]
     expect = {
         d["staged_netlist"]: d["netlist_sha256"],
