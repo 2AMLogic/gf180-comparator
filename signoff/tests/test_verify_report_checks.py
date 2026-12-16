@@ -6,6 +6,10 @@ in-memory dicts and synthetic tmp-dir trees (module globals REPO_ROOT,
 PINNED_ARTIFACTS and YIELD_SAMPLES_PATH are patched per test). Committed
 evidence is never read or written.
 
+Also covers the grader resolver both callers share (#485, #535): its
+resolution order, and the `--preflight` invocation scripts/run-pdk-free-tests.sh
+gates its `regrade` step on, run here against stub executables.
+
     python3 signoff/tests/test_verify_report_checks.py
 """
 
@@ -16,6 +20,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -33,8 +38,12 @@ def _load(name: str, path: Path):
     return mod
 
 
-VERIFY = _load("verify_report_checks_under_test", REPO_ROOT / "signoff" / "verify-report.py")
+VERIFY_FILE = REPO_ROOT / "signoff" / "verify-report.py"
+VERIFY = _load("verify_report_checks_under_test", VERIFY_FILE)
 DOC = VERIFY.VENDORED_DOC_PATH
+PIN = VERIFY.KLT_PIN.SOURCE_RE.search(
+    (REPO_ROOT / VERIFY.KLT_PIN.SOURCE).read_text()
+).group(1)
 
 
 def _sha(data: bytes) -> str:
@@ -283,8 +292,10 @@ class Pins(TreeCase):
 
 
 class FindKlt(unittest.TestCase):
-    """Resolution order of find_klt() (#485): $KLT when set (then the only
-    candidate), else beside the interpreter, else PATH."""
+    """Resolution order of resolve_klt() / find_klt() (#485): $KLT when set
+    (then the only candidate), else beside the interpreter, else PATH. The
+    resolver is the one the PDK-free runner's regrade preflight shares
+    (#535), so it reports ``how`` it selected the grader beside its path."""
 
     def setUp(self) -> None:
         # These fixtures must be executable even when /tmp is mounted noexec.
@@ -359,6 +370,106 @@ echo '{"grader":"override"}'
             with self.assertRaises(SystemExit) as cm:
                 VERIFY.find_klt()
         self.assertIn("klayout-tools==", str(cm.exception))
+
+    def test_resolve_reports_each_candidate_and_how_it_was_selected(self) -> None:
+        os.environ["KLT"] = str(self.override)
+        self.assertEqual(VERIFY.resolve_klt(), (str(self.override), "from $KLT"))
+        del os.environ["KLT"]
+        self.assertEqual(VERIFY.resolve_klt(), (str(self.beside), "beside $PY"))
+        self.beside.unlink()
+        self.assertEqual(VERIFY.resolve_klt(), (str(self.on_path), "on PATH"))
+
+    def test_resolve_failure_carries_the_unusable_override(self) -> None:
+        os.environ["KLT"] = "/nonexistent/klt"
+        with self.assertRaises(VERIFY.KltResolutionError) as cm:
+            VERIFY.resolve_klt()
+        self.assertEqual(
+            (cm.exception.override, str(cm.exception)),
+            ("/nonexistent/klt", "$KLT=/nonexistent/klt is not an executable file"),
+        )
+
+    def test_resolve_failure_with_no_candidate_names_the_interpreter(self) -> None:
+        self.beside.unlink()
+        with mock.patch.object(VERIFY.shutil, "which", lambda name: None), \
+                self.assertRaises(VERIFY.KltResolutionError) as cm:
+            VERIFY.resolve_klt()
+        self.assertIsNone(cm.exception.override)
+        self.assertEqual(
+            str(cm.exception),
+            "no klt found (looked at $KLT, beside "
+            f"$PY={self.beside.parent / 'python3'} and on PATH)",
+        )
+
+
+class Preflight(unittest.TestCase):
+    """`verify-report.py --preflight`, the needs-klt gate of the PDK-free
+    runner (#485, #535). The runner captures stdout, so the verdict -- the klt
+    accepted, or the reason it is unusable -- is one stdout line, exit 0 or 1,
+    and the grader is the one the regular invocation would grade with."""
+
+    def setUp(self) -> None:
+        # The worker's default temporary filesystem may be mounted noexec.
+        tmp = tempfile.TemporaryDirectory(dir=REPO_ROOT)
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        # sys.executable keeps the symlink's path, so "beside $PY" is this
+        # directory and not the real interpreter's.
+        self.py = self.root / "py" / "python3"
+        self.py.parent.mkdir()
+        self.py.symlink_to(sys.executable)
+        self.bin = self.root / "bin"
+        self.bin.mkdir()
+
+    def stub(self, where: Path, version: str, git_tag: str | None, is_release: bool) -> Path:
+        where.mkdir(parents=True, exist_ok=True)
+        p = where / "klt"
+        info = json.dumps({"package_version": version, "git_tag": git_tag, "is_release": is_release})
+        p.write_text(f"#!/bin/sh\necho '{info}'\n")
+        p.chmod(0o755)
+        return p
+
+    def preflight(self, klt_env: str | None = None) -> subprocess.CompletedProcess:
+        env = {k: v for k, v in os.environ.items() if k != "KLT"}
+        env["PATH"] = str(self.bin)
+        if klt_env is not None:
+            env["KLT"] = klt_env
+        return subprocess.run(
+            [str(self.py), str(VERIFY_FILE), "--preflight"],
+            cwd=REPO_ROOT, env=env, capture_output=True, text=True, check=False,
+        )
+
+    def test_released_wheel_is_accepted_on_stdout(self) -> None:
+        klt = self.stub(self.bin, PIN, f"v{PIN}", True)
+        r = self.preflight()
+        self.assertEqual(
+            (r.returncode, r.stdout, r.stderr),
+            (0, f"klt {klt} (on PATH) is the released klayout-tools=={PIN} registry wheel\n", ""),
+        )
+
+    def test_rejected_grader_is_one_stdout_line_and_exit_1(self) -> None:
+        dev = "0.9.3.dev7019+g087e79db5f7a"
+        klt = self.stub(self.bin, dev, None, False)
+        r = self.preflight()
+        self.assertEqual(r.returncode, 1)
+        self.assertEqual(r.stderr, "")
+        self.assertEqual(len(r.stdout.splitlines()), 1)
+        self.assertIn(f"klt at {klt} (on PATH) reports package_version={dev}", r.stdout)
+        self.assertIn("-- set $KLT to that klt", r.stdout)
+
+    def test_unusable_KLT_is_rejected_without_falling_through_to_path(self) -> None:
+        self.stub(self.bin, PIN, f"v{PIN}", True)
+        r = self.preflight(klt_env="/nonexistent/klt")
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("$KLT=/nonexistent/klt is not an executable file", r.stdout)
+
+    def test_preflight_accepts_the_executable_the_verifier_grades_with(self) -> None:
+        beside = self.stub(self.py.parent, PIN, f"v{PIN}", True)
+        self.stub(self.bin, PIN, f"v{PIN}", True)
+        self.assertIn(f"klt {beside} (beside $PY) is the released", self.preflight().stdout)
+        with mock.patch.dict(os.environ, PATH=str(self.bin)), \
+                mock.patch.object(sys, "executable", str(self.py)):
+            os.environ.pop("KLT", None)
+            self.assertEqual(VERIFY.find_klt(), str(beside))
 
 
 if __name__ == "__main__":

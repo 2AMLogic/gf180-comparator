@@ -34,8 +34,9 @@ export PYTHONWARNINGS="error::ResourceWarning"
 TEST_DIRS=(design/tests signoff/tests manifests layout/tests scripts/tests)
 UNITTEST_DIRS=(sim/harness/tests)
 
-# Gate for a needs-klt step (issue #485): resolve the grader the way
-# signoff/verify-report.py does and assert it is the released registry wheel
+# Gate for a needs-klt step (issue #485): signoff/verify-report.py's
+# preflight (#535) resolves the grader with the same resolver the `regrade`
+# step then grades with and asserts it is the released registry wheel
 # signoff/regenerate.sh grades with -- the identity that script asserts, since
 # a same-version dev snapshot grades differently and makes the committed
 # report drift. Prints one line: the klt accepted, or the reason it is not
@@ -43,81 +44,7 @@ UNITTEST_DIRS=(sim/harness/tests)
 # pays no klt startup cost. Candidate order: $KLT (when set, the only
 # candidate -- never a fall-through to PATH), beside $PY, then PATH.
 klt_gate() {
-  "$PY" - <<'EOF'
-import json, os, re, shutil, subprocess, sys
-from pathlib import Path
-
-SOURCE = "signoff/regenerate.sh"
-try:
-    pin = re.search(r'^KLT_VERSION="([^"]+)"', Path(SOURCE).read_text(), re.M)
-except OSError as exc:
-    print(f"cannot read the grader pin in {SOURCE} ({exc})")
-    sys.exit(1)
-if not pin:
-    print(f'no KLT_VERSION="..." assignment in {SOURCE}')
-    sys.exit(1)
-want = pin.group(1)
-
-
-def reject(reason):
-    print(
-        f"{reason}; this step needs the released klayout-tools=={want} registry wheel "
-        f"(package_version={want}, git_tag=v{want}, is_release=true) -- set $KLT to that klt"
-    )
-    sys.exit(1)
-
-
-def resolve():
-    env = os.environ.get("KLT")
-    if env:
-        candidate = Path(env)
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate), "from $KLT"
-        reject(f"$KLT={env} is not an executable file")
-    beside = Path(sys.executable).parent / "klt"
-    if beside.is_file():
-        return str(beside), "beside $PY"
-    on_path = shutil.which("klt")
-    if on_path:
-        return on_path, "on PATH"
-    reject(f"no klt found (looked at $KLT, beside $PY={sys.executable} and on PATH)")
-
-
-def identity(klt, how):
-    cmd = f"`{klt} version --format json`"
-    try:
-        proc = subprocess.run(
-            [klt, "version", "--format", "json"],
-            capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=120,
-        )
-    except UnicodeDecodeError as exc:
-        reject(f"{cmd} produced invalid UTF-8 from the klt at {klt} ({how}): {exc}")
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        reject(f"klt at {klt} ({how}) could not be run: {exc}")
-    if proc.returncode != 0:
-        detail = (proc.stderr or proc.stdout).strip()[-300:]
-        reject(f"{cmd} exited {proc.returncode} for the klt at {klt} ({how}): {detail}")
-    try:
-        info = json.loads(proc.stdout)
-    except ValueError:
-        info = None
-    if not isinstance(info, dict):
-        reject(f"{cmd} printed invalid JSON from the klt at {klt} ({how}): {proc.stdout.strip()[:200]!r}")
-    if (
-        info.get("package_version") != want
-        or info.get("git_tag") != f"v{want}"
-        or info.get("is_release") is not True
-    ):
-        reject(
-            f"klt at {klt} ({how}) reports package_version={info.get('package_version')} "
-            f"git_tag={info.get('git_tag')} is_release={info.get('is_release')}"
-        )
-
-
-klt, how = resolve()
-identity(klt, how)
-print(f"klt {klt} ({how}) is the released klayout-tools=={want} registry wheel")
-EOF
+  "$PY" signoff/verify-report.py --preflight
 }
 
 run_test_dirs() {
