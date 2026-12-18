@@ -46,6 +46,7 @@ GUARDED = (
 
 # Files copied into each temporary tree.
 TREE_FILES = GUARDED + (
+    "signoff/check_klt_pin.py",
     "signoff/check_rulebook_pin.py",
     "signoff/verify-report.py",
     "signoff/regenerate.sh",

@@ -72,6 +72,16 @@ that script's header for why the distribution identity matters). Before
 committing a refreshed report locally, run this too -- if the freshly graded
 report is not what got committed, or an artifact drifted, it fails.
 
+``--preflight`` runs only the grader lookup above plus its release-identity
+check, and prints the verdict as one line. Exit 0 accepts the grader, exit 3
+rejects an unavailable or unusable grader, and other codes signal a preflight
+failure. It is the needs-klt gate of
+``scripts/run-pdk-free-tests.sh``'s ``regrade`` step (#485), and it shares
+this file's resolver (#535), so the executable the gate accepts is the one
+the step then grades with:
+
+    python3 signoff/verify-report.py --preflight
+
 Refresh contract: every citation ``signoff/block-manifest.json`` makes must
 have a row in PINNED_ARTIFACTS below. Adding a citation (e.g. the item-4
 LVS entry issue #68 added, or a future compound entry) means adding the
@@ -94,6 +104,10 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 MANIFEST = REPO_ROOT / "signoff" / "block-manifest.json"
 COMMITTED_REPORT = REPO_ROOT / "signoff" / "signoff-report.json"
 sys.path.insert(0, str(REPO_ROOT / "signoff"))
+
+# The grader pin's single source and its regex (issue #128): the preflight
+# reads the version signoff/regenerate.sh pins from there.
+import check_klt_pin as KLT_PIN
 
 # The single shared rulebook identity check (check 0, issue #168); the
 # expected hash lives only in its pin file, never here.
@@ -238,31 +252,153 @@ VENDORED_DOC_PATH = "signoff/design-evidence-tiers.md"
 ITEM_FIELDS = ("tier", "id", "title", "status", "reason")
 
 
-def find_klt() -> str:
-    """Resolve the grader the way scripts/run-pdk-free-tests.sh does: the
-    ``$KLT`` override when set (then the only candidate -- a ``$KLT`` that is
-    not an executable file is an error, never a silent fall-through to another
-    klt), else the klt installed alongside this script's interpreter (CI's
-    venv layout), else any klt on PATH. Absent all, there is nothing to
-    verify with -- fail with the install version CI pins."""
+# ---- grader selection: one resolver for both callers (#485, #535) ----------
+# The fresh grade below and scripts/run-pdk-free-tests.sh's `regrade`
+# preflight (--preflight) select the grader here and nowhere else, so the
+# preflight cannot accept one executable while the report verifier grades with
+# another. Candidate order: $KLT when set (then the only candidate -- never a
+# fall-through to another klt), the klt beside the running interpreter (CI's
+# venv layout), then PATH.
+
+
+class KltResolutionError(Exception):
+    """No grader could be selected. ``override`` is the unusable ``$KLT``
+    value, or None when ``$KLT`` was unset or empty and no klt sits beside
+    ``interpreter`` or on PATH; each caller words its own diagnostic."""
+
+    def __init__(self, override: str | None, interpreter: str) -> None:
+        super().__init__(override, interpreter)
+        self.override = override
+        self.interpreter = interpreter
+
+    def __str__(self) -> str:
+        if self.override is not None:
+            return f"$KLT={self.override} is not an executable file"
+        return f"no klt found (looked at $KLT, beside $PY={self.interpreter} and on PATH)"
+
+
+class KltIdentityError(Exception):
+    """The selected grader is not the released registry wheel the regrade step
+    needs; the message names the executable, how it was selected and the
+    observation that rejected it."""
+
+
+def resolve_klt() -> tuple[str, str]:
+    """Select the grader and report ``(path, how)`` -- ``how`` is ``from
+    $KLT``, ``beside $PY`` or ``on PATH`` -- or raise KltResolutionError when
+    there is no grader to grade with."""
     env = os.environ.get("KLT")
     if env:
         override = Path(env).absolute()
         if override.is_file() and os.access(override, os.X_OK):
-            return str(override)
-        sys.exit(f"$KLT={env} is not an executable file")
+            return str(override), "from $KLT"
+        raise KltResolutionError(env, sys.executable)
     beside_interpreter = Path(sys.executable).parent / "klt"
     if beside_interpreter.is_file():
-        return str(beside_interpreter)
+        return str(beside_interpreter), "beside $PY"
     on_path = shutil.which("klt")
     if on_path:
-        return on_path
-    sys.exit(
-        "no klt binary found (looked at $KLT, next to "
-        f"{sys.executable} and on PATH) -- install the pinned grader per "
-        "signoff/README.md, e.g.\n"
-        "  python -m pip install klayout-tools==0.8.0"
-    )
+        # The grading subprocess runs from the repo root, even when the
+        # caller found klt through a relative PATH entry in a subdirectory.
+        return str(Path(on_path).absolute()), "on PATH"
+    raise KltResolutionError(None, sys.executable)
+
+
+def find_klt() -> str:
+    """Resolve the grader for the fresh grade: the ``$KLT`` override when set
+    (then the only candidate -- a ``$KLT`` that is not an executable file is
+    an error, never a silent fall-through to another klt), else the klt
+    installed alongside this script's interpreter (CI's venv layout), else any
+    klt on PATH. Absent all, there is nothing to verify with -- fail with the
+    install version CI pins."""
+    try:
+        return resolve_klt()[0]
+    except KltResolutionError as exc:
+        if exc.override is not None:
+            sys.exit(str(exc))
+        sys.exit(
+            "no klt binary found (looked at $KLT, next to "
+            f"{exc.interpreter} and on PATH) -- install the pinned grader per "
+            "signoff/README.md, e.g.\n"
+            "  python -m pip install klayout-tools==0.8.0"
+        )
+
+
+def pinned_klt_version() -> str:
+    """The klayout-tools version ``signoff/regenerate.sh`` pins (its
+    ``KLT_VERSION`` is the single source). An unreadable or missing pin is a
+    preflight failure, reported on stderr."""
+    source = KLT_PIN.SOURCE
+    try:
+        pin = KLT_PIN.SOURCE_RE.search((REPO_ROOT / source).read_text())
+    except OSError as exc:
+        sys.exit(f"cannot read the grader pin in {source} ({exc})")
+    if not pin:
+        sys.exit(f'no KLT_VERSION="..." assignment in {source}')
+    return pin.group(1)
+
+
+def release_identity(klt: str, how: str, want: str) -> None:
+    """Assert the grader at ``klt`` is the released ``want`` registry wheel --
+    the identity signoff/regenerate.sh asserts of the wheel it grades with,
+    since a same-version dev snapshot grades differently and makes the
+    committed report drift. Raise KltIdentityError on any other answer to
+    ``klt version --format json``."""
+    cmd = f"`{klt} version --format json`"
+    try:
+        proc = subprocess.run(
+            [klt, "version", "--format", "json"],
+            capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=120,
+            check=False,
+        )
+    except UnicodeDecodeError as exc:
+        raise KltIdentityError(
+            f"{cmd} produced invalid UTF-8 from the klt at {klt} ({how}): {exc}"
+        ) from exc
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise KltIdentityError(f"klt at {klt} ({how}) could not be run: {exc}") from exc
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout).strip()[-300:]
+        raise KltIdentityError(
+            f"{cmd} exited {proc.returncode} for the klt at {klt} ({how}): {detail}"
+        )
+    try:
+        info = json.loads(proc.stdout)
+    except ValueError:
+        info = None
+    if not isinstance(info, dict):
+        raise KltIdentityError(
+            f"{cmd} printed invalid JSON from the klt at {klt} ({how}): {proc.stdout.strip()[:200]!r}"
+        )
+    if (
+        info.get("package_version") != want
+        or info.get("git_tag") != f"v{want}"
+        or info.get("is_release") is not True
+    ):
+        raise KltIdentityError(
+            f"klt at {klt} ({how}) reports package_version={info.get('package_version')} "
+            f"git_tag={info.get('git_tag')} is_release={info.get('is_release')}"
+        )
+
+
+def preflight() -> int:
+    """Print one verdict line for the runner (#485). Return 0 on acceptance
+    or 3 on grader rejection. A preflight failure exits separately."""
+    want = pinned_klt_version()
+    try:
+        klt, how = resolve_klt()
+        release_identity(klt, how, want)
+    except (KltResolutionError, KltIdentityError) as exc:
+        verdict = (
+            f"{exc}; this step needs the released klayout-tools=={want} registry wheel "
+            f"(package_version={want}, git_tag=v{want}, is_release=true) -- set $KLT to that klt"
+        )
+        status = 3
+    else:
+        verdict = f"klt {klt} ({how}) is the released klayout-tools=={want} registry wheel"
+        status = 0
+    print(" ".join(verdict.splitlines()))
+    return status
 
 
 def sha256_of(path: Path) -> str:
@@ -545,7 +681,10 @@ def verify_pins(manifest: dict) -> list[str]:
     return problems
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> None:
+    argv = sys.argv[1:] if argv is None else argv
+    if "--preflight" in argv:
+        sys.exit(preflight())
     if not MANIFEST.is_file():
         sys.exit(f"missing {MANIFEST.relative_to(REPO_ROOT)}")
     if not COMMITTED_REPORT.is_file():

@@ -5,9 +5,9 @@ A single-file targeted run must apply the same ResourceWarning policy as a
 named step: a finalizer-time leak is printed by Python but exits 0, so the
 runner has to reject it itself.
 
-Also covers the needs-klt gate of the `regrade` step (#485): the runner must
-run it only with the released registry wheel signoff/regenerate.sh pins, skip
-it by name locally otherwise, and fail closed in CI.
+Also covers the needs-klt gate of the `regrade` step (#485, #535): the runner
+must run it only with the released registry wheel signoff/regenerate.sh pins,
+skip it by name locally otherwise, and fail closed in CI.
 
     python3 signoff/tests/test_run_pdk_free_tests.py
 """
@@ -107,15 +107,16 @@ class TargetedRunWarningPolicy(unittest.TestCase):
 
 
 # ---- needs-klt gate (#485) -------------------------------------------------
-# `regrade` is the only needs-klt step. Before running it the runner resolves
-# the grader exactly as signoff/verify-report.py does ($KLT when set -- then
-# the only candidate -- else beside $PY, else PATH) and checks it is the
-# released registry wheel signoff/regenerate.sh pins, because a dev build of
-# the same version grades differently: locally the step is skipped by name
-# with the reason, in CI it fails closed. Every scenario runs the real runner
-# under a hermetic PATH with a stub klt; the stub answers
-# `version --format json` as the scenario dictates and marks every other
-# invocation, so a passed gate is observed as "the grader was invoked".
+# `regrade` is the only needs-klt step. Before running it the runner asks
+# signoff/verify-report.py's preflight (#535) -- the same grader resolver the
+# step's report verifier grades with ($KLT when set -- then the only
+# candidate -- else beside $PY, else PATH) -- to check it is the released
+# registry wheel signoff/regenerate.sh pins, because a dev build of the same
+# version grades differently: locally the step is skipped by name with the
+# reason, in CI it fails closed. Every scenario runs the real runner under a
+# hermetic PATH with a stub klt; the stub answers `version --format json` as
+# the scenario dictates and marks every other invocation, so a passed gate is
+# observed as "the grader was invoked".
 
 PIN = re.search(
     r'^KLT_VERSION="([^"]+)"',
@@ -125,10 +126,14 @@ PIN = re.search(
 PINNED = f"klayout-tools=={PIN}"
 REGRADE = "Re-grade the manifest and verify the committed pins"
 DEV = "0.9.3.dev7019+g087e79db5f7a"
-STUB_TAIL = 'echo "STUB-KLT-RAN $*" >&2\nexit 7\n'
 
 
-def stub(version: str, git_tag, is_release: bool) -> str:
+def tail(marker: str = "STUB-KLT-RAN") -> str:
+    """Every non-`version` invocation of a stub: log ``marker`` and fail."""
+    return f'echo "{marker} $*" >&2\nexit 7\n'
+
+
+def stub(version: str, git_tag, is_release: bool, marker: str = "STUB-KLT-RAN") -> str:
     """A stub klt reporting the given identity to `version --format json`."""
     info = json.dumps({"package_version": version, "git_tag": git_tag, "is_release": is_release})
     return (
@@ -136,14 +141,14 @@ def stub(version: str, git_tag, is_release: bool) -> str:
         'if [ "$1" = version ] && [ "$2" = --format ] && [ "$3" = json ]; then\n'
         f"  echo '{info}'\n"
         "  exit 0\n"
-        "fi\n" + STUB_TAIL
+        "fi\n" + tail(marker)
     )
 
 
 BROKEN = {
     "invalid-utf8": f"#!{BASH}\nprintf '\\377'\n",
-    "non-json": f"#!{BASH}\nif [ \"$1\" = version ]; then echo 'not json'; exit 0; fi\n" + STUB_TAIL,
-    "non-zero": f"#!{BASH}\nif [ \"$1\" = version ]; then echo 'boom' >&2; exit 3; fi\n" + STUB_TAIL,
+    "non-json": f"#!{BASH}\nif [ \"$1\" = version ]; then echo 'not json'; exit 0; fi\n" + tail(),
+    "non-zero": f"#!{BASH}\nif [ \"$1\" = version ]; then echo 'boom' >&2; exit 3; fi\n" + tail(),
 }
 
 
@@ -169,7 +174,10 @@ class Sandbox:
         p.chmod(0o755)
         return p
 
-    def run(self, target: str = "regrade", *, klt_env: str | None = None, ci: bool = False):
+    def run(
+        self, target: str = "regrade", *, klt_env: str | None = None,
+        ci: bool = False, runner: Path = RUNNER,
+    ):
         env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_ACTIONS", "KLT")}
         env.update(PATH=str(self.bin), PYTHON=str(self.py))
         if ci:
@@ -177,7 +185,7 @@ class Sandbox:
         if klt_env is not None:
             env["KLT"] = klt_env
         return subprocess.run(
-            [BASH, str(RUNNER), target], cwd=self.root, env=env,
+            [BASH, str(runner), target], cwd=self.root, env=env,
             capture_output=True, text=True, check=False,
         )
 
@@ -215,10 +223,10 @@ class RegradeKltGate(unittest.TestCase):
             self.assertIn(f, r.stdout)
         self.assertNotIn("STUB-KLT-RAN", out)
 
-    def assert_ran(self, r, klt: Path, how: str) -> None:
+    def assert_ran(self, r, klt: Path, how: str, marker: str = "STUB-KLT-RAN") -> None:
         out = r.stdout + r.stderr
         self.assertIn(f"klt {klt} ({how}) is the released {PINNED} registry wheel", r.stdout, out)
-        self.assertIn("STUB-KLT-RAN signoff", out)
+        self.assertIn(f"{marker} signoff", out)
         self.assertNotIn("SKIP", r.stdout)
         self.assertIn("=== summary: ran 1, failed 1, skipped 0", r.stdout)
 
@@ -250,6 +258,29 @@ class RegradeKltGate(unittest.TestCase):
                 self.assert_skipped(self.box.run(), str(self.dev))
                 self.assert_failed_closed(self.box.run(ci=True), str(self.dev))
 
+    def test_preflight_without_a_verdict_fails_with_a_valid_grader(self) -> None:
+        self.dev.write_text(stub(PIN, f"v{PIN}", True))
+        files = ("verify-report.py", "check_klt_pin.py", "check_rulebook_pin.py", "regenerate.sh")
+        for missing in ("check_rulebook_pin.py", "regenerate.sh"):
+            root = self.box.root / missing
+            runner = root / "scripts" / RUNNER.name
+            runner.parent.mkdir(parents=True)
+            shutil.copy2(RUNNER, runner)
+            (root / "signoff").mkdir()
+            for name in files:
+                if name != missing:
+                    shutil.copy2(REPO_ROOT / "signoff" / name, root / "signoff" / name)
+            for ci in (False, True):
+                with self.subTest(missing=missing, ci=ci):
+                    r = self.box.run(ci=ci, runner=runner)
+                    self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+                    self.assertIn(Path(missing).stem, r.stderr)
+                    self.assertIn("grader preflight failed", r.stdout)
+                    self.assertIn("=== summary: ran 1, failed 1, skipped 0", r.stdout)
+                    self.assertNotIn("SKIP", r.stdout)
+                    if ci:
+                        self.assertIn(f"::error title={REGRADE}::grader preflight failed", r.stdout)
+
     def test_beside_python_is_checked_before_path(self) -> None:
         # The first klt found is the one checked (and the one verify-report.py
         # would grade with); a matching klt further down the order is no rescue.
@@ -270,6 +301,15 @@ class RegradeKltGate(unittest.TestCase):
         for ci in (False, True):
             with self.subTest(ci=ci):
                 self.assert_ran(self.box.run(klt_env=str(pinned), ci=ci), pinned, "from $KLT")
+
+    def test_step_runs_the_klt_the_gate_accepted(self) -> None:
+        # Two klt that each pass the gate: the first in the resolver's order
+        # is the one the gate names, and it is the one the step grades with.
+        beside = self.box.stub(self.box.py.parent, stub(PIN, f"v{PIN}", True, marker="BESIDE-KLT-RAN"))
+        self.dev.write_text(stub(PIN, f"v{PIN}", True, marker="PATH-KLT-RAN"))
+        r = self.box.run()
+        self.assert_ran(r, beside, "beside $PY", marker="BESIDE-KLT-RAN")
+        self.assertNotIn("PATH-KLT-RAN", r.stdout + r.stderr)
 
     def test_relative_KLT_runs_the_callers_grader(self) -> None:
         pinned = self.box.stub(self.box.root, stub(PIN, f"v{PIN}", True))

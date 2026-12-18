@@ -59,6 +59,17 @@ Grading this report reproducibly depends on two pinned things, and
    item table than the released wheel), which is why neither regenerate nor
    CI ever grades with whatever `klt` happens to be on PATH. CI installs the
    same pin (`.github/workflows/signoff.yml`); keep the two pins in sync.
+   The grader itself is selected by one resolver, shared by `verify-report.py`
+   and the PDK-free runner's `regrade` preflight
+   (`python3 signoff/verify-report.py --preflight`,
+   [#535](https://github.com/2AMLogic/gf180-comparator/issues/535)):
+   `$KLT` when set (then the only candidate), else the klt beside the
+   interpreter, else PATH. The preflight asserts the identity above before
+   the step runs, so the executable it accepts is the one the step grades
+   with. A missing or unusable grader produces an explicit rejection and
+   skips the step by name locally ([#485](https://github.com/2AMLogic/gf180-comparator/issues/485)).
+   CI treats a rejection as a failure. A preflight error, such as a missing
+   verifier dependency or an unreadable pin, fails the step in both environments.
 2. **The rulebook: `design-evidence-tiers.md`, vendored at klayout-tools
    commit `31a3e3c4` (sha256 pinned in `design-evidence-tiers.md.sha256`).**
    The checklist grew its **eleventh item** — *Power delivery (structural)*
