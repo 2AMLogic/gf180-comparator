@@ -108,7 +108,7 @@ from pex_stage import (  # noqa: E402
     CITED_MEASURE, CORNER_IDS, EXTRACTED_DUT, PROCESSES, SCHEMATIC_DUT, TEMP_C, VDD_V,
     budget_ladder_deck, budget_ladder_request, budget_points, budget_probe_request,
     cell_ok, check_bench, common_source_sha256, corner_cell, count_requests, file_sha,
-    load_extracted, pid, probe_deck, run_budget_variant, run_stage, sha, stage_controls,
+    load_extracted, pid, probe_deck, run_stage, sha, stage_controls,
     stage_values, unresolved_rungs, verify_stage, write_stage_analysis,
 )
 
@@ -198,13 +198,6 @@ def _probe_tag_229(_t, _v) -> str:
 def _ladder_tag_229(pt) -> str:
     """#229 names a ladder by process alone: `ladder-tt`."""
     return f"ladder-{pt[0]}"
-
-
-def run_variant(v: dict, outdir: Path, backend: str, processes) -> dict:
-    """The #229 fixed-corner runner: the stage runner over this study's
-    points (every process at TEMP_C / VDD_V) under #229's own file tags."""
-    return run_budget_variant(v, outdir, backend, [(p, TEMP_C, VDD_V) for p in processes],
-                              probe_tag=_probe_tag_229, ladder_tag=_ladder_tag_229)
 
 
 def cmd_run(args) -> int:
