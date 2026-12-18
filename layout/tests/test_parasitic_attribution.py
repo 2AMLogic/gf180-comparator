@@ -267,10 +267,12 @@ class CommittedEvidence(unittest.TestCase):
         self.assertIn("FAIL attribution.json is not what `analyze` derives", text)
 
 
-class FixedCornerRunner(unittest.TestCase):
-    """`run_variant` (#229) is the stage runner under #229's own file tags.
-    It only ever talks to the batch fleet, so `submit` is faked: what it is
-    handed must be exactly the decks and requests the #229 constructors build."""
+class FixedCornerRun(unittest.TestCase):
+    """The `run` command (#229) is the shared stage runner under #229's own
+    file tags. It only ever talks to the batch fleet, so `submit` is faked:
+    what it is handed must be exactly the decks and requests the #229
+    constructors build; what fails must reach the exit status and the
+    persisted run log."""
 
     def setUp(self):
         self.plan = {v["id"]: v for v in pa.variants(pa.load_extracted())}
@@ -279,9 +281,10 @@ class FixedCornerRunner(unittest.TestCase):
         self.calls = []
         self.probe_ok = True
         self.flips = {p: pa.pm.PROBE_TRAMP / 2 for p in pa.PROCESSES}
-        patcher = mock.patch.object(stage, "submit", self._submit)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        for patcher in (mock.patch.object(stage, "submit", self._submit),
+                        mock.patch.object(pa.pm, "_klt_identity", return_value={})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def _submit(self, vdir, tag, deck, request, backend, capacity_wait_s=None):
         self.calls.append((vdir.name, tag, deck, request))
@@ -299,50 +302,69 @@ class FixedCornerRunner(unittest.TestCase):
         (call,) = [c for c in self.calls if c[1] == tag]
         return call[2], call[3]
 
+    def cli(self, *only, corner=None):
+        """`run OUTDIR --only <id> [--corner <process>]`, one job at a time,
+        so submissions reach `submit` in the plan's order."""
+        argv = ["run", str(self.tmp), "--jobs", "1"]
+        for vid in only:
+            argv += ["--only", vid]
+        for p in corner or ():
+            argv += ["--corner", p]
+        self.calls.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            return pa.main(argv)
+
+    def log(self, *only):
+        """The run log `run --only <id>` persists."""
+        return json.loads((self.tmp / f"run-log-{'-'.join(only)}.json").read_text())
+
     def test_probed_variant_submits_probe_then_ladders_under_229_tags(self):
         v = self.plan["ctrl"]
-        log = pa.run_variant(v, self.tmp, "batch", pa.PROCESSES)
+        self.assertEqual(self.cli("ctrl"), 0)
         self.assertEqual([c[:2] for c in self.calls],
                          [("ctrl", "probe"), ("ctrl", "ladder-tt"), ("ctrl", "ladder-ss")])
-        self.assertEqual(list(log["jobs"]), ["probe", "ladder-tt", "ladder-ss"])
-        self.assertTrue(all(j["ok"] for j in log["jobs"].values()))
         self.assertEqual(self.handed("probe"), (pa.probe_deck(v["dut"]), pa.probe_request(pa.PROCESSES)))
         trips = pa._trip_from_probe(self.probe_report)
         for p in pa.PROCESSES:
             self.assertEqual(self.handed(f"ladder-{p}"), (
                 pa.ladder_deck(v["dut"], v["side"], p, "probed", trips[(p, pa.TEMP_C, pa.VDD_V)]),
                 pa.ladder_request(p)), p)
+        log = self.log("ctrl")
+        self.assertEqual((log["variants"], log["failed_jobs"], log["job_errors"]), (["ctrl"], [], {}))
 
     def test_zero_centred_variants_submit_ladders_only(self):
         for vid in ("ctrl-ctr0", "sch"):
             with self.subTest(vid=vid):
-                self.calls.clear()
                 v = self.plan[vid]
-                log = pa.run_variant(v, self.tmp, "batch", pa.PROCESSES)
+                self.assertEqual(self.cli(vid), 0)
                 self.assertEqual([c[1] for c in self.calls], ["ladder-tt", "ladder-ss"])
                 for p in pa.PROCESSES:
                     self.assertEqual(self.handed(f"ladder-{p}"), (
                         pa.ladder_deck(v["dut"], v["side"], p, "zero", None), pa.ladder_request(p)), p)
-                self.assertEqual(list(log["jobs"]), ["ladder-tt", "ladder-ss"])
+                self.assertEqual(self.log(vid)["failed_jobs"], [])
 
     def test_corner_subset_narrows_probe_and_ladders(self):
-        pa.run_variant(self.plan["ctrl"], self.tmp, "batch", ("ss",))
+        self.assertEqual(self.cli("ctrl", corner=("ss",)), 0)
         self.assertEqual([c[1] for c in self.calls], ["probe", "ladder-ss"])
         self.assertEqual(self.handed("probe")[1], pa.probe_request(("ss",)))
         self.assertEqual(len(self.probe_report["corners"]), 1)
+        self.assertEqual(self.log("ctrl")["failed_jobs"], [])
 
     def test_failed_probe_stops_before_any_ladder(self):
         self.probe_ok = False
-        log = pa.run_variant(self.plan["ctrl"], self.tmp, "batch", pa.PROCESSES)
+        self.assertEqual(self.cli("ctrl"), 1)
         self.assertEqual([c[1] for c in self.calls], ["probe"])
-        self.assertEqual(log["jobs"], {"probe": {"ok": False, "rc": 3, "stderr": "boom", "attempts": 1}})
+        log = self.log("ctrl")
+        self.assertEqual(log["failed_jobs"], [["ctrl", "probe"]])
+        self.assertEqual(log["job_errors"], {"ctrl/probe": "boom"})
 
     def test_probe_without_a_flip_skips_that_ladder_only(self):
         self.flips["tt"] = None
-        log = pa.run_variant(self.plan["ctrl"], self.tmp, "batch", pa.PROCESSES)
+        self.assertEqual(self.cli("ctrl"), 1)
         self.assertEqual([c[1] for c in self.calls], ["probe", "ladder-ss"])
-        self.assertEqual(log["jobs"]["ladder-tt"], {"ok": False, "stderr": "probe found no trip point"})
-        self.assertTrue(log["jobs"]["ladder-ss"]["ok"])
+        log = self.log("ctrl")
+        self.assertEqual(log["failed_jobs"], [["ctrl", "ladder-tt"]])
+        self.assertEqual(log["job_errors"], {"ctrl/ladder-tt": "probe found no trip point"})
 
 
 class BudgetScaling(unittest.TestCase):
