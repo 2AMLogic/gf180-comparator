@@ -41,10 +41,8 @@ Fail-closed (a check that cannot run must never look like one that passed,
     named, quoting the row (issue #419); a hold marker ' *(held)*' before
     a section suffix -> fail, named (issue #446)
   * a 'Backlog Balance' count that does not equal the number of '- **#N**:'
-    rows its section renders -- table rows are paired to sections by
-    position, one per section -- or a table row / section added or removed
-    without the other -> fail, named, quoting both numbers and the section
-    (issue #419)
+    rows its section renders, or an unpaired count or section beyond the
+    renderer's two documented exceptions -> fail, named (issue #419)
 
 Run by .github/workflows/signoff.yml as its own step. Deliberately NOT in
 scripts/run-pdk-free-tests.sh, which must stay offline and PDK-free; the
@@ -113,6 +111,12 @@ PROPOSED_SUFFIXES = {
     "Proposed (Architect / Hermit)": (" *(architect)*", " *(hermit)*"),
 }
 BALANCE = "Backlog Balance"
+OPEN_PR_SECTION = "Issues with Open PRs (Not Dispatchable)"
+HELD_ONLY_BUCKET = "Held, no other bucket"
+LINKED_PR = (r"#[1-9][0-9]* \((?:held|approved|fix in progress|changes requested|"
+             r"in review|draft|unlabeled)\)")
+OPEN_PR_ANNOTATION = re.compile(
+    rf" — open (?:PR {LINKED_PR}|PRs {LINKED_PR}(?:, {LINKED_PR})+)")
 BALANCE_HEADER = "| Bucket | Count |"
 SECTION = re.compile(r"^## (.+?)\s*$", re.M)
 COUNT_ROW = re.compile(r"^\|\s*(.+?)\s*\|\s*(\d+)\s*\|$")
@@ -145,8 +149,17 @@ def extract_region(text):
 
 
 def parse_rows(region):
-    """[(number, rendered_title)] for every bullet row, in file order."""
-    return [(int(m.group(1)), m.group(2).strip()) for m in ROW.finditer(region)]
+    """Return each bullet with its section, number and rendered title."""
+    rows = []
+    heading = None
+    for line in region.split("\n"):
+        section = SECTION.match(line)
+        if section:
+            heading = section.group(1)
+        row = ROW.match(line)
+        if row:
+            rows.append((heading, int(row.group(1)), row.group(2).strip()))
+    return rows
 
 
 def unparsed_rows(region):
@@ -212,18 +225,12 @@ def check_row_suffixes(region):
 
 
 def check_balance(region):
-    """The Backlog Balance table is derived from the same shell variables
-    the sections render (render_plan_body's count()), so count-equals-rows
-    holds by construction at render time -- and nothing re-checked it
-    afterwards, making a row cleanly deleted from the committed region
-    invisible to every other check. Pair the table's rows to the region's
-    other sections by POSITION, not by name: the bucket labels
-    deliberately differ from the headings, so name-matching would need a
-    hand-maintained bucket->heading map that drifts from the renderer --
-    the failure mode issue #419 exists to close. The table must carry
-    exactly one row per section, in render order, and each count must
-    equal that section's number of '- **#N**:' rows, 0 included for a
-    '_None._' section."""
+    """Pair counts with sections in render order, including empty sections.
+
+    Guide lists issues with open PRs without a balance row, and counts
+    otherwise unlisted held issues without a section. Older plans may
+    lack either entry. All other counts come from their section's bullets.
+    """
     errs = []
     sections = split_sections(region)
     body = [(h, len(ROW.findall(t))) for h, t in sections if h != BALANCE]
@@ -237,8 +244,7 @@ def check_balance(region):
             if ln.strip().startswith("|")]
     if not pipe:
         errs.append(f"{ERR}'{BALANCE}' section carries no table; the "
-                    f"renderer emits '| Bucket | Count |' with one count "
-                    f"row per section")
+                    f"renderer emits '| Bucket | Count |'")
         return errs
     if pipe[0] != BALANCE_HEADER:
         errs.append(f"{ERR}'{BALANCE}' table does not start with the "
@@ -254,6 +260,14 @@ def check_balance(region):
                         f"'| label | count |' shape: {ln!r}")
             continue
         counts.append((m.group(1), int(m.group(2))))
+    # Drop only the two known exceptions. A repeated standalone entry is
+    # still malformed, and even a standalone count must be a numeric row.
+    for entries, standalone in ((body, OPEN_PR_SECTION), (counts, HELD_ONLY_BUCKET)):
+        matches = [entry for entry in entries if entry[0] == standalone]
+        if len(matches) > 1:
+            errs.append(f"{ERR}duplicate {standalone!r} in '{BALANCE}' comparison")
+        if matches:
+            entries.remove(matches[0])
     if len(counts) != len(body):
         errs.append(f"{ERR}'{BALANCE}' table has {len(counts)} count row(s) "
                     f"for {len(body)} rendered section(s) -- a section or a "
@@ -267,13 +281,13 @@ def check_balance(region):
     return errs
 
 
-def match(rendered, forge_title):
-    """Exact match first (a forge title may genuinely end in a renderer
-    suffix -- ' *(held)*' included, issue #446 -- which stripping would
-    otherwise eat); then allow the renderer-appended markers: one hold
-    marker, then a section suffix (the forge title itself never carries
-    one, unless it genuinely ends in it, which the exact comparison
-    already covers)."""
+def match(rendered, forge_title, heading=None):
+    """Verify the forge title with the annotation its section allows."""
+    if heading == OPEN_PR_SECTION:
+        # Guide appends the linked PR numbers and stages to the exact title.
+        # Match from the title boundary even when the title contains PR text.
+        return (rendered.startswith(forge_title)
+                and OPEN_PR_ANNOTATION.fullmatch(rendered, len(forge_title)) is not None)
     if rendered == forge_title:
         return True
     base = HELD.sub("", rendered, count=1)
@@ -360,7 +374,7 @@ def check(plan_text, repo, token, fetch=fetch_item):
                     f"{line!r}")
     rows = parse_rows(region)
     seen = {}
-    for number, rendered in rows:
+    for heading, number, rendered in rows:
         if number not in seen:
             try:
                 seen[number] = fetch(repo, number, token)["title"]
@@ -368,7 +382,7 @@ def check(plan_text, repo, token, fetch=fetch_item):
                 errs.append(str(e))
                 seen[number] = None
         title = seen[number]
-        if title is not None and not match(rendered, title):
+        if title is not None and not match(rendered, title, heading):
             errs.append(f"{ERR}#{number} renders as {rendered!r} but {repo}'s "
                         f"item #{number} is titled {title!r} -- the pinned "
                         f"title no longer matches this repo's current "

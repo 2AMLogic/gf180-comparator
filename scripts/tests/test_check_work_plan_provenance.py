@@ -168,8 +168,8 @@ def section(heading, blurb, rows, suffix=""):
 
 def table(*rows):
     """A Backlog Balance section whose counts are `rows` (label, count).
-    Labels are arbitrary: the guard pairs rows to sections by position,
-    never by name."""
+    Section-backed rows pair by position. The renderer's held-only count
+    is identified by its label."""
     body = "".join(f"| {label} | {n} |\n" for label, n in rows)
     return (f"## {CWPP.BALANCE}\n\n| Bucket | Count |\n|------|-------|\n"
             f"{body}")
@@ -428,6 +428,39 @@ class RegionSelfConsistency(unittest.TestCase):
         self.assertEqual(len(errs), 1)
         self.assertIn("says 1", errs[0])
         self.assertIn("renders 0 row(s)", errs[0])
+
+    def test_current_guide_balance_shape(self):
+        sections = (
+            section("Ready", "", []),
+            section("Issues with Open PRs (Not Dispatchable)", "",
+                    [(406, READY_TITLE)], suffix=" — open PRs #12 (in review), #34 (draft)"),
+            section("In Progress", "", [(3, LOCAL_TITLES[3]), (112, LOCAL_TITLES[112])]),
+            section("PRs Awaiting Review", "", []),
+        )
+        counts = table(("Ready", 0), ("In Progress", 2),
+                       ("Held, no other bucket", 6), ("PRs awaiting review", 0))
+        self.assertEqual(self.run_check(plan(*sections, counts)), [])
+        for label, n in (("Ready", 0), ("In Progress", 2), ("PRs awaiting review", 0)):
+            with self.subTest(label=label):
+                wrong = counts.replace(f"| {label} | {n} |", f"| {label} | 9 |")
+                errs = self.run_check(plan(*sections, wrong))
+                self.assertEqual(len(errs), 1)
+                self.assertIn(f"row {label!r} says 9", errs[0])
+
+        invalid = counts.replace("| Held, no other bucket | 6 |",
+                                 "| Held, no other bucket | unknown |")
+        self.assertIn("unknown", self.run_check(plan(*sections, invalid))[0])
+
+    def test_open_pr_annotation_still_requires_the_forge_title(self):
+        title = LOCAL_TITLES[112]
+        annotation = " — open PR #34 (draft)"
+        for rendered, passes in ((title + annotation, True),
+                                 ("foreign title" + annotation, False),
+                                 (title + " — open PR draft", False)):
+            with self.subTest(rendered=rendered):
+                text = plan(section("Issues with Open PRs (Not Dispatchable)", "",
+                                    [(112, rendered)]), table())
+                self.assertEqual(not self.run_check(text), passes)
 
     def test_table_row_added_or_removed_without_section_fails(self):
         base = (section("Ready", "blurb", [(406, READY_TITLE)]),
