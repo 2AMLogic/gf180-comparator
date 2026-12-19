@@ -17,6 +17,18 @@
   [#75](https://github.com/2AMLogic/gf180-comparator/issues/75) (scoring
   pass), [#112](https://github.com/2AMLogic/gf180-comparator/issues/112)
   (cascode adoption / layout refresh; not a dependency of this draft),
+  [#364](https://github.com/2AMLogic/gf180-comparator/issues/364),
+  [#373](https://github.com/2AMLogic/gf180-comparator/issues/373),
+  [#374](https://github.com/2AMLogic/gf180-comparator/issues/374),
+  [#398](https://github.com/2AMLogic/gf180-comparator/issues/398),
+  [#452](https://github.com/2AMLogic/gf180-comparator/issues/452)
+  (pre-ratification validation of this record),
+  [2AMLogic/klayout-tools#6080](https://github.com/2AMLogic/klayout-tools/issues/6080)
+  (no request field for control-block commands between the analysis and the
+  measurements — why `reset_margin_ns` is fleet-unavailable),
+  [2AMLogic/klayout-tools#5651](https://github.com/2AMLogic/klayout-tools/issues/5651)
+  (the dry-run-passes, every-corner-errors failure shape that makes shipping
+  the `t_rst` card alone wrong),
   [DR-0001](DR-0001-comparator-topology.md), DR-0002,
   [DR-0003](DR-0003-t1-items-1-9-10-claim-policy.md),
   [DR-0004](DR-0004-preamp-input-cascode-kickback.md),
@@ -25,6 +37,8 @@
   `spec/consumers.md`, `spec/evidence-ledger.md#supply--power`,
   `sim/comparator-regeneration/records/20260910-125206-4805118` (schematic),
   `…/20261002-202641-baeffe5` (post-layout extracted),
+  `sim/comparator-avg-power/` (this record's own validation bench; see its
+  README and the records cited under "Feasibility status"),
   `sim/comparator-regeneration/testbench/tb.json` and
   `tb_regeneration.spice`, `signoff/make_item5_envelope.py`,
   `sim/characterize.sh`.
@@ -190,29 +204,133 @@ Established from committed evidence, with its limits:
   reset can complete in some time ≤ 20 ns at the 33 MHz bench, but it was
   not designed as a reset measurement.
 
-**Not established — validation required before ratification**:
+**Validation status (revised 2026-11-21, issue #452 — items 1–4 measured;
+each cites its committed record and that record's sha256)**:
 
-1. **Reset time is unmeasured.** No committed record measures how long the
-   latch, isolation and SR-latch nodes take to reach their reset state, nor
-   at which corner (expected slowest at `ss`, 125 °C, 2.97 V is a
-   hypothesis, not a result). The 31.25 ns reset phase at 16 MHz is longer
-   than the 20 ns the existing bench already survived, but "longer than a
-   passing bench" is not a measurement. The validation is: run the proposed
-   periodic stimulus at all 45 corners on the schematic and on the
-   post-layout extracted DUT and show every cycle decides correctly,
-   including the first post-warm-up cycle and including at the worst corners
-   found, with a reset-completion margin recorded.
-2. **Steady-state feasibility of ≤ 1 mW / ≤ 500 µW at 16 MHz is unmeasured.**
-   No dynamic-power figure exists. The `e_dec_fj` hint above is not
-   evidence (see Context), and the post-layout run is expected to differ
-   (the extracted record shows +58 % on that same hint).
-3. **Settledness and window length** (8-cycle warm-up, 16-cycle window, 1 %
-   half-window agreement) are proposed, not yet shown adequate; the
-   validation run must show them adequate or the numbers change in a revised
-   record.
-4. **Output load, overdrive and clock-charge boundary** are judgment
-   choices; the sensitivities listed above must be run so reviewers can see
-   how much the scored figure depends on them.
+The validation bench is `sim/comparator-avg-power/` (issue #356; fleet path
+issues #372/#373/#374, citable re-mint #398). Its two 45-corner records are:
+
+- schematic: `sim/comparator-avg-power/records/20261115-075832478887-79abbcc`
+  (sha256 `b33962e622ddc9df37679e8baa7f8cfbdcebbdd1ec92a6cc052042a5bab10ced`)
+- post-layout extracted: `sim/comparator-avg-power/records/20261116-203811672880-81544ac`
+  (sha256 `cdc0590763c8a56017d6868eebbdd72a2062fdec085eca41c7420317e71e7d38`)
+
+Both cover all 45 points (tt/ff/ss/fs/sf × −40/27/125 °C × 2.97/3.30/3.63 V)
+and read `citable: true`, `reference: true` (the extracted one under DR-0008's
+staged-source provenance class). UNSCORED: both are evidence for the
+ratification reviewers, not verdicts.
+
+1. **Every cycle decides correctly at every corner: MEASURED, both
+   bindings.** `dec_cycles_correct` = 16/16 at all 45 points on both records,
+   including the first post-warm-up cycle, on the alternating ±10 mV
+   stimulus about each point's own trip point (the extracted record carries
+   the per-corner probed `dut_vos` referral). The hypothesised slow corner
+   `ss`/125 °C/2.97 V completed cleanly on both bindings (schematic
+   `p_avg_uw` 124.908, extracted 143.760) — and the grid refuted the
+   hypothesis that it is the *power* worst corner: the maximum sits at
+   `ff_125c_3.63v` on both bindings. **The reset-completion margin itself is
+   measured only at the local bring-up point** (`reset_margin_ns` = 30.48 ns
+   of the 31.25 ns reset phase at `tt_27c_3.30v`, record
+   `20261114-032046866512-d02a882`): the fleet request schema has no field
+   for a control-block command between the run and the measurements, which is
+   what the threshold's interactive `let` needs — the gap is
+   [2AMLogic/klayout-tools#6080](https://github.com/2AMLogic/klayout-tools/issues/6080),
+   and shipping the `t_rst` card without its `let` is the
+   [2AMLogic/klayout-tools#5651](https://github.com/2AMLogic/klayout-tools/issues/5651)
+   dry-run-passes-then-every-corner-errors failure shape, so the pair is
+   omitted together. The checked backstop `dec_cycles_correct` = 16 — 16
+   alternating decisions cannot happen unless the latch reset between them —
+   is what the 45-corner records actually establish. **Open:** a direct
+   fleet-path reset-margin number, pending klayout-tools#6080.
+2. **Dynamic-power figure: MEASURED, both bindings.** Worst `P_avg` over the
+   45 corners: **174.487 µW @ `ff_125c_3.63v`** (schematic; `e_dec_fj`
+   10 905 fJ/decision) and **207.376 µW @ `ff_125c_3.63v`** (extracted;
+   12 961 fJ/decision), the extracted figure 19 % higher (interconnect
+   parasitics — an inference stated by the record, not a cross-measured
+   delta). Both are figures for the reviewers, not compliance claims: this
+   record is `proposed`, and neither the ≤ 1 mW target nor the ≤ 500 µW
+   stretch is scored here. Static power from `i_static_ua` stays partial
+   evidence and is not summed with `P_avg`.
+3. **Settledness / window adequacy: MEASURED, both bindings.** Worst
+   `q_half_mismatch_pct` over the grid: **0.00440 % @ `fs_125c_3.30v`**
+   (schematic) and **0.00231 % @ `fs_27c_2.97v`** (extracted) — about 230× /
+   430× inside the 1 % criterion at every point, so the proposed 8-cycle
+   warm-up and 16-cycle window held; no lengthening and re-record was
+   needed. **Open:** none.
+4. **Output load, overdrive and clock-pin-charge sensitivities:
+   MEASURED.** Three parts, all as unscored SENSITIVITY-ONLY records under
+   `sim/comparator-avg-power/records/` (issue #452's closing increment; every
+   record carries its override set and its 3-point corner subset —
+   `tt_27c_3.30v`, `ff_125c_3.63v`, `ss_125c_2.97v`: the nominal point, the
+   nominal campaign's measured power maximum, and this record's hypothesised
+   slow corner — in its header and Reproduce line, and is stamped so it can
+   never be read as the nominal condition or a scored row):
+   - **Load (0 fF and 100 fF against the chosen 20 fF).** Schematic
+     `20261121-032749529701-fd2a190` (0 fF, sha256
+     `46779f53a919092ad213507db086d2ca96c3a89e1bcb7074c0d708e71430d033`) and
+     `20261121-033511010875-fd2a190` (100 fF, sha256
+     `6633bfbe72a8004f215d7fc6e13b094e7566bddd50e9ce12a6762e5c18e521af`);
+     extracted `20261121-034429183380-fd2a190` (0 fF, sha256
+     `9d35ff9942eb071fd05d9ec7232be9c923dc7e24836383da5210e56f894d0955`) and
+     `20261121-034303477762-fd2a190` (100 fF, sha256
+     `60f48af91b04ad2558e2fa643611b09598f8180a423d4766eb52f6ecaaaa809a`).
+     Removing the loads moves `p_avg_uw` by −3.0 … −4.6 µW (schematic) and
+     −3.0 … −4.5 µW (extracted; 202.882 µW worst sampled at 0 fF, extracted); 100 fF moves it by +11.7 … +17.9 µW and
+     +11.6 … +17.7 µW — ≈ 0.22 µW/fF on both bindings, so the chosen 20 fF
+     sits on a gentle slope: even the 5× load leaves the worst sampled point
+     at 192.350 µW / 225.079 µW, inside the 500 µW stretch. **No revision to
+     the 20 fF choice is proposed.**
+   - **Overdrive (1 mV and 50 mV against the chosen 10 mV).** Schematic
+     `20261121-033708169651-fd2a190` (1 mV, sha256
+     `d05280f12432407d731a0e60ca9c49bcd737558ea431be2c8c1837dd19e9233d`) and
+     `20261121-033802179758-fd2a190` (50 mV, sha256
+     `37d87a4b1740d9b9b8d922af2b8d0aa2a942d08e7c2a73a6f4f218df6ac2cefc`);
+     extracted `20261121-034624876214-fd2a190` (1 mV, sha256
+     `4436669b85d711d052d7afcba37940938d60964068365e3e9add05647d0661f5`) and
+     `20261121-034303118261-fd2a190` (50 mV, sha256
+     `ec1161acf7ce111291cdf6232d5ca7372fc72c933dff773da1fed545af3b432b`).
+     `p_avg_uw` RISES as the overdrive shrinks (1 mV: +3.7 … +9.8 µW
+     schematic, +6.1 … +15.7 µW extracted — slower regeneration spends longer
+     at the static bias) and falls as it grows (50 mV: −5.2 … −1.0 µW and
+     −8.5 … −2.6 µW), at every sampled corner on both bindings. The chosen
+     10 mV reference stimulus therefore understates power relative to 1 mV
+     (by up to 15.7 µW extracted) and overstates it relative to 50 mV; the
+     regeneration-dwell mechanism is a hypothesis, and 10 mV is retained on
+     its stated engineering basis. All 16 decisions were correct at 1 mV on both bindings (the
+     extracted leg overdrive referred to each corner's own probed trip
+     point). **No revision to the 10 mV choice is proposed.**
+   - **Clock rate (32 MHz, informational per "Alternatives considered").**
+     Schematic `20261121-034107310717-fd2a190` (sha256
+     `608e87c18b3ca3d23d6860c8bb1030a9f039f93e6f7b2f782397ce8252af453b`);
+     extracted `20261121-034523379992-fd2a190` (sha256
+     `afbaf1af850bf35f90c7c837cf284ca5a4a04d81dadac70e3e63b32d7aa519f2`).
+     Doubling the rate moves the figure by +36.2 … +65.4 µW (schematic,
+     +37.5 % at the binding corner) and +59.5 … +104.6 µW (extracted, +50.4 %
+     at the binding corner): worst sampled 239.876 µW / 311.937 µW — inside
+     the 1 mW target but 62 % of the 500 µW stretch on the extracted
+     binding. This supports keeping the ratified 16 MHz as the scored rate
+     (the "Alternatives" reasoning stands); it is not a scored condition and
+     moves no bound.
+   Every one of the 10 records: `dec_cycles_correct` = 16/16 at all 3 points,
+   worst `q_half_mismatch_pct` 0.00472 % (≈ 212× inside the 1 % criterion),
+   and the highest-power corner **among the sampled points** is
+   `ff_125c_3.63v` in every condition on both bindings — the same corner the
+   45-point nominal campaigns identify as the grid maximum, so no condition
+   moved the binding corner and no full-grid re-run was triggered.
+   - **Signed clock-pin charge: computed from the committed records** — see
+     `sim/comparator-avg-power/clock-charge-boundary.md` (issue #452). It is
+     an informational pin diagnostic only: the signed net charge of a
+     capacitive clock load cancels over whole cycles, so it is **not** a
+     measure of clock-driver supply cost and no bound on that cost is
+     claimed. Adding it to the row's charge integral moves the figure by at
+     most +0.1254 µW (schematic, `sf_27c_3.63v`) / +0.0640 µW (extracted,
+     `fs_125c_3.63v`); at the binding corner (`ff_125c_3.63v`) by +0.028 /
+     +0.045 µW. The same boundary is visible in the sensitivity records
+     (100 fF and 32 MHz): the largest fold-in over the sampled points is
+     +0.039 µW (schematic) / +0.054 µW (extracted) at 16 MHz conditions and
+     +0.056 µW / +0.084 µW at 32 MHz. The binding corner does not change
+     under any of them. **Open:** the clock-driver supply cost (needs a
+     specified driver or the `-∫ v(clk)·i(vclk) dt` port integral).
 
 These items validate the *condition*; they are not a compliance claim. A
 ratified condition with a measured miss is a miss, and no bound moves to
@@ -298,4 +416,10 @@ fully scored".
 PR approval is not ratification. Pending, declined and missing-key outcomes
 all leave this record `proposed` and the README row unchanged. Before the
 ceremony the reviewers should be given: a live re-read of the consumer's
-rate, and the validation list under "Feasibility status".
+rate, and the validation status under "Feasibility status" — which since
+issue #452 cites, per item, the committed records and their sha256 that
+establish it (items 1–3 measured on the nominal 45-corner grid on both bindings,
+except that the direct reset margin of 30.484 ns is a single schematic
+TT/27 °C/3.30 V measurement; item 4's signed clock-pin charge is an
+informational diagnostic, its clock-driver cost and sensitivity sweep records
+open until they land).

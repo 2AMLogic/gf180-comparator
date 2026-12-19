@@ -89,16 +89,8 @@ run on this exact deck (netlist sha256) is not re-submitted.
 from __future__ import annotations
 
 import argparse
-import concurrent.futures
-import hashlib
 import json
-import os
-import random
-import re
-import subprocess
 import sys
-import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -107,196 +99,35 @@ sys.path.insert(0, str(HERE))
 
 import pex_measure as pm  # noqa: E402
 from harness import corners as hc  # noqa: E402
+from pex_netlist import (  # noqa: E402
+    VSUBS_TIE_OHM, drop_cc, drop_cg, drop_r, net_summary, parse, retained_ff,
+    retained_r_ohm, scale_cg, scale_cg_r, schematic_device_geometry,
+    tie_vsubs, validate_fraction, validate_positive_fraction,
+)
+from pex_stage import (  # noqa: E402
+    CITED_MEASURE, CORNER_IDS, EXTRACTED_DUT, PROCESSES, SCHEMATIC_DUT, TEMP_C, VDD_V,
+    budget_ladder_deck, budget_ladder_request, budget_points, budget_probe_request,
+    cell_ok, check_bench, common_source_sha256, corner_cell, count_requests, file_sha,
+    load_extracted, pid, probe_deck, run_stage, sha, stage_controls,
+    stage_values, unresolved_rungs, verify_stage, write_stage_analysis,
+)
+
+# Compatibility imports for callers of the original attribution module.
+from pex_netlist import (  # noqa: E402, F401
+    _CG_RE, _LEG_RE, scale_r, si,
+)
+from pex_stage import (  # noqa: E402, F401
+    CITED_REPORT, TB_JSON_CONSUMED_SHA256, append_only_conflict, budget_manifest_diff,
+    cited_vos, is_provenance_source_key, resume_exempt_source_keys,
+    tb_consumed_sha256, trip_from_probe as _trip_from_probe,
+)
 
 ISSUE = 229
-EXTRACTED_DUT = HERE / "artifacts" / "preamp-noise" / "comparator.dut-layout.cir"
-CITED_REPORT = HERE / "comparator.pex.json"
-CITED_MEASURE = HERE / "artifacts" / "measure"
-SCHEMATIC_DUT = REPO / "design" / "comparator.spice"
 
 #: The #229 attribution artifact whose net selection the budget and combo
 #: studies reuse; hashed into both stage manifests.
 ATTRIBUTION_JSON_229 = (HERE / "artifacts" / "parasitic-attribution"
                         / "20261010-120720-230574b" / "attribution.json")
-
-#: The two worst failing corners named by issue #229. Both are 125 C / 2.97 V,
-#: so one probe request (process tt + ss) covers both.
-TEMP_C = 125.0
-VDD_V = 2.97
-PROCESSES = ("tt", "ss")
-CORNER_IDS = {p: pm.corner_id(p, TEMP_C, VDD_V) for p in PROCESSES}
-
-#: Control acceptance: the control must reproduce the cited value to the
-#: report's own printed precision (6 significant digits of seconds, i.e.
-#: ~1e-5 ns at 1-2 ns). 1e-4 ns is 10x that; anything larger invalidates
-#: the study.
-CONTROL_TOL_NS = 1e-4
-
-#: Schematic device-geometry convention (design/comparator.spice, nf=1).
-SCH_DIFF_LEN_UM = 0.18
-
-#: The tb.json fields `pex_measure.py`'s re-expression consumes (`options`,
-#: `analyses`, `offset_probe.analyses`), hashed as canonical JSON, at the
-#: cited commit (9e58676, issue #81). `pex_measure.PINNED_SHA256` pins the
-#: whole tb.json file, which #181/#141 have since changed in claim/description
-#: text and an added `td_od1_over_tau` row only -- none of which reaches a deck
-#: or a request. This study pins exactly what reaches them instead; the two
-#: SPICE fragments are still checked against pex_measure's own pins, and the
-#: control's decks are checked byte-for-byte against the cited reports.
-TB_JSON_CONSUMED_SHA256 = "462b79b389613fbc06de8037311ed54b0820a60f48778e1a1322c48c94a13f74"
-
-#: A launch the fleet refuses for capacity (its shared instance cap, which
-#: other sweeps also draw on, or a Spot shortage) ran nothing; it is retried
-#: after a randomized wait for up to CAPACITY_WAIT_S. Any other failure is
-#: recorded, never retried and never replaced by a local run.
-CAPACITY_REFUSALS = ("BATCH_MAX_CONCURRENT_INSTANCES", "InsufficientInstanceCapacity",
-                     "capacity-not-available")
-CAPACITY_RETRY_S = 60
-CAPACITY_WAIT_S = 4 * 3600
-
-#: `vsubs-tied`: the tie resistance replacing the extraction's 1e12 ohm.
-VSUBS_TIE_OHM = "1e-3"
-
-# --------------------------------------------------------------------------- #
-# Netlist parsing
-# --------------------------------------------------------------------------- #
-
-_LEG_RE = re.compile(r"^R(?P<net>\S+)_t(?P<k>\d+) (?P=net)__t(?P=k) (?P=net) (?P<val>\S+)$")
-_CG_RE = re.compile(r"^C(?P<net>\S+) (?P=net) vsubs (?P<val>\S+)$")
-_CC_RE = re.compile(r"^Ccc_(?P<a>\S+?)_(?P<b>\S+) (?P=a) (?P=b) (?P<val>\S+)$")
-_TIE_RE = re.compile(r"^Rvsubs_dctie vsubs 0 (?P<val>\S+)$")
-_MOS_RE = re.compile(r"^M\S+ ")
-_SI = {"T": 1e12, "G": 1e9, "MEG": 1e6, "K": 1e3, "M": 1e-3, "U": 1e-6,
-       "N": 1e-9, "P": 1e-12, "F": 1e-15}
-
-
-def si(text: str) -> float:
-    m = re.fullmatch(r"([-+0-9.eE]+?)(MEG|[TGKMUNPF])?", text.strip(), re.IGNORECASE)
-    if not m:
-        raise ValueError(f"not a SPICE number: {text!r}")
-    return float(m.group(1)) * (_SI[m.group(2).upper()] if m.group(2) else 1.0)
-
-
-def parse(text: str) -> dict:
-    """The parasitic cards of an extracted netlist, by shape. Raises on a
-    netlist with no parasitic cards (nothing to attribute)."""
-    legs: dict[str, list[tuple[int, float]]] = {}
-    cg: dict[str, float] = {}
-    cc: list[tuple[str, str, float]] = []
-    tie = None
-    for line in text.splitlines():
-        if m := _LEG_RE.match(line):
-            legs.setdefault(m["net"], []).append((int(m["k"]), si(m["val"])))
-        elif m := _CC_RE.match(line):
-            cc.append((m["a"], m["b"], si(m["val"])))
-        elif m := _CG_RE.match(line):
-            cg[m["net"]] = si(m["val"])
-        elif m := _TIE_RE.match(line):
-            tie = si(m["val"])
-    if not legs or not cg:
-        raise ValueError("no star-model parasitic cards found")
-    nets = sorted(set(legs) | set(cg))
-    return {"nets": nets, "legs": legs, "cg": cg, "cc": cc, "vsubs_tie_ohm": tie}
-
-
-def net_summary(p: dict) -> dict[str, dict]:
-    """Per-net totals: leg count, sum and parallel-equivalent of the star
-    legs, ground C, and the coupling C touching the net."""
-    out = {}
-    for n in p["nets"]:
-        legs = [v for _, v in p["legs"].get(n, [])]
-        cc = sum(v for a, b, v in p["cc"] if n in (a, b))
-        out[n] = {
-            "legs": len(legs),
-            "r_sum_ohm": sum(legs),
-            "r_max_leg_ohm": max(legs) if legs else 0.0,
-            "c_ground_ff": p["cg"].get(n, 0.0) * 1e15,
-            "c_coupling_ff": cc * 1e15,
-        }
-    return out
-
-
-# --------------------------------------------------------------------------- #
-# Netlist edits (each one a pure text transform of the cited netlist)
-# --------------------------------------------------------------------------- #
-
-def _join_continuations(text: str) -> list[str]:
-    out: list[str] = []
-    for line in text.splitlines():
-        if line.startswith("+") and out:
-            out[-1] = out[-1] + " " + line[1:].strip()
-        else:
-            out.append(line)
-    return out
-
-
-def drop_r(text: str, nets: set[str]) -> str:
-    """Remove the series R of `nets`: drop each leg card and merge the leg's
-    terminal node `<net>__t<k>` into the hub `<net>` everywhere else."""
-    term = re.compile(r"^(?P<net>.+)__t\d+$")
-    out = []
-    for line in text.splitlines():
-        m = _LEG_RE.match(line)
-        if m and m["net"] in nets:
-            continue
-        if line.startswith(("*", ".")) or not line.strip():
-            out.append(line)
-            continue
-        toks = line.split(" ")
-        for i, tok in enumerate(toks):
-            t = term.match(tok)
-            if t and t["net"] in nets:
-                toks[i] = t["net"]
-        out.append(" ".join(toks))
-    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
-
-
-def drop_cg(text: str, nets: set[str]) -> str:
-    keep = []
-    for line in text.splitlines():
-        m = _CG_RE.match(line)
-        if m and m["net"] in nets:
-            continue
-        keep.append(line)
-    return "\n".join(keep) + ("\n" if text.endswith("\n") else "")
-
-
-def drop_cc(text: str) -> str:
-    keep = [l for l in text.splitlines() if not _CC_RE.match(l)]
-    return "\n".join(keep) + ("\n" if text.endswith("\n") else "")
-
-
-def tie_vsubs(text: str) -> str:
-    out, n = [], 0
-    for line in text.splitlines():
-        if _TIE_RE.match(line):
-            line = f"Rvsubs_dctie vsubs 0 {VSUBS_TIE_OHM}"
-            n += 1
-        out.append(line)
-    if n != 1:
-        raise ValueError(f"expected exactly one vsubs tie card, found {n}")
-    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
-
-
-def schematic_device_geometry(text: str) -> str:
-    """Rewrite every MOSFET card's junction geometry to the schematic's
-    convention (nf=1). Only AS/AD/PS/PD are replaced; NRS/NRD/SA/SB/SD are
-    appended, as the schematic passes them."""
-    out, n = [], 0
-    d = SCH_DIFF_LEN_UM
-    for line in _join_continuations(text):
-        if _MOS_RE.match(line):
-            w_um = si(re.search(r"\bW=(\S+)", line).group(1)) * 1e6
-            line = re.sub(r"\s(AS|AD|PS|PD)=\S+", "", line)
-            line += (f" AS={w_um * d:.6g}P AD={w_um * d:.6g}P"
-                     f" PS={2 * (w_um + d):.6g}U PD={2 * (w_um + d):.6g}U"
-                     f" NRS={d / w_um:.6g} NRD={d / w_um:.6g} SA=0 SB=0 SD=0")
-            n += 1
-        out.append(line)
-    if n == 0:
-        raise ValueError("no MOSFET cards to rewrite")
-    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
-
 
 # --------------------------------------------------------------------------- #
 # Variant plan
@@ -344,176 +175,29 @@ def variants(text: str) -> list[dict]:
     return v
 
 
-def load_extracted() -> str:
-    text = EXTRACTED_DUT.read_text()
-    want = json.loads((CITED_MEASURE / "extracted" / "summary.json").read_text())["dut_netlist_sha256"]
-    got = hashlib.sha256(text.encode()).hexdigest()
-    if got != want:
-        sys.exit(f"{EXTRACTED_DUT.relative_to(REPO)} sha256 {got} is not the cited extracted "
-                 f"leg's dut_netlist_sha256 {want}")
-    return text
-
-
-def cited_vos(side: str) -> dict[tuple[str, float, float], float]:
-    """The cited probe's trip point at every PVT point (pex_measure's rule)."""
-    probe = json.loads((CITED_MEASURE / side / "probe.report.json").read_text())
-    out = {}
-    for c in probe["corners"]:
-        t = pm._values(c).get("t_flip")
-        if t is not None:
-            out[pm._point_key(c)] = -pm.PROBE_VSPAN + 2 * pm.PROBE_VSPAN * t / pm.PROBE_TRAMP
-    return out
-
-
-def cited_rows() -> dict[tuple[str, str], dict]:
-    rep = json.loads(CITED_REPORT.read_text())
-    return {(r["corner_id"], r["spec_row"]): r for r in rep["delta"]
-            if r["corner_id"] in CORNER_IDS.values()}
-
-
-# --------------------------------------------------------------------------- #
-# Decks and requests
-# --------------------------------------------------------------------------- #
-
-def probe_deck(dut: str) -> str:
-    return pm._flatten(dut, pm._probe_body(), [])
-
-
 def ladder_deck(dut: str, side: str, process: str, centre: str, vos_here: float | None) -> str:
     """The cited ladder deck shape. Points this study does not run keep the
     cited trip points (extracted) or 0 V (schematic, the cited convention);
     the studied point carries this variant's own centring."""
-    keys = [(t, v) for t in pm.TEMPERATURES_C for v in pm.SUPPLIES_V]
-    if side == "extracted":
-        base = cited_vos("extracted")
-        table = {k: base[(process, *k)] for k in keys}
-    else:
-        table = {k: 0.0 for k in keys}
-    if centre == "zero":
-        table[(TEMP_C, VDD_V)] = 0.0
-    else:
-        if vos_here is None:
-            raise ValueError("probed centring needs a probed trip point")
-        table[(TEMP_C, VDD_V)] = vos_here
-    return pm._flatten(dut, pm._main_body(), [pm._vos_source(table)])
-
-
-def _narrow(req: dict) -> dict:
-    req["corners"]["temperature_c"] = [TEMP_C]
-    req["corners"]["supply_v"] = {k: [VDD_V] for k in req["corners"]["supply_v"]}
-    return req
+    return budget_ladder_deck(dut, side, process, centre, {(TEMP_C, VDD_V): vos_here})
 
 
 def probe_request(processes) -> dict:
-    return _narrow(pm._request("probe.spice", list(processes), pm.PROBE_MEAS,
-                               "100n 80u 0 100n", pm.TIMEOUT_PROBE_S, ["vsup"]))
+    return budget_probe_request("probe", processes, TEMP_C, VDD_V)
 
 
 def ladder_request(process: str) -> dict:
-    return _narrow(pm._request(f"ladder-{process}.spice", [process], pm.MAIN_MEAS, "5p 60n",
-                               pm.TIMEOUT_MAIN_S, ["vsup", "vsupa"]))
+    return budget_ladder_request(f"ladder-{process}", (process, TEMP_C, VDD_V))
 
 
-def sha(text: str) -> str:
-    return hashlib.sha256(text.encode()).hexdigest()
+def _probe_tag_229(_t, _v) -> str:
+    """#229 runs one probe at its single fixed (TEMP_C, VDD_V): `probe`."""
+    return "probe"
 
 
-def tb_consumed_sha256(tb: dict) -> str:
-    return sha(json.dumps({"options": tb["options"], "analyses": tb["analyses"],
-                           "offset_probe_analyses": tb["offset_probe"]["analyses"]},
-                          sort_keys=True))
-
-
-def check_bench() -> None:
-    """The bench this study re-expresses is the cited one (see
-    TB_JSON_CONSUMED_SHA256)."""
-    for path in (pm.TB_MAIN, pm.TB_PROBE):
-        if pm._sha256(path) != pm.PINNED_SHA256[path]:
-            sys.exit(f"{os.path.relpath(path, REPO)} is not the bench the cited report used")
-    got = tb_consumed_sha256(json.loads(Path(pm.TB_JSON).read_text()))
-    if got != TB_JSON_CONSUMED_SHA256:
-        sys.exit(f"tb.json's consumed fields hash {got}, not the cited {TB_JSON_CONSUMED_SHA256}")
-    pm._check_meas_against_manifest()
-
-
-# --------------------------------------------------------------------------- #
-# Running
-# --------------------------------------------------------------------------- #
-
-def _report_ok(path: Path, deck_sha: str) -> dict | None:
-    if not path.exists():
-        return None
-    try:
-        rep = json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-    if not rep.get("corners") or (rep.get("environment") or {}).get("netlist_sha256") != deck_sha:
-        return None
-    return rep
-
-
-def submit(vdir: Path, tag: str, deck: str, request: dict, backend: str) -> dict:
-    """Write the deck + request, run `klt sim`, keep the report. Never exits:
-    a failure is returned and recorded."""
-    deck_path = vdir / request["netlist"]
-    deck_path.write_text(deck)
-    req_path = vdir / f"{tag}.request.json"
-    req_path.write_text(json.dumps(request, indent=2) + "\n")
-    rep_path = vdir / f"{tag}.report.json"
-    done = _report_ok(rep_path, sha(deck))
-    if done is not None:
-        return {"tag": tag, "ok": True, "report": done, "resumed": True}
-    deadline = time.monotonic() + CAPACITY_WAIT_S
-    attempts = 0
-    while True:
-        attempts += 1
-        proc = subprocess.run([*pm._klt(), "sim", req_path.name, "--backend", backend,
-                               "--format", "json"], capture_output=True, text=True, cwd=vdir)
-        try:
-            ok = proc.returncode in (0, 4) and bool(json.loads(proc.stdout).get("corners"))
-        except ValueError:
-            ok = False
-        refused = not ok and any(s in proc.stdout + proc.stderr for s in CAPACITY_REFUSALS)
-        if ok or not refused or time.monotonic() > deadline:
-            break
-        # The fleet's shared instance cap (other sweeps share it) refused the
-        # launch before anything ran: wait and resubmit the same request.
-        time.sleep(CAPACITY_RETRY_S + random.uniform(0, CAPACITY_RETRY_S))
-    rep_path.write_text(proc.stdout)
-    if not ok:
-        (vdir / f"{tag}.stderr.txt").write_text(proc.stdout[-4000:] + proc.stderr[-8000:])
-        return {"tag": tag, "ok": False, "rc": proc.returncode, "attempts": attempts,
-                "stderr": (proc.stdout + proc.stderr)[-2000:]}
-    stale = vdir / f"{tag}.stderr.txt"
-    if stale.exists():
-        stale.unlink()
-    rep = json.loads(proc.stdout)
-    return {"tag": tag, "ok": True, "report": rep, "resumed": False, "attempts": attempts}
-
-
-def run_variant(v: dict, outdir: Path, backend: str, processes) -> dict:
-    vdir = outdir / v["id"]
-    vdir.mkdir(parents=True, exist_ok=True)
-    log = {"id": v["id"], "jobs": {}}
-    vos: dict[str, float | None] = {p: None for p in processes}
-    if v["centre"] == "probed":
-        r = submit(vdir, "probe", probe_deck(v["dut"]), probe_request(processes), backend)
-        log["jobs"]["probe"] = {k: r[k] for k in ("ok", "rc", "stderr", "attempts") if k in r}
-        if not r["ok"]:
-            return log
-        for c in r["report"]["corners"]:
-            t = pm._values(c).get("t_flip")
-            vos[c["process"]] = (None if t is None else
-                                 -pm.PROBE_VSPAN + 2 * pm.PROBE_VSPAN * t / pm.PROBE_TRAMP)
-    for p in processes:
-        if v["centre"] == "probed" and vos[p] is None:
-            log["jobs"][f"ladder-{p}"] = {"ok": False, "stderr": "probe found no trip point"}
-            continue
-        deck = ladder_deck(v["dut"], v["side"], p, v["centre"], vos[p])
-        r = submit(vdir, f"ladder-{p}", deck, ladder_request(p), backend)
-        log["jobs"][f"ladder-{p}"] = {k: r[k] for k in ("ok", "rc", "stderr", "attempts")
-                                      if k in r}
-    return log
+def _ladder_tag_229(pt) -> str:
+    """#229 names a ladder by process alone: `ladder-tt`."""
+    return f"ladder-{pt[0]}"
 
 
 def cmd_run(args) -> int:
@@ -528,103 +212,46 @@ def cmd_run(args) -> int:
     if args.backend == "local" and (len(plan) != 1 or len(processes) != 1):
         sys.exit("--backend local is a single-variant, single-corner debug probe only "
                  "(--only <id> --corner <process>); the grid goes to the batch fleet")
-    outdir = Path(args.outdir).resolve()
-    outdir.mkdir(parents=True, exist_ok=True)
-    client = pm._klt_identity()
-    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        logs = list(pool.map(lambda v: run_variant(v, outdir, args.backend, processes), plan))
-    failed = [(l["id"], t) for l in logs for t, j in l["jobs"].items() if not j.get("ok")]
-    run_log = {
-        "issue": ISSUE, "backend": args.backend, "klt_sim_client": client,
-        "started_utc": started,
-        "finished_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "variants": [l["id"] for l in logs], "failed_jobs": failed,
-    }
     name = "run-log.json" if not args.only else f"run-log-{'-'.join(args.only)}.json"
-    (outdir / name).write_text(json.dumps(run_log, indent=2, sort_keys=True) + "\n")
-    print(f"{len(logs)} variants, {len(failed)} failed jobs -> {outdir}")
-    for vid, tag in failed:
-        print(f"  FAILED {vid}/{tag}")
-    return 1 if failed else 0
+    return run_stage(Path(args.outdir).resolve(), None, plan,
+                     [(p, TEMP_C, VDD_V) for p in processes], args.backend, args.jobs, ISSUE,
+                     probe_tag=_probe_tag_229, ladder_tag=_ladder_tag_229, log_name=name)
 
 
 # --------------------------------------------------------------------------- #
 # Analysis
 # --------------------------------------------------------------------------- #
 
-def _variant_values(vdir: Path, processes) -> dict[str, dict]:
-    out = {}
-    probe = None
-    if (vdir / "probe.report.json").exists():
-        probe = json.loads((vdir / "probe.report.json").read_text())
-    for p in processes:
-        path = vdir / f"ladder-{p}.report.json"
-        if not path.exists() or not path.read_text().strip():
-            continue
-        rep = json.loads(path.read_text())
-        (corner,) = [c for c in rep["corners"] if c["process"] == p]
-        d = pm._derive(pm._values(corner))
-        if probe:
-            (pc,) = [c for c in probe["corners"] if c["process"] == p]
-            t = pm._values(pc).get("t_flip")
-            d["dut_vos_v"] = None if t is None else (
-                -pm.PROBE_VSPAN + 2 * pm.PROBE_VSPAN * t / pm.PROBE_TRAMP)
-        d["job_ids"] = sorted({
-            (r.get("environment") or {}).get("remote", {}).get("job_id")
-            for r in ([rep, probe] if probe else [rep])} - {None})
-        d["ladder_netlist_sha256"] = rep["environment"]["netlist_sha256"]
-        out[p] = d
-    return out
-
-
 def analyze(outdir: Path) -> dict:
     text = load_extracted()
     plan = {v["id"]: v for v in variants(text)}
-    cited = cited_rows()
-    res: dict[str, dict] = {}
-    for vid in plan:
-        vdir = outdir / vid
-        if vdir.is_dir():
-            res[vid] = _variant_values(vdir, PROCESSES)
-    missing = [(vid, p) for vid in plan for p in PROCESSES if p not in res.get(vid, {})]
-
-    controls = {}
-    for p in PROCESSES:
-        cid = CORNER_IDS[p]
-        for vid, key in (("ctrl", "extracted_value"), ("sch", "schematic_value")):
-            want = cited[(cid, "td_od50_ns")][key]
-            got = (res.get(vid, {}).get(p) or {}).get("td_od50_ns")
-            controls[f"{vid}@{cid}"] = {
-                "cited_td_od50_ns": want, "rerun_td_od50_ns": got,
-                "abs_diff_ns": None if got is None else abs(got - want),
-                "reproduces": got is not None and abs(got - want) <= CONTROL_TOL_NS,
-            }
-        want_vos = cited[(cid, "dut_vos_v")]["extracted_value"]
-        got_vos = (res.get("ctrl", {}).get(p) or {}).get("dut_vos_v")
-        controls[f"ctrl@{cid}"]["cited_dut_vos_v"] = want_vos
-        controls[f"ctrl@{cid}"]["rerun_dut_vos_v"] = got_vos
+    points = budget_points("two")
+    # The stage report reader under #229's tags; `res` is keyed by point, as
+    # `stage_controls` reads it, and `missing` keeps #229's (variant, process).
+    res = {vid: stage_values(outdir / vid, points, _probe_tag_229, _ladder_tag_229)
+           for vid in plan if (outdir / vid).is_dir()}
+    missing = [(vid, pt[0]) for vid in plan for pt in points if pt not in res.get(vid, {})]
+    controls, valid = stage_controls(res, points)
     # Deck identity: the control's ladder decks must be the cited decks.
-    for p in PROCESSES:
-        cited_sha = json.loads((CITED_MEASURE / "extracted" / f"ladder-{p}.report.json")
+    for pt in points:
+        cited_sha = json.loads((CITED_MEASURE / "extracted" / f"ladder-{pt[0]}.report.json")
                                .read_text())["environment"]["netlist_sha256"]
-        got = (res.get("ctrl", {}).get(p) or {}).get("ladder_netlist_sha256")
-        controls[f"ctrl@{CORNER_IDS[p]}"]["deck_sha256_matches_cited"] = got == cited_sha
-    valid = all(c["reproduces"] for c in controls.values()) and all(
-        c.get("deck_sha256_matches_cited", True) for c in controls.values())
+        got = (res.get("ctrl", {}).get(pt) or {}).get("ladder_netlist_sha256")
+        controls[f"ctrl@{pid(pt)}"]["deck_sha256_matches_cited"] = got == cited_sha
+    valid = valid and all(c.get("deck_sha256_matches_cited", True) for c in controls.values())
 
     rows = []
     for vid, v in plan.items():
         row = {"id": vid, "group": v["group"], "removes": v["removes"], "corners": {}}
-        for p in PROCESSES:
-            r = res.get(vid, {}).get(p)
-            c = res.get("ctrl", {}).get(p)
-            s = res.get("sch", {}).get(p)
+        for pt in points:
+            r = res.get(vid, {}).get(pt)
+            c = res.get("ctrl", {}).get(pt)
+            s = res.get("sch", {}).get(pt)
             if not (r and c and s) or None in (r["td_od50_ns"], c["td_od50_ns"], s["td_od50_ns"]):
-                row["corners"][CORNER_IDS[p]] = None
+                row["corners"][pid(pt)] = None
                 continue
             gap = c["td_od50_ns"] - s["td_od50_ns"]
-            row["corners"][CORNER_IDS[p]] = {
+            row["corners"][pid(pt)] = {
                 "td_od50_ns": r["td_od50_ns"],
                 "td_od1_ns": r["td_od1_ns"], "td_od01_ns": r["td_od01_ns"],
                 "tau_ps": r["tau_ps"], "e_dec_fj": r["e_dec_fj"],
@@ -633,7 +260,8 @@ def analyze(outdir: Path) -> dict:
                 "delta_vs_ctrl_ns": r["td_od50_ns"] - c["td_od50_ns"],
                 "share_of_gap": (c["td_od50_ns"] - r["td_od50_ns"]) / gap,
                 "meets_1p5ns": r["td_od50_ns"] <= pm.SPEC_TD_OD50_NS_MAX,
-                "job_ids": r["job_ids"],
+                # #229 records the ladder's and the probe's fleet jobs together
+                "job_ids": sorted(set(r["job_ids"]) | set(r["probe_job_ids"])),
             }
         shares = [x["share_of_gap"] for x in row["corners"].values() if x]
         row["mean_share"] = sum(shares) / len(shares) if len(shares) == len(PROCESSES) else None
@@ -665,7 +293,7 @@ def analyze(outdir: Path) -> dict:
     }
 
 
-def table_md(a: dict) -> str:
+def table_md(a: dict, _man=None) -> str:
     cids = list(CORNER_IDS.values())
     lines = [
         f"| variant | removes | " + " | ".join(f"td_od50 {c} (ns) | share" for c in cids)
@@ -686,58 +314,25 @@ def table_md(a: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
-def cmd_analyze(args) -> int:
-    outdir = Path(args.outdir).resolve()
-    a = analyze(outdir)
-    (outdir / "attribution.json").write_text(json.dumps(a, indent=2, sort_keys=True) + "\n")
-    (outdir / "attribution-table.md").write_text(
-        "<!-- GENERATED by layout/pex/parasitic_attribution.py analyze -- do not edit -->\n"
-        + table_md(a))
-    print(f"study_valid={a['study_valid']} missing={len(a['missing'])}")
+def _print_controls(a: dict) -> None:
     for k, c in a["controls"].items():
         print(f"  control {k}: cited {c['cited_td_od50_ns']} rerun {c['rerun_td_od50_ns']} "
               f"reproduces={c['reproduces']}")
-    return 0 if a["study_valid"] and not a["missing"] else 1
+
+
+def cmd_analyze(args) -> int:
+    return write_stage_analysis(args.outdir, "attribution", analyze, table_md,
+                                has_manifest=False, on_summary=_print_controls)
 
 
 def cmd_verify(args) -> int:
-    """PDK-free: every committed request/report pair was produced from the
-    deck this script regenerates (sha256 of the netlist each report ran),
-    and attribution.json is what `analyze` derives from the reports."""
-    outdir = Path(args.outdir).resolve()
-    check_bench()
-    text = load_extracted()
-    errors = []
-    for v in variants(text):
-        vdir = outdir / v["id"]
-        if not vdir.is_dir():
-            errors.append(f"{v['id']}: no evidence directory")
-            continue
-        vals = _variant_values(vdir, PROCESSES)
-        if v["centre"] == "probed":
-            rep = json.loads((vdir / "probe.report.json").read_text())
-            if rep["environment"]["netlist_sha256"] != sha(probe_deck(v["dut"])):
-                errors.append(f"{v['id']}/probe: report ran a different deck")
-        for p in PROCESSES:
-            if p not in vals:
-                errors.append(f"{v['id']}/ladder-{p}: no report")
-                continue
-            deck = ladder_deck(v["dut"], v["side"], p, v["centre"], vals[p].get("dut_vos_v"))
-            if vals[p]["ladder_netlist_sha256"] != sha(deck):
-                errors.append(f"{v['id']}/ladder-{p}: report ran a different deck")
-            req = json.loads((vdir / f"ladder-{p}.request.json").read_text())
-            if req != ladder_request(p):
-                errors.append(f"{v['id']}/ladder-{p}: request differs from the generated one")
-    committed = outdir / "attribution.json"
-    if committed.exists():
-        if json.loads(committed.read_text()) != json.loads(json.dumps(analyze(outdir))):
-            errors.append("attribution.json is not what `analyze` derives from the reports")
-    else:
-        errors.append("attribution.json missing")
-    for e in errors:
-        print(f"FAIL {e}")
-    print(f"verify: {len(errors)} error(s)")
-    return 1 if errors else 0
+    """PDK-free: every committed request/report pair of every variant was
+    produced from the deck this script regenerates (sha256 of the netlist
+    each report ran) from the request generated here, and attribution.json
+    and attribution-table.md are what `analyze` derives from the reports."""
+    return verify_stage(args.outdir, "verify", "attribution", lambda _m, text: variants(text),
+                        None, analyze, table_md, points=budget_points("two"),
+                        probe_tag=_probe_tag_229, ladder_tag=_ladder_tag_229)
 
 
 def cmd_plan(args) -> int:
@@ -770,51 +365,8 @@ BUDGET_NETS = ("sn", "doutb", "qn", "dout")
 BUDGET_FRACTIONS = (0.75, 0.5, 0.25, 0.0)
 
 
-def validate_fraction(f) -> float:
-    """A retained-C factor must be a finite real number in [0, 1]. Anything
-    else (negative, >1, NaN, inf, bool, non-number) is refused: this study is
-    a bounded reduction sweep, never an increase and never an extrapolation."""
-    if isinstance(f, bool) or not isinstance(f, (int, float)):
-        raise ValueError(f"retained-C factor must be a real number, got {f!r}")
-    f = float(f)
-    if not (f == f) or f in (float("inf"), float("-inf")) or f < 0.0 or f > 1.0:
-        raise ValueError(f"retained-C factor must be finite and within [0, 1], got {f!r}")
-    return f
-
-
-def scale_cg(text: str, nets, factor) -> str:
-    """Multiply the ground-C card of each net in `nets` by `factor`; touch
-    nothing else. factor == 1.0 returns `text` unchanged (byte-identical);
-    factor == 0.0 drops the cards exactly like `drop_cg` (the #229 endpoint)."""
-    factor = validate_fraction(factor)
-    nets = set(nets)
-    if not nets:
-        raise ValueError("no nets to scale")
-    have = set(parse(text)["cg"])
-    unknown = sorted(nets - have)
-    if unknown:
-        raise ValueError(f"nets with no ground-C card: {unknown}")
-    if factor == 1.0:
-        return text
-    if factor == 0.0:
-        return drop_cg(text, nets)
-    out = []
-    for line in text.splitlines():
-        m = _CG_RE.match(line)
-        if m and m["net"] in nets:
-            line = f"C{m['net']} {m['net']} vsubs {si(m['val']) * factor:.9g}"
-        out.append(line)
-    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
-
-
 def fraction_id(f: float) -> str:
     return f"cgs-{round(validate_fraction(f) * 1000):04d}"
-
-
-def retained_ff(text: str, nets) -> dict[str, float]:
-    """Actual per-net ground C (fF) present in a variant netlist."""
-    cg = parse(text)["cg"]
-    return {n: cg.get(n, 0.0) * 1e15 for n in nets}
 
 
 def budget_variants(text: str, fractions, nets=BUDGET_NETS) -> list[dict]:
@@ -835,139 +387,6 @@ def budget_variants(text: str, fractions, nets=BUDGET_NETS) -> list[dict]:
               "fraction": None, "dut": SCHEMATIC_DUT.read_text(),
               "removes": "schematic leg as cited (ladder at 0 V)"})
     return v
-
-
-def failing_points() -> list[tuple[str, float, float]]:
-    """The cited report's td_od50_ns delta rows over 1.5 ns (expected: 7)."""
-    rep = json.loads(CITED_REPORT.read_text())
-    pts = [hc.parse_corner_id(r["corner_id"]) for r in rep["delta"]
-           if r["spec_row"] == "td_od50_ns" and r["extracted_value"] > pm.SPEC_TD_OD50_NS_MAX]
-    return sorted(pts)
-
-
-def budget_points(which: str) -> list[tuple[str, float, float]]:
-    if which == "two":
-        return [(p, TEMP_C, VDD_V) for p in PROCESSES]
-    if which == "seven":
-        pts = failing_points()
-        if len(pts) != 7:
-            raise ValueError(f"expected 7 failing delay corners in the cited report, found {len(pts)}")
-        return pts
-    raise ValueError(which)
-
-
-def pid(pt) -> str:
-    return pm.corner_id(*pt)
-
-
-def _narrow_to(req: dict, temp_c: float, vdd: float) -> dict:
-    req["corners"]["temperature_c"] = [temp_c]
-    req["corners"]["supply_v"] = {k: [vdd] for k in req["corners"]["supply_v"]}
-    return req
-
-
-def tv_groups(points) -> dict[tuple[float, float], list[str]]:
-    g: dict[tuple[float, float], list[str]] = {}
-    for p, t, v in points:
-        g.setdefault((t, v), []).append(p)
-    return g
-
-
-def tv_tag(t: float, v: float) -> str:
-    return f"{t:g}c_{v:.2f}v"
-
-
-def budget_probe_request(tag: str, processes, t: float, v: float) -> dict:
-    return _narrow_to(pm._request(f"{tag}.spice", list(processes), pm.PROBE_MEAS,
-                                  "100n 80u 0 100n", pm.TIMEOUT_PROBE_S, ["vsup"]), t, v)
-
-
-def budget_ladder_request(tag: str, pt) -> dict:
-    p, t, v = pt
-    return _narrow_to(pm._request(f"{tag}.spice", [p], pm.MAIN_MEAS, "5p 60n",
-                                  pm.TIMEOUT_MAIN_S, ["vsup", "vsupa"]), t, v)
-
-
-def budget_ladder_deck(dut: str, side: str, process: str, centre: str,
-                       vos_at: dict[tuple[float, float], float | None]) -> str:
-    """The cited ladder deck; the (T, V) points in `vos_at` carry this
-    variant's centring (probed trip point, or 0 V), every other point keeps
-    the cited value. For the two #229 points this is `ladder_deck` exactly."""
-    keys = [(t, v) for t in pm.TEMPERATURES_C for v in pm.SUPPLIES_V]
-    if side == "extracted":
-        base = cited_vos("extracted")
-        table = {k: base[(process, *k)] for k in keys}
-    else:
-        table = {k: 0.0 for k in keys}
-    for k, x in vos_at.items():
-        if centre == "zero":
-            table[k] = 0.0
-        else:
-            if x is None:
-                raise ValueError("probed centring needs a probed trip point")
-            table[k] = x
-    return pm._flatten(dut, pm._main_body(), [pm._vos_source(table)])
-
-
-def _trip_from_probe(rep: dict) -> dict[tuple[str, float, float], float | None]:
-    out = {}
-    for c in rep["corners"]:
-        t = pm._values(c).get("t_flip")
-        out[pm._point_key(c)] = (None if t is None else
-                                 -pm.PROBE_VSPAN + 2 * pm.PROBE_VSPAN * t / pm.PROBE_TRAMP)
-    return out
-
-
-def _probe_tag(t, v):
-    return f"probe-{tv_tag(t, v)}"
-
-
-def run_budget_variant(v: dict, outdir: Path, backend: str, points) -> dict:
-    vdir = outdir / v["id"]
-    vdir.mkdir(parents=True, exist_ok=True)
-    log = {"id": v["id"], "jobs": {}}
-    trips: dict[tuple[str, float, float], float | None] = {}
-    if v["centre"] == "probed":
-        for (t, vv), procs in tv_groups(points).items():
-            tag = _probe_tag(t, vv)
-            r = submit(vdir, tag, probe_deck(v["dut"]), budget_probe_request(tag, procs, t, vv),
-                       backend)
-            log["jobs"][tag] = {k: r[k] for k in ("ok", "rc", "stderr", "attempts") if k in r}
-            if r["ok"]:
-                trips.update(_trip_from_probe(r["report"]))
-        if any(not j.get("ok") for j in log["jobs"].values()):
-            return log
-    for pt in points:
-        tag = f"ladder-{pid(pt)}"
-        if v["centre"] == "probed" and trips.get(pt) is None:
-            log["jobs"][tag] = {"ok": False, "stderr": "probe found no trip point"}
-            continue
-        vos_at = {(t, vv): trips.get((p, t, vv)) for (p, t, vv) in points if p == pt[0]}
-        deck = budget_ladder_deck(v["dut"], v["side"], pt[0], v["centre"], vos_at)
-        r = submit(vdir, tag, deck, budget_ladder_request(tag, pt), backend)
-        log["jobs"][tag] = {k: r[k] for k in ("ok", "rc", "stderr", "attempts") if k in r}
-    return log
-
-
-def file_sha(path: Path) -> str:
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
-
-
-def common_source_sha256(text: str) -> dict:
-    """The six stage hashes every parasitic study records identically (#371).
-
-    One source of truth for the integrity gate `budget_manifest_diff` enforces:
-    each manifest builder spreads this and adds only its own study's extras,
-    so the key set a study gates on cannot silently diverge from the others.
-    """
-    return {
-        "extracted_dut": sha(text),
-        "schematic_dut": file_sha(SCHEMATIC_DUT),
-        "cited_report": file_sha(CITED_REPORT),
-        "tb_json_consumed_fields": TB_JSON_CONSUMED_SHA256,
-        "pex_measure_py": file_sha(HERE / "pex_measure.py"),
-        "parasitic_attribution_py": file_sha(Path(__file__).resolve()),
-    }
 
 
 def budget_manifest(text: str, plan: list[dict], points, nets) -> dict:
@@ -1013,84 +432,6 @@ def cmd_budget_run(args) -> int:
     return run_stage(outdir, man, plan, points, args.backend, args.jobs, BUDGET_ISSUE)
 
 
-def _module_key(path) -> str:
-    """'layout/pex/design_lever_study.py' -> 'design_lever_study_py'."""
-    return Path(path).name.replace(".", "_")
-
-
-def resume_exempt_source_keys(man: dict) -> set[str]:
-    """The `source_sha256` keys a resume may ignore: the orchestrating code.
-
-    The manifest's own `generated_by` module plus this harness (the module
-    that owns run_stage), so every caller's own-source drift is tolerated on
-    resume (#366) instead of the pre-#366 hardcoded `parasitic_attribution_py`
-    key, which was only right for the budget/combo callers. Deliberately
-    stricter than is_provenance_source_key: verification re-reads committed
-    evidence with a newer tree and must tolerate all code drift (#249), but a
-    resume appends new measurements into a stage that already holds earlier
-    ones, so pex_measure_py (the measure harness -- probe_deck lives in this
-    module, not there) and tb_json_consumed_fields stay gated. A manifest
-    with no usable generated_by fails closed to the harness key alone,
-    exactly the pre-#366 single-key rule -- never a blanket exemption.
-    """
-    keys = {_module_key(__file__)}
-    gen = man.get("generated_by")
-    tokens = gen.split() if isinstance(gen, str) else []
-    if tokens and tokens[0].endswith(".py"):
-        keys.add(_module_key(tokens[0]))
-    return keys
-
-
-def append_only_conflict(committed: dict, regenerated: dict) -> bool:
-    """True if `regenerated` is a different plan than `committed` (#366).
-
-    Pure so the resume comparison is PDK-free testable at all: run_stage
-    submits sim requests, so its guard cannot be exercised end-to-end
-    without a fleet run. Each manifest's own orchestrating-code hashes
-    (resume_exempt_source_keys) are popped before the compare; everything
-    else -- the variants, their dut_sha256 and probe_deck_sha256, the
-    points -- must be byte-identical.
-    """
-    a, b = json.loads(json.dumps(regenerated)), json.loads(json.dumps(committed))
-    for d in (a, b):
-        for k in resume_exempt_source_keys(d):
-            d["source_sha256"].pop(k, None)
-    return a != b
-
-
-def run_stage(outdir: Path, man: dict, plan: list[dict], points, backend: str, jobs: int,
-              issue: int) -> int:
-    """Write (or check, append-only) stage.json, submit every request of the
-    plan, write run-log.json."""
-    mpath = outdir / "stage.json"
-    if mpath.exists():
-        # append-only: a stage directory is never re-planned; resuming is fine
-        # only for the identical plan (ignoring the orchestrating code's own
-        # hashes, per resume_exempt_source_keys).
-        old = json.loads(mpath.read_text())
-        if append_only_conflict(old, man):
-            sys.exit(f"{mpath} exists with a different plan; stage directories are append-only")
-    else:
-        mpath.write_text(json.dumps(man, indent=2, sort_keys=True) + "\n")
-    client = pm._klt_identity()
-    started = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
-        logs = list(pool.map(lambda x: run_budget_variant(x, outdir, backend, points), plan))
-    failed = [(l["id"], t) for l in logs for t, j in l["jobs"].items() if not j.get("ok")]
-    (outdir / "run-log.json").write_text(json.dumps({
-        "issue": issue, "backend": backend, "klt_sim_client": client,
-        "started_utc": started,
-        "finished_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "variants": [l["id"] for l in logs], "failed_jobs": failed,
-        "job_errors": {f"{l['id']}/{t}": j.get("stderr") for l in logs
-                       for t, j in l["jobs"].items() if not j.get("ok")},
-    }, indent=2, sort_keys=True) + "\n")
-    print(f"{len(logs)} variants, {len(failed)} failed jobs -> {outdir}")
-    for vid, tag in failed:
-        print(f"  FAILED {vid}/{tag}")
-    return 1 if failed else 0
-
-
 def cmd_budget_plan(args) -> int:
     text = load_extracted()
     nets, fractions = _budget_args(args)
@@ -1102,113 +443,9 @@ def cmd_budget_plan(args) -> int:
     return 0
 
 
-def _budget_values(vdir: Path, points) -> dict:
-    out = {}
-    probes = {}
-    probe_jobs: set[str] = set()
-    for f in sorted(vdir.glob("probe-*.report.json")):
-        if f.read_text().strip():
-            prep = json.loads(f.read_text())
-            probes.update(_trip_from_probe(prep))
-            probe_jobs.add(((prep.get("environment") or {}).get("remote") or {}).get("job_id"))
-    for pt in points:
-        path = vdir / f"ladder-{pid(pt)}.report.json"
-        if not path.exists() or not path.read_text().strip():
-            continue
-        rep = json.loads(path.read_text())
-        (corner,) = [c for c in rep["corners"] if c["process"] == pt[0]]
-        d = pm._derive(pm._values(corner))
-        d["dut_vos_v"] = probes.get(pt)
-        d["job_ids"] = sorted({(rep.get("environment") or {}).get("remote", {}).get("job_id")}
-                              - {None})
-        d["probe_job_ids"] = sorted(probe_jobs - {None})
-        d["ladder_netlist_sha256"] = rep["environment"]["netlist_sha256"]
-        out[pt] = d
-    return out
-
-
-#: The overdrive rungs a ladder report resolves a decision time at. How many
-#: of them came back None is what every study records as its unresolved key.
-LADDER_RUNG_KEYS = ("td_od50_ns", "td_od1_ns", "td_od01_ns")
-
-
-def _unresolved_rungs(r: dict) -> int:
-    """How many ladder rungs of `r` failed to resolve a decision time."""
-    return sum(r[k] is None for k in LADDER_RUNG_KEYS)
-
-
-def _corner_cell(r: dict, c: dict | None, extra: dict, *,
-                 dout_od50_end: bool = True) -> dict:
-    """The per-corner decision-time cell of one analyze row.
-
-    THE definition of the 1.5 ns pass/fail rule (`meets_1p5ns`), of the margin
-    taken against the spec, and of the control-referred offset shift, for
-    every study that scores a ladder report against `pm.SPEC_TD_OD50_NS_MAX`
-    (#359). Three byte-near-identical copies of this cell used to derive
-    committed post-layout decision-time evidence independently, so a
-    correction to any one of those rules reached only one of the studies.
-
-    `r` is the `_budget_values` report for this variant at this corner. It is
-    never a miss: an absent or unresolved-at-50 mV report takes a cell shape
-    that differs per study, so each caller keeps its own miss branch. `c` is
-    the control report at the same corner, or None when there is none.
-    `extra` carries the study's own unresolved-rung key(s) -- a bool
-    `unresolved` for the #243 budget stage, an `unresolved_count` (plus a
-    `missing` in the miss branch) for #245 combo and the #246 lever study.
-    Pass `dout_od50_end=False` for a study that does not record it.
-
-    The key SET is load-bearing: each study's `verify` compares its committed
-    artifact to this output by value, so an added or dropped key is a
-    behaviour change, not a cosmetic one. Key order is not load-bearing --
-    every artifact is written with `sort_keys=True` -- but is preserved here
-    anyway so a regenerated artifact diffs clean.
-
-    The #229 `analyze` cell is deliberately NOT built from this: it scores a
-    different question (`share_of_gap`, `delta_vs_ctrl_ns`, no margin and no
-    vos shift) and stays its own shape.
-    """
-    cell = {"td_od50_ns": r["td_od50_ns"], "td_od1_ns": r["td_od1_ns"],
-            "td_od01_ns": r["td_od01_ns"], "tau_ps": r["tau_ps"]}
-    if dout_od50_end:
-        cell["dout_od50_end"] = r["dout_od50_end"]
-    cell.update(extra)
-    cell.update({
-        "dut_vos_v": r["dut_vos_v"],
-        "dut_vos_shift_v": (None if not c or None in (r["dut_vos_v"], c["dut_vos_v"])
-                            else r["dut_vos_v"] - c["dut_vos_v"]),
-        "margin_to_1p5ns_ns": pm.SPEC_TD_OD50_NS_MAX - r["td_od50_ns"],
-        "meets_1p5ns": r["td_od50_ns"] <= pm.SPEC_TD_OD50_NS_MAX,
-        "job_ids": r["job_ids"], "probe_job_ids": r["probe_job_ids"],
-        "ladder_netlist_sha256": r["ladder_netlist_sha256"]})
-    return cell
-
-
 def _plan_from_manifest(man: dict, text: str) -> list[dict]:
     fr = [x["fraction"] for x in man["variants"] if x["id"] not in ("ctrl", "sch")]
     return budget_variants(text, fr, man["nets"])
-
-
-def stage_controls(res: dict, points) -> tuple[dict, bool]:
-    """`ctrl` / `sch` rerun vs the cited report at every stage point. The
-    study is valid only if every control decision time reproduces within
-    CONTROL_TOL_NS."""
-    cited = {(r["corner_id"], r["spec_row"]): r
-             for r in json.loads(CITED_REPORT.read_text())["delta"]}
-    controls = {}
-    for pt in points:
-        cid = pid(pt)
-        for vid, key in (("ctrl", "extracted_value"), ("sch", "schematic_value")):
-            want = cited[(cid, "td_od50_ns")][key]
-            got = res.get(vid, {}).get(pt, {}).get("td_od50_ns")
-            controls[f"{vid}@{cid}"] = {
-                "cited_td_od50_ns": want, "rerun_td_od50_ns": got,
-                "abs_diff_ns": None if got is None else abs(got - want),
-                "reproduces": got is not None and abs(got - want) <= CONTROL_TOL_NS}
-        want_vos = cited[(cid, "dut_vos_v")]["extracted_value"]
-        controls[f"ctrl@{cid}"]["cited_dut_vos_v"] = want_vos
-        controls[f"ctrl@{cid}"]["rerun_dut_vos_v"] = res.get("ctrl", {}).get(pt, {}).get("dut_vos_v")
-    valid = bool(controls) and all(c["reproduces"] for c in controls.values())
-    return controls, valid
 
 
 def budget_analyze(outdir: Path) -> dict:
@@ -1217,7 +454,7 @@ def budget_analyze(outdir: Path) -> dict:
     points = [hc.parse_corner_id(c) for c in man["points"]]
     nets = man["nets"]
     plan = {x["id"]: x for x in _plan_from_manifest(man, text)}
-    res = {vid: _budget_values(outdir / vid, points) for vid in plan if (outdir / vid).is_dir()}
+    res = {vid: stage_values(outdir / vid, points) for vid in plan if (outdir / vid).is_dir()}
     missing = [(vid, pid(p)) for vid in plan for p in points if p not in res.get(vid, {})]
 
     controls, valid = stage_controls(res, points)
@@ -1234,8 +471,8 @@ def budget_analyze(outdir: Path) -> dict:
                 row["corners"][pid(pt)] = {"td_od50_ns": None, "unresolved": True,
                                            "job_ids": (r or {}).get("job_ids")}
                 continue
-            row["corners"][pid(pt)] = _corner_cell(
-                r, c, {"unresolved": bool(_unresolved_rungs(r))})
+            row["corners"][pid(pt)] = corner_cell(
+                r, c, {"unresolved": bool(unresolved_rungs(r))})
         rows.append(row)
     rows.sort(key=lambda r: -r["fraction"])
 
@@ -1281,7 +518,7 @@ def budget_analyze(outdir: Path) -> dict:
     }
 
 
-def budget_table_md(a: dict) -> str:
+def budget_table_md(a: dict, _man=None) -> str:
     cids = a["points"]
     head = ("| variant | retained C fF (" + ", ".join(a["nets"]) + ") | "
             + " | ".join(f"{c}: td_od50 ns / margin ns / vos shift mV" for c in cids) + " |")
@@ -1304,149 +541,13 @@ def budget_table_md(a: dict) -> str:
 
 
 def cmd_budget_analyze(args) -> int:
-    outdir = Path(args.outdir).resolve()
-    a = budget_analyze(outdir)
-    (outdir / "budget.json").write_text(json.dumps(a, indent=2, sort_keys=True) + "\n")
-    (outdir / "budget-table.md").write_text(
-        "<!-- GENERATED by layout/pex/parasitic_attribution.py budget-analyze -- do not edit -->\n"
-        + budget_table_md(a))
-    print(f"study_valid={a['study_valid']} missing={len(a['missing'])}\n{a['outcome']}")
-    return 0 if a["study_valid"] and not a["missing"] else 1
-
-
-#: stage.json `source_sha256` keys that are provenance but do not name a
-#: Python source file: a hash of code *constants* rather than of a data input.
-BUDGET_PROVENANCE_CONSTANT_KEYS = ("tb_json_consumed_fields",)
-
-
-def is_provenance_source_key(key: str) -> bool:
-    """True if a stage.json `source_sha256` key records the CODE the stage ran
-    with rather than one of its data inputs.
-
-    Code hashes are provenance: verifying committed evidence must not require
-    the working tree's source to still hash the same (any later, unrelated
-    edit to pex_measure.py would otherwise break every committed stage -- the
-    #249 failure). Drift is reported, never an error. The integrity gates are
-    the data-input hashes (`extracted_dut`, `schematic_dut`, `cited_report`,
-    `attribution_json_229`, `ground_c_budget_243_readme`), the regenerated
-    deck sha256s vs. each report's netlist_sha256, and the control /
-    study_valid derivation of budget.json.
-
-    Decided BY RULE -- a `_py` suffix -- and not by a list of key names, so a
-    new study module recording its own source hash (as
-    design_lever_study.py:209 does) is covered without amending anything
-    here. A hardcoded tuple already missed that one and turned the #249
-    invariant back off for the lever study (#358); every writer of a
-    `source_sha256` block spells code hashes `<module>_py`, so the suffix is
-    the discriminator the invariant actually meant."""
-    return key.endswith("_py") or key in BUDGET_PROVENANCE_CONSTANT_KEYS
-
-
-#: Narrative manifest fields written from code constants; provenance as well.
-BUDGET_PROVENANCE_FIELDS = ("generated_by", "scope")
-
-
-def budget_manifest_diff(committed: dict, regenerated: dict) -> tuple[list[str], list[str]]:
-    """Compare a committed stage.json with the regenerated manifest.
-
-    Returns (errors, drift). Errors: anything that defines the plan or its
-    data inputs (issue, nets, points, variants with their DUT / probe-deck /
-    retained-C values, and the extracted / schematic DUT, cited report and
-    #229 attribution hashes). Drift: the `source_sha256` keys
-    `is_provenance_source_key` classifies as code, plus
-    BUDGET_PROVENANCE_FIELDS, whose working-tree value differs from the
-    recorded one -- informational only. Every other `source_sha256` key is
-    compared strictly, so a key neither side classifies is a gate by
-    default."""
-    a = json.loads(json.dumps(committed))
-    b = json.loads(json.dumps(regenerated))
-    drift = []
-    sa, sb = a.get("source_sha256", {}), b.get("source_sha256", {})
-    for k in sorted(k for k in set(sa) | set(sb) if is_provenance_source_key(k)):
-        x, y = sa.pop(k, None), sb.pop(k, None)
-        if x != y:
-            drift.append(f"source_sha256.{k}: recorded {x}, working tree {y}")
-    for k in BUDGET_PROVENANCE_FIELDS:
-        x, y = a.pop(k, None), b.pop(k, None)
-        if x != y:
-            drift.append(f"{k}: recorded text differs from the current code's")
-    errors = []
-    for k in sorted(set(a) | set(b)):
-        if k == "source_sha256":
-            sa, sb = a.get(k, {}), b.get(k, {})
-            for s in sorted(set(sa) | set(sb)):
-                if sa.get(s) != sb.get(s):
-                    errors.append(f"stage.json source_sha256.{s} differs from the regenerated "
-                                  f"manifest ({sa.get(s)} vs {sb.get(s)})")
-        elif a.get(k) != b.get(k):
-            errors.append(f"stage.json {k} differs from the regenerated manifest")
-    return errors, drift
+    return write_stage_analysis(args.outdir, "budget", budget_analyze, budget_table_md)
 
 
 def cmd_budget_verify(args) -> int:
-    """PDK-free: stage.json's plan and data-input hashes are what the code
-    regenerates (source-code hashes are recorded provenance; drift is only
-    reported), every report ran the deck regenerated here, and budget.json is
-    what `budget-analyze` derives."""
-    outdir = Path(args.outdir).resolve()
-    check_bench()
-    text = load_extracted()
-    man = json.loads((outdir / "stage.json").read_text())
-    points = [hc.parse_corner_id(c) for c in man["points"]]
-    plan = _plan_from_manifest(man, text)
-    errors, drift = budget_manifest_diff(
-        man, budget_manifest(text, plan, points, man["nets"]))
-    for d in drift:
-        print(f"NOTE provenance drift (not an error): {d}")
-    errors += verify_stage_reports(outdir, plan, points)
-    committed = outdir / "budget.json"
-    if not committed.exists():
-        errors.append("budget.json missing")
-    elif json.loads(committed.read_text()) != json.loads(json.dumps(budget_analyze(outdir))):
-        errors.append("budget.json is not what `budget-analyze` derives from the reports")
-    for e in errors:
-        print(f"FAIL {e}")
-    print(f"budget-verify: {len(errors)} error(s)")
-    return 1 if errors else 0
-
-
-def verify_stage_reports(outdir: Path, plan: list[dict], points) -> list[str]:
-    """Every probe / ladder report of the plan ran the deck regenerated here
-    from the committed inputs, from the request generated here."""
-    errors = []
-    for v in plan:
-        vdir = outdir / v["id"]
-        if not vdir.is_dir():
-            errors.append(f"{v['id']}: no evidence directory")
-            continue
-        vals = _budget_values(vdir, points)
-        if v["centre"] == "probed":
-            for (t, vv), procs in tv_groups(points).items():
-                tag = _probe_tag(t, vv)
-                rp = vdir / f"{tag}.report.json"
-                if not rp.exists():
-                    errors.append(f"{v['id']}/{tag}: no report")
-                    continue
-                if json.loads(rp.read_text())["environment"]["netlist_sha256"] != \
-                        sha(probe_deck(v["dut"])):
-                    errors.append(f"{v['id']}/{tag}: report ran a different deck")
-                if json.loads((vdir / f"{tag}.request.json").read_text()) != \
-                        budget_probe_request(tag, procs, t, vv):
-                    errors.append(f"{v['id']}/{tag}: request differs from the generated one")
-        for pt in points:
-            tag = f"ladder-{pid(pt)}"
-            if pt not in vals:
-                errors.append(f"{v['id']}/{tag}: no report")
-                continue
-            vos_at = {(t, vv): vals.get((p, t, vv), {}).get("dut_vos_v")
-                      for (p, t, vv) in points if p == pt[0]}
-            deck = budget_ladder_deck(v["dut"], v["side"], pt[0], v["centre"], vos_at)
-            if vals[pt]["ladder_netlist_sha256"] != sha(deck):
-                errors.append(f"{v['id']}/{tag}: report ran a different deck")
-            if json.loads((vdir / f"{tag}.request.json").read_text()) != \
-                    budget_ladder_request(tag, pt):
-                errors.append(f"{v['id']}/{tag}: request differs from the generated one")
-    return errors
+    return verify_stage(args.outdir, "budget-verify", "budget", _plan_from_manifest,
+                        lambda text, plan, points, man: budget_manifest(text, plan, points, man["nets"]),
+                        budget_analyze, budget_table_md)
 
 
 # --------------------------------------------------------------------------- #
@@ -1476,60 +577,9 @@ COMBO_TOTAL_CAP = 64
 COMBO_REFINE_MAX_CELLS = 4
 
 
-def validate_positive_fraction(f, what: str = "retained") -> float:
-    """A combined-study factor: a finite real number in (0, 1]. Zero is
-    refused (positive retained C and R is a requirement of #264), as are
-    negative, >1, NaN, inf, bool and non-numbers."""
-    if isinstance(f, bool) or not isinstance(f, (int, float)):
-        raise ValueError(f"{what} factor must be a real number, got {f!r}")
-    f = float(f)
-    if not (f == f) or f in (float("inf"), float("-inf")) or f <= 0.0 or f > 1.0:
-        raise ValueError(f"{what} factor must be finite and within (0, 1], got {f!r}")
-    return f
-
-
-def scale_r(text: str, nets, factor) -> str:
-    """Multiply every series-R leg card of each net in `nets` by `factor`;
-    touch nothing else (the `Rvsubs_dctie` tie is not a leg card). factor ==
-    1.0 returns `text` unchanged (the same object)."""
-    factor = validate_positive_fraction(factor, "series-R")
-    nets = set(nets)
-    if not nets:
-        raise ValueError("no nets to scale")
-    unknown = sorted(nets - set(parse(text)["legs"]))
-    if unknown:
-        raise ValueError(f"nets with no series-R leg card: {unknown}")
-    if factor == 1.0:
-        return text
-    out = []
-    for line in text.splitlines():
-        m = _LEG_RE.match(line)
-        if m and m["net"] in nets:
-            n, k = m["net"], m["k"]
-            line = f"R{n}_t{k} {n}__t{k} {n} {si(m['val']) * factor:.12g}"
-        out.append(line)
-    return "\n".join(out) + ("\n" if text.endswith("\n") else "")
-
-
-def scale_cg_r(text: str, fc, fr) -> str:
-    """Every ground-C card scaled by fc and every series-R leg by fr (both in
-    (0, 1]). The two edits touch disjoint cards, so the order is immaterial
-    (unit-tested)."""
-    fc = validate_positive_fraction(fc, "ground-C")
-    fr = validate_positive_fraction(fr, "series-R")
-    p = parse(text)
-    return scale_r(scale_cg(text, set(p["cg"]), fc), set(p["legs"]), fr)
-
-
 def combo_id(fc, fr) -> str:
     return (f"cgr-{round(validate_positive_fraction(fc, 'ground-C') * 1000):04d}"
             f"-{round(validate_positive_fraction(fr, 'series-R') * 1000):04d}")
-
-
-def retained_r_ohm(text: str, nets=None) -> dict[str, float]:
-    """Actual per-net series-R leg sum (ohm) present in a variant netlist."""
-    legs = parse(text)["legs"]
-    return {n: sum(v for _, v in legs.get(n, [])) for n in (nets or sorted(legs))}
 
 
 def combo_cells(c_fractions=COMBO_C_FRACTIONS, r_fractions=COMBO_R_FRACTIONS) -> list:
@@ -1562,13 +612,6 @@ def combo_variants(text: str, cells) -> list[dict]:
               "fraction_c": None, "fraction_r": None, "dut": SCHEMATIC_DUT.read_text(),
               "removes": "schematic leg as cited (ladder at 0 V)"})
     return v
-
-
-def count_requests(plan: list[dict], points) -> int:
-    """`klt sim` requests a stage submits: one probe per (T, V) group for a
-    probed variant, one ladder per point for every variant."""
-    groups = len(tv_groups(points))
-    return sum((groups if v["centre"] == "probed" else 0) + len(points) for v in plan)
 
 
 def one_axis(cells) -> bool:
@@ -1710,10 +753,6 @@ def cmd_combo_run(args) -> int:
     return run_stage(outdir, man, plan, points, args.backend, args.jobs, COMBO_ISSUE)
 
 
-def _ok(x) -> bool:
-    return bool(x and x.get("td_od50_ns") is not None and x["meets_1p5ns"])
-
-
 def combo_analyze(outdir: Path) -> dict:
     man = json.loads((outdir / "stage.json").read_text())
     text = load_extracted()
@@ -1721,7 +760,7 @@ def combo_analyze(outdir: Path) -> dict:
     cids = [pid(p) for p in points]
     plan = {x["id"]: x for x in _combo_plan_from_manifest(man, text)}
     mvar = {x["id"]: x for x in man["variants"]}
-    res = {vid: _budget_values(outdir / vid, points) for vid in plan if (outdir / vid).is_dir()}
+    res = {vid: stage_values(outdir / vid, points) for vid in plan if (outdir / vid).is_dir()}
     missing = [(vid, pid(p)) for vid in plan for p in points if p not in res.get(vid, {})]
     ctrl_src = None
     if man.get("controls_from"):
@@ -1729,7 +768,7 @@ def combo_analyze(outdir: Path) -> dict:
         ctrl_src = {"dir": man["controls_from"],
                     "stage_json_sha256": file_sha(cdir / "stage.json")}
         for vid in ("ctrl", "sch"):
-            res[vid] = _budget_values(cdir / vid, points)
+            res[vid] = stage_values(cdir / vid, points)
             missing += [(f"{man['controls_from']}/{vid}", pid(p)) for p in points
                         if p not in res[vid]]
     controls, valid = stage_controls(res, points)
@@ -1750,15 +789,15 @@ def combo_analyze(outdir: Path) -> dict:
                                            "missing": not r,
                                            "job_ids": (r or {}).get("job_ids")}
                 continue
-            row["corners"][pid(pt)] = _corner_cell(
-                r, c, {"unresolved_count": _unresolved_rungs(r)})
+            row["corners"][pid(pt)] = corner_cell(
+                r, c, {"unresolved_count": unresolved_rungs(r)})
         rows.append(row)
     rows.sort(key=lambda r: (-r["fraction_r"], -r["fraction_c"]))
 
     # Outcome: only TESTED cells are evidence. No interpolation, no
     # monotonicity assumption, no extrapolation to untested cells.
     scaled = [r for r in rows if r["id"] != "ctrl"]
-    cands = [r for r in scaled if all(_ok(r["corners"].get(c)) for c in cids)]
+    cands = [r for r in scaled if all(cell_ok(r["corners"].get(c)) for c in cids)]
     for r in cands:
         r["min_margin_ns"] = min(r["corners"][c]["margin_to_1p5ns_ns"] for c in cids)
     # Brackets along each axis (the other held fixed), per point and for
@@ -1770,8 +809,8 @@ def combo_analyze(outdir: Path) -> dict:
             for a, b in zip(seq, seq[1:]):
                 for cid in cids + ["all"]:
                     sel = cids if cid == "all" else [cid]
-                    if (not all(_ok(a["corners"].get(c)) for c in sel)
-                            and all(_ok(b["corners"].get(c)) for c in sel)):
+                    if (not all(cell_ok(a["corners"].get(c)) for c in sel)
+                            and all(cell_ok(b["corners"].get(c)) for c in sel)):
                         brackets.append({"axis": axis, fixed: val, "point": cid,
                                          "fails_at": a[axis], "meets_at": b[axis],
                                          "fails_id": a["id"], "meets_id": b["id"]})
@@ -1863,47 +902,15 @@ def combo_table_md(a: dict, man: dict) -> str:
 
 
 def cmd_combo_analyze(args) -> int:
-    outdir = Path(args.outdir).resolve()
-    a = combo_analyze(outdir)
-    man = json.loads((outdir / "stage.json").read_text())
-    (outdir / "combo.json").write_text(json.dumps(a, indent=2, sort_keys=True) + "\n")
-    (outdir / "combo-table.md").write_text(
-        "<!-- GENERATED by layout/pex/parasitic_attribution.py combo-analyze -- do not edit -->\n"
-        + combo_table_md(a, man))
-    print(f"study_valid={a['study_valid']} missing={len(a['missing'])}\n{a['outcome']}")
-    return 0 if a["study_valid"] and not a["missing"] else 1
+    return write_stage_analysis(args.outdir, "combo", combo_analyze, combo_table_md)
 
 
 def cmd_combo_verify(args) -> int:
-    """PDK-free: stage.json's plan and data-input hashes are what the code
-    regenerates (code hashes are provenance; drift is only reported), every
-    report ran the deck regenerated here, and combo.json / combo-table.md are
-    what `combo-analyze` derives."""
-    outdir = Path(args.outdir).resolve()
-    check_bench()
-    text = load_extracted()
-    man = json.loads((outdir / "stage.json").read_text())
-    points = [hc.parse_corner_id(c) for c in man["points"]]
-    plan = _combo_plan_from_manifest(man, text)
-    errors, drift = budget_manifest_diff(
-        man, combo_manifest(text, plan, points, man["kind"], man.get("controls_from")))
-    for d in drift:
-        print(f"NOTE provenance drift (not an error): {d}")
-    errors += verify_stage_reports(outdir, plan, points)
-    committed = outdir / "combo.json"
-    if not committed.exists():
-        errors.append("combo.json missing")
-    else:
-        a = combo_analyze(outdir)
-        if json.loads(committed.read_text()) != json.loads(json.dumps(a)):
-            errors.append("combo.json is not what `combo-analyze` derives from the reports")
-        tbl = outdir / "combo-table.md"
-        if not tbl.exists() or tbl.read_text().split("\n", 1)[1] != combo_table_md(a, man):
-            errors.append("combo-table.md is not what `combo-analyze` generates")
-    for e in errors:
-        print(f"FAIL {e}")
-    print(f"combo-verify: {len(errors)} error(s)")
-    return 1 if errors else 0
+    def rebuild_manifest(text, plan, points, man):
+        return combo_manifest(text, plan, points, man["kind"], man.get("controls_from"))
+
+    return verify_stage(args.outdir, "combo-verify", "combo", _combo_plan_from_manifest,
+                        rebuild_manifest, combo_analyze, combo_table_md)
 
 
 def main(argv=None) -> int:

@@ -113,6 +113,16 @@ the origin commit must hash to the snapshot's sha256 and carry the same
 `open_pdks` / `ngspice_min_major` (else SOURCE_COMMIT_MISMATCH; unreadable ->
 non-citable), and the snapshot variant must equal every bundled request's
 `models.pdk` (else SOURCE_BUNDLE_INCONSISTENT).
+
+Module layout (issue #507): the source-bundle, report, engine, PDK and
+origin-commit qualification above lives in `sim/tools/klt_qualify.py`, the
+record-level summaries (cross-run agreement, reverse polarity, decision
+correctness, node coverage) and their Markdown renderers in
+`sim/tools/klt_summary.py`. This module keeps the collection and derivation
+paths, the two-phase dispatch, the append-only archive and this CLI, and
+re-exports every moved name (also as `_staged_path`,
+`_report_netlist_sha` and `_same_commit`, the names they carried before the
+split), so `klt_record.*` callers and the DR-0008 citations are unchanged.
 """
 
 from __future__ import annotations
@@ -122,7 +132,6 @@ import hashlib
 import json
 import math
 import os
-import re
 import shutil
 import statistics
 import subprocess
@@ -132,17 +141,28 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SIM = HERE.parent
-REPO = SIM.parent
 sys.path.insert(0, str(SIM))
 
 from harness import corners as hc  # noqa: E402
 from harness import dut as hdut  # noqa: E402
 from harness.report import scalar_bound_failures  # noqa: E402
 from harness import testbench as htb  # noqa: E402
-from harness import toolchain as htc  # noqa: E402
 
 sys.path.insert(0, str(HERE))
 import mk_klt_request as mk  # noqa: E402
+from klt_qualify import (  # noqa: E402
+    REPO, check_dut_selection, check_engine_floor, check_pdk_identity, checkout_drift, git_blob, git_state,
+    klt_version, load_bundle, refuse, report_pdk_identity, report_netlist_sha, same_commit, staged_path,
+    verify_origin_commit, verify_reports, verify_staged)
+from klt_summary import (  # noqa: E402
+    AVG_POWER_CROSS_RUN, CROSS_RUN_SCHEMA, DECISION_CHECKS, DECISION_SCHEMA, REVERSE_PROOF_END,
+    REVERSE_PROOF_FIRST, REVERSE_RUNGS, _finite, compare_local_record, cross_run_lines,
+    decision_correctness, decision_lines, fmt, node_coverage, node_coverage_line, power_uw,
+    reverse_polarity_lines, reverse_polarity_summary)
+
+_staged_path = staged_path
+_report_netlist_sha = report_netlist_sha
+_same_commit = same_commit
 
 LEGS = {
     "comparator-kickback": ["main"],
@@ -187,32 +207,6 @@ FLEET_OMITTED_MEASURES = {"comparator-avg-power": ("reset_margin_ns",)}
 #: only claim `complete` when every manifest check passed on every point.
 CHECK_GUARDED_BENCHES = ("comparator-avg-power",)
 
-#: Cross-run agreement policy for comparator-avg-power (issue #372): the
-#: first local-vs-fleet tolerance stated in this repo, asserted explicitly
-#: rather than inherited. The charge-based headline quantities are window
-#: integrals of hash-identical staged sources run by two ngspice builds:
-#: 1 % relative -- the manifest's own form-agreement plumbing bound
-#: (`p_avg_form_delta_pct`, max 1 %) is the closest in-repo precedent for
-#: "the same number" on an energy figure, and executor numeric drift is a
-#: smaller effect of the same kind. `q_half_mismatch_pct` is a
-#: near-cancelling settledness ratio (~0.002 % locally), so a relative
-#: band is meaningless; its absolute band is 5 % of the manifest's own
-#: 1.0 % settledness bound. A delta outside the band is a FINDING: the
-#: record still mints, marked OUT_OF_BAND, never silently.
-AVG_POWER_CROSS_RUN = {
-    "p_avg_uw": ("rel", 0.01),
-    "e_dec_fj": ("rel", 0.01),
-    "i_static_ua": ("rel", 0.01),
-    "q_half_mismatch_pct": ("abs", 0.05),
-}
-#: Counterparty identity in `cross_run_agreement` (issue #384): /2 adds the
-#: local record's sha256 (full 64 hex) and its repo-relative `path` next to
-#: the `local_record` basename, so an asserted cross-run agreement is
-#: auditable against the exact bytes it compared. The one committed /1
-#: record cites its counterparty by name only and stays as minted
-#: (append-only); nothing reads this string, so the bump is free.
-CROSS_RUN_SCHEMA = "cross-run-agreement/2"
-
 
 def corner_id(raw: str, vdd: float) -> tuple[str, str]:
     """'tt/27C[/mcN]' + the request's supply -> ('tt_27c_3.30v', 'mcN' or '').
@@ -250,8 +244,11 @@ def collect(report: dict, vdd: float) -> tuple[dict, list]:
     return out, bad
 
 
-def _finite(v) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+def _requested_pvt_points(request: dict, vdd: float) -> list[tuple[str, float, float]]:
+    """Physical PVT coordinates of one supply leg, before corner-ID formatting."""
+    corners = request["corners"]
+    return [(p["name"], float(t), vdd) for p in corners["process"] for t in corners["temperature_c"]]
 
 
 def expected_units(request: dict, vdd: float) -> dict[str, set[str]]:
@@ -262,12 +259,7 @@ def expected_units(request: dict, vdd: float) -> dict[str, set[str]]:
     (sample ids `mc0`..`mc{n-1}`; a plain corner has the single id "")."""
     n = (request.get("monte_carlo") or {}).get("n")
     samples = {f"mc{i}" for i in range(n)} if isinstance(n, int) and n > 0 else {""}
-    c = request["corners"]
-    return {
-        hc.corner_id(p["name"], float(t), vdd): set(samples)
-        for p in c["process"]
-        for t in c["temperature_c"]
-    }
+    return {hc.corner_id(*point): set(samples) for point in _requested_pvt_points(request, vdd)}
 
 
 def collect_checked(report: dict, request: dict, vdd: float, tag: str = "") -> tuple[dict, list, list]:
@@ -471,67 +463,70 @@ CM_WINDOW_COMMON_MODES = ("dn", "mid", "up")
 CM_COORD_TOL_V = 1e-6
 
 
-def check_cm_window_request(req: dict) -> list[str]:
-    """REQUEST_SHAPE_INVALID issues; [] only for ONE dc analysis per draw whose
-    18 values all index that one solve with the fixed label -> point mapping."""
+def _check_cm_request(req: dict, *, dc_args: str, sweep: str, measurements, key: str,
+                      forbidden: str, forbidden_why: str, enforce: bool = False) -> list[str]:
+    """The request-shape checks shared by both common-mode adapters: ONE dc
+    analysis over a mismatch draw set whose 18 measurements are exactly the
+    fixed six-point set, each reading its own point through `key` (`expr` for
+    the nested sweep, `spice` for the index cards) and never through the
+    other adapter's form."""
     issues = []
-    if req.get("analysis") != {"kind": "dc", "args": mk.CM_WINDOW_DC_ARGS}:
-        issues.append(f"REQUEST_SHAPE_INVALID: analysis {req.get('analysis')!r} is not the one nested "
-                      f"sweep `dc {mk.CM_WINDOW_DC_ARGS}`")
+    if req.get("analysis") != {"kind": "dc", "args": dc_args}:
+        issues.append(f"REQUEST_SHAPE_INVALID: analysis {req.get('analysis')!r} is not the one {sweep} "
+                      f"`dc {dc_args}`")
     mc = req.get("monte_carlo") or {}
     if mc.get("vary") != "mismatch" or not isinstance(mc.get("n"), int) or mc["n"] < 1:
         issues.append(f"REQUEST_SHAPE_INVALID: monte_carlo {req.get('monte_carlo')!r} is not a mismatch draw set")
-    want = {m["name"]: m["expr"] for m in mk.cm_window_measurements()}
+    want = {m["name"]: m[key] for m in measurements()}
     got = req.get("measurements") or []
     names = [m.get("name") for m in got]
     if sorted(map(str, names)) != sorted(want):
         issues.append(f"REQUEST_SHAPE_INVALID: measurements {sorted(map(str, names))} != the six-point set")
     for m in got:
-        if "spice" in m:
-            issues.append(f"REQUEST_SHAPE_INVALID: {m.get('name')!r} is a `.meas` card; `at=` on the nested "
-                          "sweep cannot select the outer common-mode coordinate")
-        elif m.get("name") in want and m.get("expr") != want[m["name"]]:
-            issues.append(f"REQUEST_SHAPE_INVALID: {m['name']!r} reads {m.get('expr')!r}, its point is "
+        if forbidden in m:
+            issues.append(f"REQUEST_SHAPE_INVALID: {m.get('name')!r} {forbidden_why}")
+        elif m.get("name") in want and m.get(key) != want[m["name"]]:
+            issues.append(f"REQUEST_SHAPE_INVALID: {m['name']!r} reads {m.get(key)!r}, its point is "
                           f"{want[m['name']]!r}")
-    if (req.get("batch") or {}).get("runner_version_check") != "enforce":
+    if enforce and (req.get("batch") or {}).get("runner_version_check") != "enforce":
         issues.append("REQUEST_SHAPE_INVALID: batch.runner_version_check must be 'enforce' (an older runner "
                       "must refuse before simulating, not be detected afterwards)")
     return issues
+
+
+def check_cm_window_request(req: dict) -> list[str]:
+    """REQUEST_SHAPE_INVALID issues; [] only for ONE dc analysis per draw whose
+    18 values all index that one solve with the fixed label -> point mapping."""
+    return _check_cm_request(
+        req, dc_args=mk.CM_WINDOW_DC_ARGS, sweep="nested sweep", measurements=mk.cm_window_measurements,
+        key="expr", forbidden="spice",
+        forbidden_why="is a `.meas` card; `at=` on the nested sweep cannot select the outer common-mode coordinate",
+        enforce=True)
 
 
 def check_cm_index_request(req: dict) -> list[str]:
     """REQUEST_SHAPE_INVALID issues; [] only for ONE monotonic-index dc analysis
     per draw whose 18 raw `.meas dc ... at=<k>` cards are exactly the fixed
     label -> index mapping (issue #218). No `expr` entry is accepted."""
-    issues = []
-    if req.get("analysis") != {"kind": "dc", "args": mk.CM_INDEX_DC_ARGS}:
-        issues.append(f"REQUEST_SHAPE_INVALID: analysis {req.get('analysis')!r} is not the one monotonic "
-                      f"index sweep `dc {mk.CM_INDEX_DC_ARGS}`")
-    mc = req.get("monte_carlo") or {}
-    if mc.get("vary") != "mismatch" or not isinstance(mc.get("n"), int) or mc["n"] < 1:
-        issues.append(f"REQUEST_SHAPE_INVALID: monte_carlo {req.get('monte_carlo')!r} is not a mismatch draw set")
-    want = {m["name"]: m["spice"] for m in mk.cm_index_measurements()}
-    got = req.get("measurements") or []
-    names = [m.get("name") for m in got]
-    if sorted(map(str, names)) != sorted(want):
-        issues.append(f"REQUEST_SHAPE_INVALID: measurements {sorted(map(str, names))} != the six-point set")
-    for m in got:
-        if "expr" in m:
-            issues.append(f"REQUEST_SHAPE_INVALID: {m.get('name')!r} is an `expr` entry; the index bench "
-                          "uses raw `.meas` cards")
-        elif m.get("name") in want and m.get("spice") != want[m["name"]]:
-            issues.append(f"REQUEST_SHAPE_INVALID: {m['name']!r} reads {m.get('spice')!r}, its point is "
-                          f"{want[m['name']]!r}")
-    return issues
+    return _check_cm_request(
+        req, dc_args=mk.CM_INDEX_DC_ARGS, sweep="monotonic index sweep", measurements=mk.cm_index_measurements,
+        key="spice", forbidden="expr", forbidden_why="is an `expr` entry; the index bench uses raw `.meas` cards")
+
+
+def _fleet_runners(report: dict) -> list | None:
+    """The fleet runner descriptors a report names (`environment.remote`):
+    the `fleet` shard list when present, else the single remote descriptor.
+    None when the report names no runner list at all."""
+    remote = (report.get("environment") or {}).get("remote")
+    runners = (remote.get("fleet") or [remote]) if isinstance(remote, dict) else remote
+    return runners if isinstance(runners, list) and runners else None
 
 
 def check_cm_index_executor(report: dict) -> list[str]:
     """The report must name the fleet runner that produced it (executor
     identity). No `expr` capability is needed, so no version gate."""
-    remote = (report.get("environment") or {}).get("remote")
-    runners = (remote.get("fleet") or [remote]) if isinstance(remote, dict) else remote
-    if not isinstance(runners, list) or not runners or not all(
-            isinstance(r, dict) and r.get("runner_klt_version") for r in runners):
+    runners = _fleet_runners(report)
+    if not runners or not all(isinstance(r, dict) and r.get("runner_klt_version") for r in runners):
         return ["UNSUPPORTED_EXECUTOR_CAPABILITY: report names no fleet runner (environment.remote)"]
     return []
 
@@ -545,9 +540,8 @@ def collect_cm_index(report: dict, request: dict, vdd: float) -> tuple[dict, lis
 def check_cm_window_executor(report: dict) -> list[str]:
     """UNSUPPORTED_EXECUTOR_CAPABILITY unless every runner that produced the
     report is a version-matched klt with `expr` (environment.remote)."""
-    remote = (report.get("environment") or {}).get("remote")
-    runners = (remote.get("fleet") or [remote]) if isinstance(remote, dict) else remote
-    if not isinstance(runners, list) or not runners:
+    runners = _fleet_runners(report)
+    if not runners:
         return ["UNSUPPORTED_EXECUTOR_CAPABILITY: report names no fleet runner (environment.remote)"]
     issues = []
     for r in runners:
@@ -777,852 +771,10 @@ def derive(bench: str, tb, legs: dict[str, dict]) -> tuple[dict, list]:
     return res, problems
 
 
-def node_coverage(derived: dict) -> str:
-    """Kickback records: 'both' when every corner carries both input nodes' peaks.
-
-    Records minted before issue #160 derived `kick_1k_peak_mv` from the
-    positive node only; they have no `kick_1k_nnode_peak_mv` and are partial
-    node coverage ('positive-only'). Anything in between is 'partial'."""
-    has = [("kick_1k_nnode_peak_mv" in d and "kick_1k_pnode_peak_mv" in d) for d in derived.values()]
-    if has and all(has):
-        return "both"
-    return "partial" if any(has) else "positive-only"
-
-
-def node_coverage_line(derived: dict) -> str:
-    cov = node_coverage(derived)
-    if cov != "both":
-        return ("`positive-only` -- PARTIAL node coverage: `kick_1k_peak_mv` here covers the positive "
-                "input node alone; the negative node was not measured.")
-    n_neg = sum(d["kick_1k_nnode_peak_mv"] > d["kick_1k_pnode_peak_mv"] for d in derived.values())
-    return (f"`both` -- `kick_1k_peak_mv` is the maximum of the positive-node (`kick_1k_pnode_peak_mv`) and "
-            f"negative-node (`kick_1k_nnode_peak_mv`) peaks; the negative node sets it at {n_neg}/{len(derived)} corners.")
-
-
-def compare_local_record(path: str, derived: dict,
-                         local_provenance: str | None = None) -> dict:
-    """Signed deltas of the headline quantities, fleet run vs a committed
-    LOCAL harness record (issue #372). Only corners present on both sides
-    are compared; a headline quantity absent on either side is a named gap,
-    never a silently skipped row. The asserted band lives in
-    AVG_POWER_CROSS_RUN; an exceeded band flips `status` to OUT_OF_BAND (a
-    finding the record states, not a rounding note) but mints nothing
-    differently -- the record's coverage/identity gates are independent.
-    The band is a LOCAL-vs-FLEET executor-drift tolerance for the SAME
-    binding: `local_provenance` (this run's DUT provenance) must match the
-    local record's, or the comparison is refused (issue #374) -- an
-    extracted-vs-schematic delta is a real physical difference, and pointing
-    the band at it would manufacture a spurious OUT_OF_BAND finding.
-
-    The counterparty is pinned by content (issue #384): its sha256 and
-    repo-relative `path` are recorded alongside the human-facing
-    `local_record` basename, so the asserted agreement stays auditable
-    against the exact bytes it compared."""
-    local = json.loads(Path(path).read_text())
-    if local_provenance is not None:
-        lp = ((local.get("context") or {}).get("dut_provenance")
-              or (local.get("dut") or {}).get("dut_provenance"))
-        if lp != local_provenance:
-            refuse("CROSS_BINDING_COMPARISON",
-                   f"--compare-local {Path(path).name} is a {lp!r}-provenance record but this "
-                   f"run is {local_provenance!r}: AVG_POWER_CROSS_RUN is a local-vs-fleet "
-                   "executor-drift band for the SAME binding (issue #372), not an "
-                   "extracted-vs-schematic agreement band (issue #374)")
-    lpts = {p["corner_id"]: p.get("measurements", {}) for p in local.get("points", [])}
-    out = {"schema": CROSS_RUN_SCHEMA, "local_record": Path(path).name,
-           "sha256": mk.sha256_file(Path(path)),
-           "path": mk.repo_rel(Path(path)) or str(Path(path).resolve()),
-           "policy_source": "sim/tools/klt_record.py AVG_POWER_CROSS_RUN (issue #372)",
-           "per_quantity": {}, "gaps": [], "status": "within_band"}
-    for cid in sorted(derived):
-        lm = lpts.get(cid)
-        if lm is None:
-            out["gaps"].append(f"{cid}: no matching corner in the local record")
-            continue
-        for name, (kind, tol) in AVG_POWER_CROSS_RUN.items():
-            fv, lv = derived[cid].get(name), lm.get(name)
-            if fv is None or lv is None:
-                out["gaps"].append(f"{cid}/{name}: absent on the "
-                                   + ("fleet side" if fv is None else "local side"))
-                continue
-            delta = fv - lv
-            if kind == "rel":
-                band, move = tol * 100.0, delta / abs(lv) * 100.0
-                band_text = f"within {band:g} % relative (fleet vs local)"
-            else:
-                band, move = tol, delta  # the quantity is already a percentage
-                band_text = f"within {band:g} percentage points absolute (a relative band is meaningless on a near-cancelling ratio)"
-            ok = abs(move) <= band
-            out["per_quantity"][f"{cid}/{name}"] = {
-                "fleet": fv, "local": lv, "delta": delta, "move": move,
-                "band_text": band_text,
-                "status": "within_band" if ok else "OUT_OF_BAND"}
-            if not ok:
-                out["status"] = "OUT_OF_BAND"
-    if out["gaps"] and out["status"] == "within_band":
-        out["status"] = "INCOMPLETE_COMPARISON"
-    return out
-
-
-def cross_run_lines(cmp: dict) -> list[str]:
-    """Markdown for `compare_local_record`, rendered only from that structure."""
-    out = [f"- **Cross-run agreement vs the committed local record** `{cmp['local_record']}` "
-           f"(sha256 `{cmp['sha256'][:16]}`, at `{cmp['path']}`; issue #372; the first "
-           f"local-vs-fleet tolerance stated in this repo; band policy: "
-           f"`{cmp['policy_source']}`): signed deltas, fleet minus local."]
-    for key, e in cmp["per_quantity"].items():
-        out.append(f"  - `{key}`: fleet {fmt(e['fleet'])} vs local {fmt(e['local'])} -> delta "
-                   f"{fmt(e['delta'])} ({'+' if e['move'] >= 0 else ''}{e['move']:.4g}); asserted "
-                   f"{e['band_text']} -- {e['status']}.")
-    if cmp["gaps"]:
-        out += [f"  - not compared: {g}." for g in cmp["gaps"]]
-    if cmp["status"] == "OUT_OF_BAND":
-        out.append("  - OUT OF BAND: a delta outside the asserted band is a finding, not a rounding note -- "
-                   "investigate before trusting fleet records for the 45-corner campaign.")
-    elif cmp["status"] == "INCOMPLETE_COMPARISON":
-        out.append("  - INCOMPLETE COMPARISON: some headline quantity had no counterpart on one side; "
-                   "the comparison does not claim agreement it cannot see.")
-    return out
-
-
-def power_uw(bench: str, cid: str, d: dict) -> float | None:
-    if bench != "comparator-regeneration":
-        return None
-    return d["i_static_ua"] * float(cid.rsplit("_", 1)[1].rstrip("v"))
-
-
-#: Reverse-polarity supplement (issue #158): rung -> (forward measure, reverse
-#: measure, reverse-minus-forward delta). SUPPLEMENTAL ONLY -- never scored;
-#: SPEC above keeps scoring the forward `td_od50_ns`.
-REVERSE_RUNGS = (
-    ("50 mV", "td_od50_ns", "td_od50_rev_ns", "dtd_od50_rev_ps"),
-    ("1 mV", "td_od1_ns", "td_od1_rev_ns", "dtd_od1_rev_ps"),
-    ("0.1 mV", "td_od01_ns", "td_od01_rev_ns", "dtd_od01_rev_ps"),
-)
-REVERSE_PROOF_FIRST = ("dout_od50_rev_first", "dout_od1_rev_first", "dout_od01_rev_first")
-REVERSE_PROOF_END = ("dout_od50_rev_end", "dout_od1_rev_end", "dout_od01_rev_end")
-
-
-def reverse_polarity_summary(derived: dict) -> dict | None:
-    """Per-direction binding corners and direction deltas (issue #158).
-
-    `derived` is {corner_id: {measure: value}}. Returns None when the
-    record's bench carries no reverse ladder (records minted before #158),
-    so older work dirs ingest exactly as before. The binding corner of a
-    direction is the PVT point with the LONGEST delay at that rung; the
-    delta is reverse minus forward in ps (positive = reverse slower). The
-    polarity proof lists every corner whose mirrored sequence did not go
-    HIGH (first strobe, >= 0.9) then LOW (second strobe, <= 0.1) -- such a
-    corner's reverse delay is not a HIGH->LOW decision time."""
-    rows = [d for d in derived.values() if "td_od50_rev_ns" in d]
-    if not rows:
-        return None
-    rungs = []
-    for label, fwd, rev, delta in REVERSE_RUNGS:
-        f = {cid: d[fwd] for cid, d in derived.items() if fwd in d}
-        r = {cid: d[rev] for cid, d in derived.items() if rev in d}
-        dl = {cid: d[delta] for cid, d in derived.items() if delta in d}
-        if not (f and r and dl):
-            continue
-        fw, rw = max(f, key=f.get), max(r, key=r.get)
-        lo, hi = min(dl, key=dl.get), max(dl, key=dl.get)
-        rungs.append({
-            "rung": label, "forward": fwd, "reverse": rev, "delta": delta,
-            "forward_binding": {"corner": fw, "ns": f[fw]},
-            "reverse_binding": {"corner": rw, "ns": r[rw]},
-            "delta_ps": {"min": dl[lo], "min_corner": lo, "max": dl[hi], "max_corner": hi},
-            "slower_direction_at_binding": "reverse" if r[rw] > f[fw] else "forward",
-        })
-    bad = sorted(
-        cid for cid, d in derived.items()
-        if any(d.get(k, 0.0) < 0.9 for k in REVERSE_PROOF_FIRST)
-        or any(d.get(k, 1.0) > 0.1 for k in REVERSE_PROOF_END)
-    )
-    tau = {cid: d["tau_rev_ps"] for cid, d in derived.items() if "tau_rev_ps" in d}
-    out = {"scored": False, "rungs": rungs, "polarity_proof_failing_corners": bad}
-    if tau:
-        w = max(tau, key=tau.get)
-        out["tau_rev_binding"] = {"corner": w, "ps": tau[w]}
-    return out
-
-
-def reverse_polarity_lines(summary: dict | None) -> list[str]:
-    """Markdown bullets for the supplemental reverse-polarity section."""
-    if summary is None:
-        return []
-    lines = [
-        "- **Supplemental: reverse-polarity (HIGH->LOW) decision time** (issue #158) -- "
-        "CHARACTERIZATION ONLY, NOT SCORED: the score line above reads the forward "
-        "(LOW->HIGH) `td_od50_ns` exactly as before; no spec row, signoff envelope or "
-        "DR-0005 metric reads these columns.",
-    ]
-    for r in summary["rungs"]:
-        lines.append(
-            f"  - {r['rung']}: forward binding `{r['forward']}` {r['forward_binding']['ns']:.6g} ns "
-            f"@ `{r['forward_binding']['corner']}`; reverse binding `{r['reverse']}` "
-            f"{r['reverse_binding']['ns']:.6g} ns @ `{r['reverse_binding']['corner']}`; "
-            f"`{r['delta']}` (reverse - forward) {r['delta_ps']['min']:.4g} ps "
-            f"@ `{r['delta_ps']['min_corner']}` .. {r['delta_ps']['max']:.4g} ps "
-            f"@ `{r['delta_ps']['max_corner']}`; slower direction at binding: {r['slower_direction_at_binding']}."
-        )
-    if "tau_rev_binding" in summary:
-        t = summary["tau_rev_binding"]
-        lines.append(f"  - `tau_rev_ps` max {t['ps']:.6g} ps @ `{t['corner']}`.")
-    bad = summary["polarity_proof_failing_corners"]
-    lines.append(
-        "  - Reverse-sequence polarity proof (`dout_*_rev_first` >= 0.9 then "
-        f"`dout_*_rev_end` <= 0.1 at all three rungs): failing corners: {bad or 'none'}."
-    )
-    return lines
-
-
-#: Issue #273: the latch-decision polarity measurements each bench REQUIRES
-#: to be evaluated before a record may claim functional correctness. Only the
-#: NAMES live here; the thresholds always come from the generation-time
-#: (bundled, staged) manifest's `checks`, so they are the ratified manifest
-#: bounds the record was minted against, never a copy hard-coded in this tool.
-#: A required name with no `min`/`max` bound in that manifest cannot pass.
-#: Any further `dout_*` bound in the manifest is evaluated as well.
-DECISION_CHECKS = {
-    # tb.json: the second-strobe (end) answer must be positive AND the
-    # first-strobe answer negative -- together they prove the latch flipped.
-    "comparator-regeneration": ("dout_od50_first", "dout_od1_first", "dout_od01_first",
-                                "dout_od50_end", "dout_od1_end", "dout_od01_end"),
-    # tb.json: every instance must still decide correctly while kicked.
-    "comparator-kickback": ("dout_1k_end", "dout_float_small_end", "dout_float_big_end"),
-}
-DECISION_SCHEMA = "decision-correctness/1"
-
-
-def _decision_phase(name: str) -> str:
-    return "first" if name.endswith("_first") else "end" if name.endswith("_end") else "other"
-
-
-def decision_correctness(bench: str, tb, derived: dict, expected_ids) -> dict | None:
-    """Structured latch-decision correctness (issue #273), or None for a bench
-    with no decision checks.
-
-    Evaluates every `DECISION_CHECKS[bench]` measurement (plus any other
-    `dout_*` bound) of every EXPECTED corner against the generation-time
-    manifest's `min`/`max`, with `report.point_check_outcome`'s semantics
-    (value < min or value > max is wrong). Per check the status is `pass`,
-    `fail` (a finite value on the wrong side of its bound: a wrong decision)
-    or `missing` (absent / non-finite value, a corner that derived no result,
-    or a required check with no bound). A corner is `fail` if any check fails,
-    else `missing` if any is missing, else `pass`. The rollup is `fail` if any
-    corner has a wrong decision, else `incomplete` if anything is missing,
-    else `pass` -- so absent evidence can never roll up to `pass`.
-
-    This is FUNCTIONAL correctness only; it is independent of coverage /
-    provenance (`complete`, `citable`, `reference`) and of target compliance
-    (`within_target`), and it does not change any of them."""
-    required = DECISION_CHECKS.get(bench)
-    if required is None:
-        return None
-    extra = sorted(n for n in tb.checks if n.startswith("dout_") and n not in required)
-    names = list(required) + extra
-    bounds = {n: {k: (tb.checks.get(n) or {})[k] for k in ("min", "max") if k in (tb.checks.get(n) or {})}
-              for n in names}
-    per_corner: dict = {}
-    failures: list = []
-    missing: list = []
-    for cid in sorted(set(expected_ids) | set(derived)):
-        d = derived.get(cid)
-        if d is None:
-            per_corner[cid] = {"status": "missing", "checks": {}}
-            missing.append({"corner": cid, "measurement": None,
-                            "reason": "no derived result for this corner (see problems)"})
-            continue
-        checks: dict = {}
-        for n in names:
-            b, v = bounds[n], d.get(n)
-            entry = {"phase": _decision_phase(n), "value": v if _finite(v) else None, **b}
-            if not b:
-                entry["status"], reason = "missing", "no min/max bound in the generation-time manifest"
-            elif not _finite(v):
-                entry["status"], reason = "missing", "measurement absent or non-finite"
-            else:
-                wrong = ("min" in b and v < b["min"]) or ("max" in b and v > b["max"])
-                entry["status"], reason = ("fail", "wrong decision") if wrong else ("pass", "")
-            checks[n] = entry
-            if entry["status"] == "fail":
-                failures.append({"corner": cid, "measurement": n, "phase": entry["phase"], "value": v, **b})
-            elif entry["status"] == "missing":
-                missing.append({"corner": cid, "measurement": n, "reason": reason})
-        sts = {c["status"] for c in checks.values()}
-        per_corner[cid] = {"status": "fail" if "fail" in sts else "missing" if "missing" in sts or not checks else "pass",
-                           "checks": checks}
-    n_pass = sum(c["status"] == "pass" for c in per_corner.values())
-    status = "fail" if failures else "incomplete" if (missing or not per_corner) else "pass"
-    return {
-        "schema": DECISION_SCHEMA,
-        "status": status,
-        "bounds_source": "generation-time testbench manifest `checks` (record `testbench.manifest_sha256`)",
-        "checks": {n: dict(bounds[n], phase=_decision_phase(n), required=n in required) for n in names},
-        "corners_expected": len(set(expected_ids)),
-        "corners_evaluated": sum(bool(c["checks"]) for c in per_corner.values()),
-        "corners_pass": n_pass,
-        "corners_fail": sum(c["status"] == "fail" for c in per_corner.values()),
-        "failures": failures,
-        "missing": missing,
-        "per_corner": per_corner,
-    }
-
-
-def _bound_text(e: dict) -> str:
-    return " and ".join(f"{op} {e[k]:g}" for k, op in (("min", ">="), ("max", "<=")) if k in e) or "no bound"
-
-
-def decision_lines(dc: dict, bench: str) -> list[str]:
-    """Markdown for `decision_correctness`, rendered ONLY from that structure
-    (so the record's JSON and Markdown cannot disagree)."""
-    title = {"comparator-regeneration": "Decision correctness (first strobe negative, second strobe positive)",
-             "comparator-kickback": "Decision correctness while kicked"}.get(bench, "Decision correctness")
-    rule = "; ".join(f"`{n}` {_bound_text(c)}" for n, c in dc["checks"].items())
-    out = [f"- **{title}** (`decision_correctness.status` = `{dc['status']}`; bounds from the generation-time manifest: "
-           f"{rule}): {dc['corners_pass']}/{dc['corners_expected']} expected corners pass, "
-           f"{dc['corners_fail']} with a wrong decision, {len(dc['missing'])} missing check(s)."]
-    if dc["status"] == "fail":
-        out.append("  - FUNCTIONAL FAILURE: the delay/kickback numbers at the corners below were taken on a "
-                   "wrong decision and do not establish functional verification, whatever their target score.")
-    out += [f"  - wrong decision: `{f['corner']}` `{f['measurement']}` = {fmt(f['value'])} (required {_bound_text(f)})"
-            for f in dc["failures"][:60]]
-    out += [f"  - missing: `{m['corner']}`" + (f" `{m['measurement']}`" if m["measurement"] else "") + f" -- {m['reason']}"
-            for m in dc["missing"][:60]]
-    return out
-
-
-def git_state() -> tuple[str, bool]:
-    """INGEST-time checkout: (full 40-char commit, derivation tooling dirty?).
-
-    Full SHA so it compares like-for-like with the bundle's origin commit
-    (mk_klt_request.git_state, `rev-parse HEAD`); callers abbreviate it for
-    the record's existing short-SHA fields (issue #272).
-
-    Only the code that turns raw values into the record (sim/tools,
-    sim/harness) matters here; the simulated sources' identity and dirty
-    state come from the source bundle (see mk_klt_request.git_state)."""
-    sha = subprocess.check_output(["git", "-C", str(REPO), "rev-parse", "HEAD"], text=True).strip()
-    dirty = bool(subprocess.check_output(["git", "-C", str(REPO), "status", "--porcelain", "--untracked-files=all", "--", "sim/tools", "sim/harness"], text=True).strip())
-    return sha, dirty
-
-
-def git_blob(commit: str, path: str) -> bytes | None:
-    """`path` as committed at `commit`, or None if this clone cannot read it."""
-    try:
-        return subprocess.check_output(["git", "-C", str(REPO), "cat-file", "blob", f"{commit}:{path}"],
-                                       stderr=subprocess.DEVNULL)
-    except (subprocess.CalledProcessError, OSError):
-        return None
-
-
-def klt_version() -> str:
-    return subprocess.check_output(["klt", "--version"], text=True).strip()
-
-
-def refuse(code: str, msg: str):
-    """Abort BEFORE anything is published, with a named diagnostic."""
-    raise SystemExit(f"{code}: {msg}")
-
-
-def _staged_path(work: Path, rel: str) -> Path:
-    p = Path(rel)
-    if p.is_absolute() or ".." in p.parts:
-        refuse("SOURCE_BUNDLE_INCONSISTENT", f"staged path {rel!r} escapes the work dir")
-    return work / p
-
-
-def load_bundle(work: Path, bench: str) -> dict:
-    """work dir -> its source bundle (refuses a legacy / foreign bundle)."""
-    path = work / mk.BUNDLE_NAME
-    if not path.is_file():
-        refuse("LEGACY_WORKDIR_UNBOUND",
-               f"{work} has no {mk.BUNDLE_NAME}: it predates source binding (issue #151), so the "
-               "sources that produced its reports cannot be established and no reference record "
-               "can be minted from it. Re-run from a clean commit, or pass --legacy-diagnostic "
-               "for a NON-CITABLE printout (nothing is written).")
-    try:
-        b = json.loads(path.read_text())
-    except json.JSONDecodeError as e:
-        refuse("SOURCE_BUNDLE_UNSUPPORTED", f"{path} is not valid JSON: {e}")
-    if b.get("schema") != mk.BUNDLE_SCHEMA or b.get("version") != mk.BUNDLE_VERSION:
-        refuse("SOURCE_BUNDLE_UNSUPPORTED",
-               f"{path}: schema {b.get('schema')!r} version {b.get('version')!r}; this tool reads "
-               f"{mk.BUNDLE_SCHEMA!r} version {mk.BUNDLE_VERSION}")
-    if b.get("bench") != bench:
-        refuse("BENCH_MISMATCH", f"{path} was generated for {b.get('bench')!r}, not {bench!r}")
-    return b
-
-
-def check_dut_selection(b: dict, dut_arg: str | None) -> None:
-    """`--dut` at ingest, if given, must name the bundle's selection."""
-    if dut_arg is None:
-        return
-    d = b["dut"]
-    ok = dut_arg in (d.get("selector"), d.get("dut_id"), d.get("key"))
-    if not ok and Path(dut_arg).is_file():
-        p = Path(dut_arg).resolve()
-        ok = (mk.repo_rel(p, REPO) or str(p)) == d.get("binding_config")
-    if not ok:
-        refuse("DUT_SELECTION_MISMATCH",
-               f"--dut {dut_arg!r} but the work dir was generated for DUT {d.get('dut_id')!r} "
-               f"(selector {d.get('selector')!r}); a report cannot be re-attributed to another DUT")
-
-
-def verify_staged(work: Path, b: dict, names: dict) -> None:
-    """Re-hash every staged input and cross-check the bundle's own fields."""
-    staged = b.get("staged") or {}
-    for rel, want in sorted(staged.items()):
-        f = _staged_path(work, rel)
-        if not f.is_file():
-            refuse("STAGED_SOURCE_MISSING", f"{rel} is listed in the source bundle but absent")
-        got = mk.sha256_file(f)
-        if got != want:
-            refuse("STAGED_SOURCE_TAMPERED",
-                   f"{rel} sha256 {got[:16]} != {want[:16]} recorded at request generation")
-    d, t = b["dut"], b["testbench"]
-    expect = {
-        d["staged_netlist"]: d["netlist_sha256"],
-        f"{t['staged_dir']}/{t['netlist']}": t["netlist_sha256"],
-        f"{t['staged_dir']}/{htb.MANIFEST_NAME}": t["manifest_sha256"],
-    }
-    for n, r in (b.get("requests") or {}).items():
-        expect[r["request"]] = r["request_sha256"]
-        expect[r["netlist"]] = r["netlist_sha256"]
-    for rel, want in expect.items():
-        if staged.get(rel) != want:
-            refuse("SOURCE_BUNDLE_INCONSISTENT",
-                   f"{rel}: bundle identity sha256 {str(want)[:16]} is not the staged sha256 "
-                   f"{str(staged.get(rel))[:16]}")
-    binding = json.loads(_staged_path(work, d["staged_binding"]).read_text())
-    if (binding.get("key") != d.get("key") or mk.canonical_sha256(binding.get("entry")) != d["binding_entry_sha256"]):
-        refuse("SOURCE_BUNDLE_INCONSISTENT", "staged DUT binding entry does not match the bundle's binding hash")
-    if sorted(b.get("requests") or {}) != sorted(names):
-        refuse("SOURCE_BUNDLE_INCONSISTENT",
-               f"bundle requests {sorted(b.get('requests') or {})} != expected legs {sorted(names)}")
-    sources = {rel: h for rel, h in staged.items() if rel.startswith(f"{mk.SOURCES_DIR}/")}
-    for n, (leg, v) in names.items():
-        r = b["requests"][n]
-        req = json.loads((work / r["request"]).read_text())
-        if req.get("netlist") != r["netlist"] or r.get("leg") != leg or abs(float(r.get("vdd")) - v) > 1e-9:
-            refuse("SOURCE_BUNDLE_INCONSISTENT", f"request {n} does not name its bundled body netlist / leg / supply")
-        # The body must declare every staged source's sha256: that is what
-        # makes the body hash a report quotes bind the included CONTENT (a
-        # report without a netlist_closure is linked through it alone).
-        declared = mk.declared_source_shas((work / r["netlist"]).read_text())
-        if declared != sources:
-            diff = sorted(set(declared.items()) ^ set(sources.items()))
-            refuse("SOURCE_BUNDLE_INCONSISTENT",
-                   f"{r['netlist']} source-sha256 lines do not match the staged sources: {diff[:4]}")
-
-
-def _report_netlist_sha(report: dict) -> str | None:
-    env = report.get("environment") or {}
-    if env.get("netlist_sha256"):
-        return env["netlist_sha256"]
-    h = ((report.get("provenance") or {}).get("input") or {}).get("content_hash") or ""
-    return h.split(":", 1)[1] if h.startswith("sha256:") else None
-
-
-def check_engine_floor(b: dict, reports: dict, allow_drift: bool = False) -> dict:
-    """Enforce the ngspice minimum major on every ingested report (issue #269).
-
-    The floor is the one SNAPSHOTTED into the source bundle at generation
-    (`b["toolchain"]`), so a later sim/toolchain.json change does not alter
-    what an originating bundle means. A LEGACY bundle (written before this
-    gate, no `toolchain` key) has no recorded floor; the conservative policy
-    is to apply today's checkout floor and stamp the record
-    `floor_source = "ingest-checkout (legacy bundle)"`. Existing committed
-    records are never re-derived.
-
-    Missing / malformed / wrong-engine / below-floor / mixed-version reports
-    are violations. Without `allow_drift` they refuse BEFORE anything is
-    written. With it (`--allow-engine-drift`, never inferred) ingestion
-    proceeds as an explicitly NON-CITABLE diagnostic and the override and
-    violations are stamped into the record.
-    -> {"ngspice_min_major", "floor_source", "observed", "violations",
-    "override", "noncite"}"""
-    snap = b.get("toolchain")
-    if isinstance(snap, dict) and snap.get("ngspice_min_major") is not None:
-        floor, source = int(snap["ngspice_min_major"]), "source-bundle"
-    elif isinstance(snap, dict):
-        floor, source = None, "source-bundle (no ngspice floor pinned)"
-    else:
-        floor = htc.load_pins().get("ngspice_min_major")
-        floor = None if floor is None else int(floor)
-        source = "ingest-checkout (legacy bundle)"
-    violations: list[str] = []
-    observed: dict[str, str | None] = {}
-    majors = set()
-    for n, rep in sorted(reports.items()):
-        env = rep.get("environment") or {}
-        eng, ver = env.get("engine"), env.get("engine_version")
-        observed[n] = None if ver is None else str(ver)
-        if eng is not None and str(eng).lower() != "ngspice":
-            violations.append(f"report-{n}.json: engine {eng!r}, not ngspice")
-            continue
-        if ver is None or ver == "":
-            violations.append(f"report-{n}.json: no environment.engine_version")
-            continue
-        major = htc.engine_major(ver)
-        if major is None:
-            violations.append(f"report-{n}.json: unparseable engine_version {ver!r}")
-            continue
-        majors.add(major)
-        if floor is not None and major < floor:
-            violations.append(f"report-{n}.json: ngspice major {major} is below the floor {floor}")
-    if len(set(v for v in observed.values())) > 1:
-        violations.append(f"mixed engine versions across reports: {sorted({str(v) for v in observed.values()})}")
-    if violations and not allow_drift:
-        refuse("ENGINE_FLOOR_VIOLATION",
-               f"ngspice floor {floor} ({source}): " + "; ".join(violations[:6])
-               + " -- no record written. Pass --allow-engine-drift to retain a NON-CITABLE diagnostic.")
-    noncite = [f"engine floor override: {v}" for v in violations]
-    return {"ngspice_min_major": floor, "floor_source": source,
-            "observed": sorted({v for v in observed.values() if v is not None}),
-            "violations": violations, "override": bool(violations and allow_drift), "noncite": noncite}
-
-
-_OPEN_PDKS_VERSION = re.compile(r"open_pdks\s+([0-9a-fA-F]{40})")
-_SHA256 = re.compile(r"(?:sha256:)?([0-9a-fA-F]{64})")
-
-
-def report_pdk_identity(rep: dict) -> tuple[str | None, str | None, list[str]]:
-    """-> (variant, open_pdks revision, problems) from one report's EXECUTOR
-    metadata (`provenance.pdk`). Anything not exactly the observed shape
-    (`{"name": "gf180mcuD", "version": "open_pdks <40-hex>"}`) is a problem,
-    never a guess."""
-    pdk = (rep.get("provenance") or {}).get("pdk")
-    if not isinstance(pdk, dict):
-        return None, None, ["no provenance.pdk identity"]
-    problems = []
-    name, ver = pdk.get("name"), pdk.get("version")
-    if not isinstance(name, str) or not name:
-        name = None
-        problems.append("no provenance.pdk.name")
-    rev = None
-    if not isinstance(ver, str) or not ver:
-        problems.append("no provenance.pdk.version")
-    else:
-        m = _OPEN_PDKS_VERSION.fullmatch(ver.strip())
-        if m:
-            rev = m.group(1).lower()
-        else:
-            problems.append(f"unparseable provenance.pdk.version {ver!r}")
-    return name, rev, problems
-
-
-def check_pdk_identity(work: Path, b: dict, reports: dict, allow_drift: bool = False) -> dict:
-    """Qualify every ingested leg against the exact open_pdks revision and PDK
-    variant (issue #283). Required identity is the bundle's snapshot; a legacy
-    bundle falls back to the ingest checkout's pin and the variant its own
-    requests select, stamped as such. Observed identity is only what the
-    EXECUTOR reported. Violations refuse before any write unless
-    `allow_drift` (explicit `--allow-pdk-drift`), which keeps a NON-CITABLE
-    diagnostic. Model-library hashes are recorded for traceability only.
-    -> {"required", "required_source", "observed", "model_lib_sha256",
-    "violations", "override", "noncite"}"""
-    snap = b.get("toolchain")
-    if isinstance(snap, dict) and snap.get("open_pdks"):
-        req_rev, req_var, source = str(snap["open_pdks"]).lower(), snap.get("pdk_variant"), "source-bundle"
-    elif isinstance(snap, dict) and "open_pdks" in snap:
-        req_rev, req_var, source = None, snap.get("pdk_variant"), "source-bundle (no open_pdks pinned)"
-    else:
-        pin = htc.load_pins().get("open_pdks")
-        req_rev, req_var, source = (str(pin).lower() if pin else None), None, "ingest-checkout (legacy bundle)"
-    if req_var is not None:
-        # The snapshot variant and the variant each bundled (hash-verified)
-        # request selects are both the bundle's own claims: a disagreement is
-        # a contradiction, not executor drift, so no override applies.
-        for n, r in sorted((b.get("requests") or {}).items()):
-            try:
-                got = (json.loads((work / r["request"]).read_text()).get("models") or {}).get("pdk")
-            except (OSError, ValueError, KeyError, TypeError, AttributeError):
-                got = None
-            if got != req_var:
-                refuse("SOURCE_BUNDLE_INCONSISTENT",
-                       f"toolchain snapshot pdk_variant {req_var!r}, but request {n} selects models.pdk {got!r}")
-    if req_var is None:
-        variants = set()
-        for r in (b.get("requests") or {}).values():
-            try:
-                variants.add((json.loads((work / r["request"]).read_text()).get("models") or {}).get("pdk"))
-            except (OSError, ValueError, KeyError, TypeError):
-                variants.add(None)
-        req_var = variants.pop() if len(variants) == 1 else None
-    violations: list[str] = []
-    if not req_rev:
-        violations.append("no required open_pdks revision is pinned for this bundle")
-    if not req_var:
-        violations.append("required PDK variant cannot be established from the bundle")
-    seen: dict[str, tuple] = {}
-    hashes: dict[str, str | None] = {}
-    for n, rep in sorted(reports.items()):
-        name, rev, problems = report_pdk_identity(rep)
-        v = [f"report-{n}.json: {p}" for p in problems]
-        if name is not None and req_var and name != req_var:
-            v.append(f"report-{n}.json: PDK variant {name!r}, required {req_var!r}")
-        if rev is not None and req_rev and rev != req_rev:
-            v.append(f"report-{n}.json: open_pdks {rev}, required {req_rev}")
-        deck = ((rep.get("provenance") or {}).get("deck") or {}).get("content_hash")
-        envh = (rep.get("environment") or {}).get("models_lib_sha256")
-        dm, em = (_SHA256.fullmatch(x) if isinstance(x, str) else None for x in (deck, envh))
-        if dm and em and dm.group(1).lower() != em.group(1).lower():
-            v.append(f"report-{n}.json: contradictory model hashes (provenance.deck {dm.group(1)[:12]} vs "
-                     f"environment.models_lib_sha256 {em.group(1)[:12]})")
-        # provenance.deck.content_hash is the MODEL-LIBRARY hash (sm141064.ngspice),
-        # not the netlist hash: verified equal to environment.models_lib_sha256
-        # in committed fleet reports (e.g. report-main-v3.30.json).
-        hashes[n] = (em or dm).group(1).lower() if (em or dm) else None
-        seen[n] = (name, rev)
-        violations += v
-    if len({s for s in seen.values()}) > 1:
-        violations.append(f"mixed PDK identities across legs: {sorted({str(s) for s in seen.values()})}")
-    if len({h for h in hashes.values() if h}) > 1:
-        violations.append("mixed model-library hashes across legs")
-    if violations and not allow_drift:
-        refuse("PDK_QUALIFICATION_FAILED",
-               f"required {req_var} / open_pdks {req_rev} ({source}): " + "; ".join(violations[:6])
-               + " -- no record written. Pass --allow-pdk-drift to retain a NON-CITABLE diagnostic.")
-    return {"required": {"open_pdks": req_rev, "pdk_variant": req_var}, "required_source": source,
-            "observed": [{"pdk_variant": s[0], "open_pdks": s[1]} for s in sorted({s for s in seen.values()}, key=str)],
-            "model_lib_sha256": sorted({h for h in hashes.values() if h}),
-            "violations": violations, "override": bool(violations and allow_drift),
-            "noncite": [f"PDK qualification override: {x}" for x in violations]}
-
-
-def verify_reports(work: Path, b: dict, names: dict, reports: dict) -> list[str]:
-    """Link each report to its submitted request/body -> informational notes."""
-    notes = []
-    for n in names:
-        r, rep = b["requests"][n], reports[n]
-        got = _report_netlist_sha(rep)
-        if not got:
-            refuse("REPORT_UNLINKED",
-                   f"report-{n}.json carries no environment.netlist_sha256 / provenance.input "
-                   "content hash; it cannot be tied to the submitted body netlist")
-        if got != r["netlist_sha256"]:
-            refuse("REPORT_SOURCE_MISMATCH",
-                   f"report-{n}.json simulated netlist sha256 {got[:16]}, but the bundled "
-                   f"{r['netlist']} is {r['netlist_sha256'][:16]}: the report was not produced "
-                   "from this request set")
-        env = rep.get("environment") or {}
-        closure = env.get("netlist_closure")
-        if isinstance(closure, list):
-            shas = {e.get("sha256") for e in closure if isinstance(e, dict)}
-            # The probe leg (issue #374) includes the PROBE fragment, not the
-            # bench's main one: its closure must carry the probe deck's own
-            # staged sha instead.
-            if r.get("leg") == "probe" and b.get("probe"):
-                frag = ("probe fragment",
-                        (b.get("staged") or {})
-                        .get(f"{b['testbench']['staged_dir']}/{b['probe']['probe_deck']}"))
-                if frag[1] is None:
-                    refuse("SOURCE_BUNDLE_INCONSISTENT",
-                           f"{b['probe']['probe_deck']} is not in the bundle's staged tree")
-            else:
-                frag = ("testbench fragment", b["testbench"]["netlist_sha256"])
-            for what, h in (("DUT netlist", b["dut"]["netlist_sha256"]), frag):
-                if h not in shas:
-                    refuse("REPORT_SOURCE_MISMATCH",
-                           f"report-{n}.json include closure has no file with the bundled {what} "
-                           f"sha256 {str(h)[:16]}")
-        else:
-            notes.append(f"report-{n}.json has no netlist_closure; included sources are bound "
-                         "through the body netlist hash, whose source-sha256 lines name every "
-                         "staged source's content")
-        req = json.loads((work / r["request"]).read_text())
-        want_m = sorted(m["name"] for m in req.get("measurements", []))
-        if isinstance(rep.get("measurements"), list):
-            got_m = sorted(m.get("name") for m in rep["measurements"])
-            if got_m != want_m:
-                refuse("REPORT_REQUEST_MISMATCH",
-                       f"report-{n}.json measures {got_m}, the submitted request {want_m}")
-        mc_req, mc_rep = req.get("monte_carlo"), env.get("monte_carlo")
-        if mc_req and mc_rep:
-            for k in ("n", "seed", "vary"):
-                if k in mc_req and k in mc_rep and mc_req[k] != mc_rep[k]:
-                    refuse("REPORT_REQUEST_MISMATCH",
-                           f"report-{n}.json monte_carlo {k} = {mc_rep[k]!r}, request {mc_req[k]!r}")
-    return notes
-
-
-def verify_origin_commit(b: dict) -> list[str]:
-    """A bundle that claims a CLEAN commit: its staged bytes must be that
-    commit's files. -> reasons the claim cannot be checked (non-citable);
-    refuses outright on a contradiction.
-
-    DR-0008 pinned sources (origin.pinned_sources: gitignored file sources
-    staged into the record) are checked by the class's own legs instead of an
-    origin-commit lookup, which cannot succeed for them by construction --
-    the generation path is not a blob at the origin commit (it is ignored),
-    and the committed copy of the staged bytes is a blob only of the record's
-    OWN later commit, which does not exist until the record lands. The staged
-    copy's identity is therefore verified at ingest by the legs available
-    there -- staged bytes present and sha256-matched (verify_staged),
-    referenced by every deck including the probe decks (verify_staged) --
-    while the committed leg is structural: _archive_record copies the staged
-    tree beside the record, and a reader of a committed record reads those
-    bytes from that record's own commit. The one origin-side leg that REMAINS
-    here is the contradiction guard: a pinned path that IS a blob at the
-    origin commit is a tracked file git vouches for, and the class must not
-    override that -- its staged copy has to match, else refuse."""
-    o = b["origin"]
-    if o.get("dirty"):
-        return []
-    d, t = b["dut"], b["testbench"]
-    pinned = sorted(o.get("pinned_sources") or [])
-    for rel in pinned:
-        if Path(rel).is_absolute() or ".." in Path(rel).parts:
-            refuse("SOURCE_BUNDLE_INCONSISTENT",
-                   f"pinned source {rel!r} is not a repo-relative path; the DR-0008 class "
-                   "covers gitignored sources inside the repository only")
-        if rel not in (d["netlist"], d["binding_config"]):
-            refuse("SOURCE_BUNDLE_INCONSISTENT",
-                   f"pinned source {rel!r} is neither the DUT netlist nor its binding config; "
-                   "the DR-0008 class covers the staged sources only")
-    unverified = []
-    checks = {path: h for path, h in (
-        (d["netlist"], d["netlist_sha256"]),
-        (f"{t['dir']}/{t['netlist']}", t["netlist_sha256"]),
-        (f"{t['dir']}/{htb.MANIFEST_NAME}", t["manifest_sha256"]),
-    ) if path not in pinned}
-    # stage_sources copies EVERY file in the testbench dir (e.g. the
-    # tb_vosprobe.spice offset-probe fragments), and the bundle hashes each.
-    # They are not .included by the body netlist, but a clean-commit claim
-    # covers the whole staged testbench, so check them against the commit too.
-    stdir = t["staged_dir"].rstrip("/") + "/"
-    for rel, h in sorted((b.get("staged") or {}).items()):
-        if rel.startswith(stdir):
-            checks.setdefault(f"{t['dir']}/{rel[len(stdir):]}", h)
-    for path, want in checks.items():
-        data = git_blob(o["commit"], path)
-        got = None if data is None else mk.sha256_bytes(data)
-        if got is None:
-            unverified.append(f"{path} @ {o['commit'][:7]} not readable from this clone")
-        elif got != want:
-            refuse("SOURCE_COMMIT_MISMATCH",
-                   f"bundle claims clean commit {o['commit'][:7]}, but {path} there is "
-                   f"{got[:16]}, staged {want[:16]}")
-    for rel in pinned:
-        blob = git_blob(o["commit"], rel)
-        if blob is None:
-            continue  # absent at the origin commit: exactly the DR-0008 shape
-        if rel == d["binding_config"]:
-            # The staged binding copy is a derived document, not a copy of
-            # the config's bytes: compare the committed config's selected
-            # entry with the staged binding, like the non-pinned leg below.
-            doc = json.loads(blob)
-            entry = doc["duts"].get(d["key"]) if "duts" in doc else doc
-            if mk.canonical_sha256(entry) != d["binding_entry_sha256"]:
-                refuse("SOURCE_COMMIT_MISMATCH",
-                       f"{rel} is committed at {o['commit'][:7]} (a tracked file git vouches "
-                       f"for), but its {d['key']!r} entry differs from the staged binding: "
-                       "the DR-0008 pinned-source class does not apply")
-            continue
-        if mk.sha256_bytes(blob) != (b.get("staged") or {}).get(d["staged_netlist"]):
-            refuse("SOURCE_COMMIT_MISMATCH",
-                   f"{rel} is committed at {o['commit'][:7]} (a tracked file git vouches "
-                   f"for), but its staged copy differs: the DR-0008 pinned-source class "
-                   "does not apply")
-    if d["binding_config"] not in pinned:
-        blob = git_blob(o["commit"], d["binding_config"])
-        if blob is None:
-            unverified.append(f"{d['binding_config']} @ {o['commit'][:7]} not readable from this clone")
-        else:
-            doc = json.loads(blob)
-            entry = doc["duts"].get(d["key"]) if "duts" in doc else doc
-            if mk.canonical_sha256(entry) != d["binding_entry_sha256"]:
-                refuse("SOURCE_COMMIT_MISMATCH",
-                       f"bundle claims clean commit {o['commit'][:7]}, but its {d['binding_config']} "
-                       f"entry {d['key']!r} differs from the staged binding")
-    # else: the pinned loop above compares the committed config's selected
-    # entry with the staged binding; nothing to add here.
-    unverified += _verify_toolchain_snapshot(o["commit"], b.get("toolchain"))
-    return unverified
-
-
-# Snapshot fields that must equal the pin file at the origin commit. Each is
-# only compared when the snapshot carries it (pre-#283 bundles lack open_pdks).
-_SNAPSHOT_PINS = ("open_pdks", "ngspice_min_major")
-
-
-def _verify_toolchain_snapshot(commit: str, snap) -> list[str]:
-    """The toolchain snapshot (ngspice floor #269, open_pdks pin #283) is
-    bound to the CLEAN origin commit: its pin file there must hash to the
-    recorded sha256 and parse to the recorded pins. Unreadable -> a reason the
-    record is non-citable; a contradiction refuses SOURCE_COMMIT_MISMATCH.
-    Legacy bundles without a snapshot are qualified against the ingest
-    checkout instead (stamped so), so there is nothing to bind here."""
-    if not isinstance(snap, dict):
-        return []
-    path, want = snap.get("file"), snap.get("sha256")
-    if not path or not want:
-        return [f"toolchain snapshot names no pin file/sha256 to verify at {commit[:7]}"]
-    if snap.get("commit") and not _same_commit(str(snap["commit"]), commit):
-        refuse("SOURCE_COMMIT_MISMATCH",
-               f"toolchain snapshot was taken at {str(snap['commit'])[:7]}, but the bundle claims "
-               f"clean commit {commit[:7]}")
-    blob = git_blob(commit, path)
-    if blob is None:
-        return [f"{path} @ {commit[:7]} not readable from this clone"]
-    got = mk.sha256_bytes(blob)
-    if got != want:
-        refuse("SOURCE_COMMIT_MISMATCH",
-               f"bundle claims clean commit {commit[:7]}, but {path} there is {got[:16]}, "
-               f"toolchain snapshot {str(want)[:16]}")
-    try:
-        pins = json.loads(blob)
-    except ValueError:
-        pins = None
-    if not isinstance(pins, dict):
-        refuse("SOURCE_COMMIT_MISMATCH", f"{path} @ {commit[:7]} is not a pin object")
-    for k in _SNAPSHOT_PINS:
-        if k in snap and snap[k] != pins.get(k):
-            refuse("SOURCE_COMMIT_MISMATCH",
-                   f"toolchain snapshot {k} = {snap[k]!r}, but {path} @ {commit[:7]} pins {pins.get(k)!r}")
-    return []
-
-
-def checkout_drift(b: dict, repo: Path | None = None) -> list[str]:
-    """What in TODAY's checkout differs from the bundle's sources (named)."""
-    repo = Path(repo or REPO)
-    d, t = b["dut"], b["testbench"]
-    drift = []
-
-    def sha(p: Path) -> str | None:
-        return mk.sha256_file(p) if p.is_file() else None
-
-    if sha(repo / t["dir"] / t["netlist"]) != t["netlist_sha256"]:
-        drift.append(f"testbench fragment `{t['dir']}/{t['netlist']}`")
-    if sha(repo / t["dir"] / htb.MANIFEST_NAME) != t["manifest_sha256"]:
-        drift.append(f"testbench manifest `{t['dir']}/{htb.MANIFEST_NAME}`")
-    cfg = Path(d["binding_config"])
-    cfg = cfg if cfg.is_absolute() else repo / cfg
-    try:
-        doc = json.loads(cfg.read_text())
-        if "duts" in doc:
-            key = d["selector"] if d.get("selector") and d["selector"] in doc["duts"] else doc.get("active")
-            entry = doc["duts"].get(key)
-        else:
-            key, entry = None, doc
-    except (OSError, ValueError, AttributeError) as e:
-        return drift + [f"DUT binding `{d['binding_config']}` unreadable ({e})"]
-    if key != d.get("key"):
-        drift.append(f"selected DUT (`{d['binding_config']}` now selects {key!r}, generated for {d.get('key')!r})")
-    if entry is None:
-        return drift + [f"DUT binding entry {key!r} missing"]
-    if mk.canonical_sha256(entry) != d["binding_entry_sha256"]:
-        drift.append(f"DUT binding entry {key!r} (params/netlist/provenance)")
-    net = (repo / "sim" / str(entry.get("netlist", ""))).resolve()
-    if sha(net) != d["netlist_sha256"]:
-        drift.append(f"DUT netlist `{mk.repo_rel(net, repo) or net}`")
-    return drift
-
-
-def dispatch(work: Path, names: list[str]) -> None:
+def dispatch(work: Path, names: list[str], *, backend=None, sim_command=("klt", "sim")) -> None:
     """Submit every request concurrently (each is a batch job on the fleet)."""
-    backend = os.environ.get("KLT_SIM_BACKEND", "")
+    if backend is None:
+        backend = os.environ.get("KLT_SIM_BACKEND", "")
     if backend not in ("batch", "remote"):
         raise SystemExit(
             f"KLT_SIM_BACKEND={backend!r}: refusing to run a multi-unit grid on a "
@@ -1638,7 +790,7 @@ def dispatch(work: Path, names: list[str]) -> None:
         # dispatch worker instead of fleet jobs.
         with (work / f"report-{n}.json").open("w") as out, (work / f"stderr-{n}.txt").open("w") as err:
             procs[n] = subprocess.Popen(
-                ["klt", "sim", "--backend", backend, "-o", str(work / f"out-{n}"),
+                [*sim_command, "--backend", backend, "-o", str(work / f"out-{n}"),
                  str(work / f"request-{n}.json"), "--format", "json"],
                 stdout=out,
                 stderr=err,
@@ -1686,7 +838,7 @@ def derive_probe_results(work: Path, b: dict, probe_names: dict) -> dict:
     whose inverted vos reaches the ramp span has had the ramp clamp before
     its decision flipped and is refused for the same reason."""
     sec = b["probe"]
-    deck = _staged_path(work, f"{b['testbench']['staged_dir']}/{sec['probe_deck']}")
+    deck = staged_path(work, f"{b['testbench']['staged_dir']}/{sec['probe_deck']}")
     vspan, tramp, _, _ = mk.probe_deck_spans(deck.read_text())
     if abs(vspan - sec["vspan_v"]) > 1e-12 or abs(tramp - sec["tramp_s"]) > 1e-12:
         raise SystemExit(f"PROBE_SPAN_MISMATCH: staged deck vspan/tramp {vspan!r}/{tramp!r} vs "
@@ -1740,6 +892,14 @@ def run_two_phase(a, work: Path) -> None:
     request set carries BOTH phases."""
     mk_args = [sys.executable, str(HERE / "mk_klt_request.py"), a.bench, str(work),
                "--mc-n", str(a.mc_n)] + (["--dut", a.dut] if a.dut else [])
+    # Issue #452: a sensitivity's overrides and corner subset ride along on
+    # BOTH phases -- the probe grid must cover exactly the subset the main
+    # requests will ask `load_probe_results` for.
+    for key, val in (("v-od", a.v_od), ("c-load", a.c_load), ("t-per", a.t_per)):
+        if val is not None:
+            mk_args += [f"--{key}", repr(float(val))]
+    if a.corner_points:
+        mk_args += ["--corner-points", *a.corner_points]
     subprocess.check_call(mk_args + ["--emit", "probe"])
     b1 = load_bundle(work, a.bench)
     probe_names = names_from_bundle(b1, leg="probe")
@@ -1765,7 +925,7 @@ def verify_probe_provenance(work: Path, b: dict, names: dict, requests: dict,
     the generator's claim about it. -> (vos_by_corner, problems)."""
     sec = b["probe"]
     problems: list[str] = []
-    deck = _staged_path(work, f"{b['testbench']['staged_dir']}/{sec['probe_deck']}")
+    deck = staged_path(work, f"{b['testbench']['staged_dir']}/{sec['probe_deck']}")
     vspan, tramp, _, _ = mk.probe_deck_spans(deck.read_text())
     if abs(vspan - sec["vspan_v"]) > 1e-12 or abs(tramp - sec["tramp_s"]) > 1e-12:
         problems.append(f"PROBE_SPAN_MISMATCH: staged deck vspan/tramp {vspan!r}/{tramp!r} vs "
@@ -1796,7 +956,8 @@ def verify_probe_provenance(work: Path, b: dict, names: dict, requests: dict,
     return vos, problems
 
 
-def probe_referral_lines(sec: dict, derived: dict, tb, names: dict) -> list[str]:
+def probe_referral_lines(sec: dict, derived: dict, tb, names: dict,
+                         condition: dict | None = None) -> list[str]:
     """The extracted record's dut_vos referral section (issue #374)."""
     vos = {cid: dd["dut_vos_v"] for cid, dd in derived.items() if "dut_vos_v" in dd}
     probe_requests = sorted(n for n, (leg, _) in names.items() if leg == "probe")
@@ -1809,14 +970,27 @@ def probe_referral_lines(sec: dict, derived: dict, tb, names: dict) -> list[str]
            f"(`{min(vos, key=vos.get)}`) to {max(vos.values()):.6g} V (`{max(vos, key=vos.get)}`)."
            if vos else " (no probe-derived dut_vos survived verification -- see problems)")
     ]
-    t_per = tb.params.get("t_per")
+    # Issue #459: the probe legs of a t_per-overridden bundle ran under the
+    # effective clock, so the referral must quote the bundle-derived period
+    # (the condition stamp's t_per_s), never the staged manifest's nominal
+    # one. A corner-only condition carries no t_per override and keeps the
+    # staged-manifest attribution.
+    t_per = None
+    period_source = "tb.json `t_per`"
+    overrides = (condition or {}).get("overrides", {})
+    if "t_per" in overrides:
+        t_per = condition["t_per_s"]
+        period_source = "the bundle's `t_per` override"
+    else:
+        t_per = tb.params.get("t_per")
     if t_per:
         slope = 2 * sec["vspan_v"] / sec["tramp_s"]
+        v_od = overrides.get("v_od", tb.params.get("v_od", 0.0))
         out.append(
             f"  - Probe resolution: the ramp moves {slope:.4g} V/s and the decision updates once "
-            f"per {float(t_per) * 1e9:.4g} ns (tb.json `t_per`), so the trip point is resolved to "
+            f"per {float(t_per) * 1e9:.4g} ns ({period_source}), so the trip point is resolved to "
             f"about {slope * float(t_per) * 1e6:.4g} uV -- against the "
-            f"{float(tb.params.get('v_od', 0.0)) * 1e3:.4g} mV overdrive it refers.")
+            f"{float(v_od) * 1e3:.4g} mV overdrive it refers.")
     out.append(
         "- **NOT comparable with the schematic records, and no cross-run band was applied**: "
         "extracted and schematic are different DUTs whose same-named quantities legitimately "
@@ -1826,9 +1000,6 @@ def probe_referral_lines(sec: dict, derived: dict, tb, names: dict) -> list[str]
         "schematic record (issue #373); the worst-corner figures below are this record's alone.")
     return out
 
-
-def fmt(v) -> str:
-    return f"{v:.6g}" if isinstance(v, float) else str(v)
 
 
 def _collect_checked_legs(bench: str, names: dict, reports: dict, requests: dict) -> tuple[dict, list, int]:
@@ -1923,7 +1094,7 @@ def _archive_record(bench: str, work: Path, b: dict, tb, vdds, names: dict, unve
         shutil.copy2(work / f, cdir / f)
     shutil.copytree(work / mk.SOURCES_DIR, cdir / mk.SOURCES_DIR)
     snap = r["exp"] / "netlist-snapshots" / f"{r['rid']}.spice"
-    snap.write_text(_staged_path(work, b["dut"]["staged_netlist"]).read_text()
+    snap.write_text(staged_path(work, b["dut"]["staged_netlist"]).read_text()
                     + "\n* ---- testbench fragment ----\n" + tb.netlist.read_text())
     return r
 
@@ -1953,16 +1124,6 @@ def _provenance(r: dict, bench: str, b: dict, drift: list[str], link_notes: list
     }
 
 
-def _same_commit(a: str, b: str) -> bool:
-    """Full SHAs compare exactly; if one side is abbreviated (a record without
-    a full ingest SHA), it matches when it is a prefix of the other."""
-    if not a or not b:
-        return False
-    if len(a) == len(b):
-        return a == b
-    short, full = sorted((a, b), key=len)
-    return len(short) >= 7 and full.startswith(short)
-
 
 def reproduce_line(bench: str, b: dict, r: dict, tb) -> str:
     """Shared `Reproduce` bullet for both record writers (issue #272).
@@ -1982,15 +1143,28 @@ def reproduce_line(bench: str, b: dict, r: dict, tb) -> str:
         args += f" --mc-n {params['mc_n']}"
     if sel:
         args += f" --dut {sel}"
+    # Issue #452: a sensitivity run's selection flags ride on the Reproduce
+    # line itself (the #362 rule) -- the overrides and corner subset are part
+    # of the run's identity, and at --from-report ingest they are validated
+    # against the bundle (an OVERRIDE_MISMATCH refuses), so this command both
+    # states and replays the condition.
+    if bench == mk.AVG_POWER_BENCH:
+        for key in mk.AVG_POWER_OVERRIDE_PARAMS:
+            if key in (params.get("overrides") or {}):
+                args += f" --{key.replace('_', '-')} {params['overrides'][key]!r}"
+        if params.get("corner_points"):
+            args += " --corner-points " + " ".join(params["corner_points"])
     cmd = f"KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py {args}"
-    try:
-        default_grid = {"corners": [c.name for c in hc.resolve_corners(list(tb.corners))],
-                        "temperatures_c": [float(t) for t in tb.temperatures_c],
-                        "supply_tolerance": tb.supply_tolerance}
-    except Exception:  # unresolvable defaults: do not claim a default command reproduces it
-        default_grid = None
     bundled = {k: params.get(k) for k in ("corners", "temperatures_c", "supply_tolerance")}
     bundled["temperatures_c"] = [float(t) for t in bundled["temperatures_c"] or []]
+    try:
+        bundled["supply_v"] = _bundled_vdds(b, tb)
+        default_grid = {"corners": [c.name for c in hc.resolve_corners(list(tb.corners))],
+                        "temperatures_c": [float(t) for t in tb.temperatures_c],
+                        "supply_tolerance": tb.supply_tolerance,
+                        "supply_v": hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance)}
+    except Exception:  # unresolvable defaults: do not claim a default command reproduces it
+        default_grid = None
     rid = r["rid"]
     out = f"- **Reproduce**: origin commit `{origin_commit}`; ingested at commit `{ingest_commit}`. "
     if default_grid is not None and bundled == default_grid:
@@ -2009,11 +1183,57 @@ def reproduce_line(bench: str, b: dict, r: dict, tb) -> str:
                 f"({q['required_source']}); executor-reported {json.dumps(q['observed'])}"
                 + ("; DIAGNOSTIC OVERRIDE (`--allow-pdk-drift`), not citable." if q["override"]
                    else "; every leg matched. Replaying needs an executor reporting this exact revision."))
-    if not _same_commit(origin_commit, ingest_commit):
+    if not same_commit(origin_commit, ingest_commit):
         out += (f" The origin commit (`{origin_commit}`) produced the requests and sources; the derivation tooling ran at "
                 f"the ingest commit (`{ingest_commit}`). To replay, check out the origin commit for the simulation sources "
                 f"(or use the archived requests above), then derive with the ingest-commit `sim/tools` and `sim/harness`.")
     return out
+
+
+def _load_bundle_context(work: Path, bench: str, dut_arg: str | None) -> tuple[dict, htb.Testbench]:
+    """The source bundle and its STAGED manifest (originating manifest +
+    `measure`): every identity below comes from the bundle written at request
+    time -- not from today's checkout (issue #151). Shared pre-derivation step
+    of both record writers; it stops at `load_bundle`, so a bundleless work
+    dir refuses before any other ingest flag is read."""
+    b = load_bundle(work, bench)
+    check_dut_selection(b, dut_arg)
+    return b, htb.load(staged_path(work, b["testbench"]["staged_dir"]))
+
+
+def _bundled_vdds(b: dict, tb) -> list[float]:
+    """The supply rails of a request set. The supply split is the one grid
+    dimension that lives in the request-SET naming (one request per supply
+    point, the rail baked into each body), so unlike process/temperature it
+    cannot be read back from a single request: take it from the bundle's own
+    recorded grid (#152: the expected grid comes from the bundled requests,
+    never a hard-coded count), so a set generated with --supply-v /
+    --supply-tolerance restricts -- the case reproduce_line's replay guidance
+    already describes -- instead of refusing; full-rail bundles (every
+    committed record) are unaffected. The staged manifest's nominal +/-
+    tolerance rails serve a bundle that records none."""
+    bundled = (b.get("parameters") or {}).get("supply_v")
+    return ([float(v) for v in bundled] if bundled
+            else hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance))
+
+
+def _qualify_reports(work: Path, b: dict, names: dict, a) -> tuple:
+    """Load a finished work dir's reports and bundled (hash-verified) requests
+    and run the qualification sequence both record writers share -- report
+    linkage, ngspice floor, PDK identity, origin commit, source drift --
+    -> (reports, requests, link_notes, engine, pdk, unverified, drift). One
+    copy of the sequence, so a qualification check cannot land in one writer
+    and be missed in the other."""
+    reports = {n: json.loads((work / f"report-{n}.json").read_text()) for n in names}
+    link_notes = verify_reports(work, b, names, reports)
+    engine = check_engine_floor(b, reports, a.allow_engine_drift)
+    pdk = check_pdk_identity(work, b, reports, a.allow_pdk_drift)
+    unverified = verify_origin_commit(b)
+    drift = checkout_drift(b)
+    # The expected grid comes from the bundled requests, never from a
+    # hard-coded count (#152).
+    requests = {n: json.loads((work / b["requests"][n]["request"]).read_text()) for n in names}
+    return reports, requests, link_notes, engine, pdk, unverified, drift
 
 
 def mint_cm_index(a) -> int:
@@ -2021,53 +1241,60 @@ def mint_cm_index(a) -> int:
     bench. UNSCORED: no ratified bound exists, so there is no target/stretch
     verdict and the consumer's rejection verdict stays Unknown. Full coverage
     is claimed only when every requested PVT point is complete (`complete`)
-    AND the source identity is citable; draws are joined by identity inside
-    one report (`collect_cm_index`), never pooled across requests."""
+    AND the derived points are exactly the staged manifest's full PVT grid
+    AND the source identity is citable; a --corners / --temps / --supply-v /
+    --supply-tolerance restricted bundle mints a complete record of its own
+    points with `full_coverage` and `reference` false. Draws are joined by
+    identity inside one report (`collect_cm_index`), never pooled across
+    requests."""
     bench = a.bench
     work = Path(a.from_report or a.work or f"/tmp/klt-{bench}").resolve()
     if not a.from_report:
         work.mkdir(parents=True, exist_ok=True)
         subprocess.check_call([sys.executable, str(HERE / "mk_klt_request.py"), bench, str(work),
                                "--mc-n", str(a.mc_n)] + (["--dut", a.dut] if a.dut else []))
-    b = load_bundle(work, bench)
-    check_dut_selection(b, a.dut)
+    b, tb = _load_bundle_context(work, bench, a.dut)
     d, t = b["dut"], b["testbench"]
-    tb = htb.load(_staged_path(work, t["staged_dir"]))
-    vdds = hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance)
+    vdds = _bundled_vdds(b, tb)
     names = {f"main-v{v:.2f}": ("main", v) for v in vdds}
     verify_staged(work, b, names)
     if not a.from_report:
         dispatch(work, list(names))
-    reports = {n: json.loads((work / f"report-{n}.json").read_text()) for n in names}
-    link_notes = verify_reports(work, b, names, reports)
-    engine = check_engine_floor(b, reports, a.allow_engine_drift)
-    pdk = check_pdk_identity(work, b, reports, a.allow_pdk_drift)
-    unverified = verify_origin_commit(b)
-    drift = checkout_drift(b)
-    requests = {n: json.loads((work / b["requests"][n]["request"]).read_text()) for n in names}
+    reports, requests, link_notes, engine, pdk, unverified, drift = _qualify_reports(work, b, names, a)
     samples: dict = {}
     issues: list[str] = []
-    expected = 0
-    for n, (_, v) in names.items():
+    requested_grid = set()
+    for n, request in requests.items():
+        v = float(b["requests"][n]["vdd"])
         pair_cm_window_reports([reports[n]])  # one report per supply point, by construction
-        got, iss = collect_cm_index(reports[n], requests[n], v)
+        got, iss = collect_cm_index(reports[n], request, v)
         issues += [f"{n}: {i}" for i in iss]
-        expected += len(expected_units(requests[n], v))
+        requested_grid.update(_requested_pvt_points(request, v))
         for cid, smp in got.items():
             samples.setdefault(cid, {}).update(smp)
+    expected = len(requested_grid)
     mcs = {json.dumps(r.get("monte_carlo"), sort_keys=True) for r in requests.values()}
     if len(mcs) > 1:
         issues.append(f"MC_DECLARATION_MISMATCH: requests disagree on monte_carlo: {sorted(mcs)}")
     derived, dprob = derive_cm_window(samples)
     problems = issues + dprob
     complete = not problems and len(derived) == expected
+    # Display IDs round voltage and temperature. Compare the verified physical
+    # coordinates before granting full-grid reference status (issue #480).
+    try:
+        manifest_grid = {(p.corner.name, p.temp_c, p.vdd) for p in hc.build_grid(
+            hc.resolve_corners(list(tb.corners)), tb.temperatures_c,
+            hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance))}
+    except Exception:
+        manifest_grid = None
+    full_grid = requested_grid == manifest_grid
     if not derived:
         print("\n".join(["no complete PVT point: nothing derived, no record written"] + problems[:60]), file=sys.stderr)
         raise SystemExit(f"EMPTY_RESULT: {bench} produced no complete PVT point; refusing to publish a record")
     r = _archive_record(bench, work, b, tb, vdds, names, unverified, engine, pdk)
     rid, sha, exp, bundle_sha, ingest_sha, citable, noncite = (
         r[k] for k in ("rid", "sha", "exp", "bundle_sha", "ingest_sha", "citable", "noncite"))
-    reference = complete and citable
+    reference = complete and citable and full_grid
     full = reference
     rem = [rep["environment"].get("remote") for rep in reports.values()]
     ng = sorted({str(rep["environment"].get("engine_version")) for rep in reports.values()})
@@ -2079,8 +1306,17 @@ def mint_cm_index(a) -> int:
                  "FULL COVERAGE of the documented 1.55/1.65/1.75 V window, as schematic preamp DC characterization")
     elif not complete:
         claim = "NON-COMPLETE DIAGNOSTIC (full coverage NOT claimed; see INCOMPLETE / FAILED UNITS)" + ("; also NOT CITABLE, see Commit" if not citable else "")
-    else:
+    elif not citable:
         claim = "NOT-CITABLE DIAGNOSTIC (full coverage NOT claimed; source identity not citable, see Commit)"
+    else:
+        claim = f"Requested PVT points complete ({len(derived)} of {expected}). "
+        if manifest_grid is None:
+            claim += "Staged manifest coverage could not be determined"
+        else:
+            overlap = len(requested_grid & manifest_grid)
+            claim += (f"Staged manifest points covered ({overlap} of {len(manifest_grid)}). "
+                      f"Additional off-grid points ({expected - overlap})")
+        claim += ". Exact manifest grid required for reference evidence (full coverage NOT claimed)"
     lines = [
         f"# Record {rid}", "",
         f"- **Record ID**: {rid}",
@@ -2150,10 +1386,28 @@ def main() -> int:
                     help="comparator-avg-power only: signed deltas of the headline quantities against a "
                          "committed local record (cross-run agreement, issue #372); the asserted band "
                          "policy is stated in the minted record")
+    ap.add_argument("--v-od", type=float, default=None,
+                    help="comparator-avg-power only (issue #452): override tb.json's nominal v_od "
+                         "for a DR-0006 item-4 sensitivity record; the record is stamped "
+                         "SENSITIVITY-ONLY and can never be read as the nominal condition")
+    ap.add_argument("--c-load", type=float, default=None,
+                    help="comparator-avg-power only (issue #452): override tb.json's nominal c_load (farad)")
+    ap.add_argument("--t-per", type=float, default=None,
+                    help="comparator-avg-power only (issue #452): override tb.json's nominal t_per (second) "
+                         "-- a clock-rate override; the whole .meas schedule and the period-coupled "
+                         "quantities are re-derived from the effective period")
+    ap.add_argument("--corner-points", nargs="*", default=None, metavar="CORNER_ID",
+                    help="comparator-avg-power only (issue #452): an explicit non-cartesian PVT-point "
+                         "subset as ratified corner ids, e.g. tt_27c_3.30v ff_125c_3.63v ss_125c_2.97v")
     a = ap.parse_args()
 
     if a.compare_local and a.bench != "comparator-avg-power":
         refuse("BAD_ARGUMENT", "--compare-local is defined for comparator-avg-power only (issue #372)")
+    sensitivity_cli = (a.v_od is not None or a.c_load is not None or a.t_per is not None
+                       or a.corner_points is not None)
+    if sensitivity_cli and a.bench != "comparator-avg-power":
+        refuse("BAD_ARGUMENT", "--v-od / --c-load / --t-per / --corner-points are defined for "
+                               "comparator-avg-power only (issue #452, DR-0006 item-4 sensitivities)")
     if a.compare_local:
         # Issue #384: the minted record pins its counterparty by sha256, so
         # the target must be a readable record under this bench's records/
@@ -2180,6 +1434,15 @@ def main() -> int:
                mk.cm_window_capability_gap(mk.FLEET_RUNNER_KLT_OBSERVED)
                or f"{a.bench} has no record-minting path yet (full 45-point coverage pending, issue #182)")
     work = Path(a.from_report or a.work or f"/tmp/klt-{a.bench}").resolve()
+    # Sensitivity pass-through (issue #452): the flags ride to
+    # mk_klt_request.py at generation; at --from-report ingest the bundle is
+    # the authority and the same flags are validated AGAINST it below.
+    sensitivity_flags: list[str] = []
+    for key, val in (("v-od", a.v_od), ("c-load", a.c_load), ("t-per", a.t_per)):
+        if val is not None:
+            sensitivity_flags += [f"--{key}", repr(float(val))]
+    if a.corner_points:
+        sensitivity_flags += ["--corner-points", *a.corner_points]
     two_phase = False
     if not a.from_report:
         work.mkdir(parents=True, exist_ok=True)
@@ -2191,27 +1454,46 @@ def main() -> int:
             run_two_phase(a, work)
             two_phase = True
         else:
-            subprocess.check_call([sys.executable, str(HERE / "mk_klt_request.py"), a.bench, str(work), "--mc-n", str(a.mc_n)] + (["--dut", a.dut] if a.dut else []))
+            subprocess.check_call([sys.executable, str(HERE / "mk_klt_request.py"), a.bench, str(work), "--mc-n", str(a.mc_n)] + (["--dut", a.dut] if a.dut else []) + sensitivity_flags)
     elif a.legacy_diagnostic and not (work / mk.BUNDLE_NAME).is_file():
         return legacy_diagnostic(a.bench, work)
 
     # Every identity below comes from the source bundle written at request
     # time -- not from today's checkout (issue #151).
-    b = load_bundle(work, a.bench)
-    check_dut_selection(b, a.dut)
+    b, tb = _load_bundle_context(work, a.bench, a.dut)
     d, t = b["dut"], b["testbench"]
-    tb = htb.load(_staged_path(work, t["staged_dir"]))  # originating manifest + `measure`
-    # The supply split is the one grid dimension that lives in the request-SET
-    # naming (one request per supply point, the rail baked into each body), so
-    # unlike process/temperature it cannot be read back from a single request.
-    # Take it from the bundle's own recorded grid (#152: the expected grid
-    # comes from the bundled requests, never a hard-coded count) so a set
-    # generated with --supply-v / --supply-tolerance restricts -- the case
-    # reproduce_line's replay guidance already describes -- instead of
-    # refusing; full-rail bundles (every committed record) are unaffected.
-    bundled_vdds = (b.get("parameters") or {}).get("supply_v")
-    vdds = ([float(v) for v in bundled_vdds] if bundled_vdds
-            else hc.supply_points(tb.nominal_supply_v, tb.supply_tolerance))
+    # Sensitivity condition (issue #452): the BUNDLE's overrides and corner
+    # subset govern -- they are what the requests were generated under. CLI
+    # flags on an ingest are only a cross-check and a mismatch refuses, so a
+    # mis-pasted Reproduce command cannot quietly mint under the wrong
+    # condition. apply_avg_power_overrides rescales the period-coupled check
+    # bounds and window-baked uW expressions on the loaded STAGED manifest
+    # (never the committed tb.json).
+    bundle_params = b.get("parameters") or {}
+    condition = None
+    if bundle_params.get("overrides") or bundle_params.get("corner_points"):
+        if a.bench != "comparator-avg-power":
+            refuse("SOURCE_BUNDLE_INCONSISTENT",
+                   f"{work / mk.BUNDLE_NAME}: carries avg-power sensitivity parameters "
+                   f"for bench {a.bench!r}")
+        ov = {k: float(v) for k, v in (bundle_params.get("overrides") or {}).items()}
+        for key, val in (("v_od", a.v_od), ("c_load", a.c_load), ("t_per", a.t_per)):
+            if val is None:
+                continue
+            flag = key.replace("_", "-")
+            if key not in ov:
+                refuse("OVERRIDE_MISMATCH",
+                       f"--{flag} was given but this bundle carries no {key} override -- the "
+                       "bundle is the authority; it was generated without that override")
+            if ov[key] != float(val):
+                refuse("OVERRIDE_MISMATCH",
+                       f"--{flag} {float(val)!r} contradicts the bundle's override "
+                       f"{ov[key]!r} -- the bundle is the authority; re-generate or drop the flag")
+        condition = (mk.apply_avg_power_overrides(tb, ov) if ov
+                     else {"sensitivity_only": True, "overrides": {}})
+        if bundle_params.get("corner_points"):
+            condition["corner_points"] = list(bundle_params["corner_points"])
+    vdds = _bundled_vdds(b, tb)
     if b.get("probe"):
         # Extracted two-phase bundle (issue #374): the request set covers both
         # phases -- per-supply probe requests plus per-PVT-point main
@@ -2233,15 +1515,7 @@ def main() -> int:
         else:
             dispatch(work, list(names))
 
-    reports = {n: json.loads((work / f"report-{n}.json").read_text()) for n in names}
-    link_notes = verify_reports(work, b, names, reports)
-    engine = check_engine_floor(b, reports, a.allow_engine_drift)
-    pdk = check_pdk_identity(work, b, reports, a.allow_pdk_drift)
-    unverified = verify_origin_commit(b)
-    drift = checkout_drift(b)
-    # The requests are the bundled (hash-verified) ones; the expected grid
-    # comes from them, never from a hard-coded count (#152).
-    requests = {n: json.loads((work / b["requests"][n]["request"]).read_text()) for n in names}
+    reports, requests, link_notes, engine, pdk, unverified, drift = _qualify_reports(work, b, names, a)
     # The probe leg (issue #374): re-derive every point's dut_vos from the
     # archived probe reports and cross-check what the main bodies baked,
     # BEFORE the derive path runs -- a mismatch here is a provenance problem,
@@ -2320,6 +1594,31 @@ def main() -> int:
                       "stays `proposed -- not ratified`, and nothing here performs the DR-0002 ratification "
                       "ceremony. The manifest's checks are functional decision reads, measurement plumbing and "
                       "DR-0006's own same-run settledness criterion -- none is a spec verdict.")
+    if condition:
+        # Issue #452: the sensitivity stamp. The overrides and subset are the
+        # record's own condition statement -- a reader must not have to open
+        # the bundle to learn this is not the nominal DR-0006 condition.
+        ov_txt = ", ".join(f"`{k}` = {v!r}" for k, v in sorted(condition["overrides"].items()))
+        subset = (", ".join(f"`{p}`" for p in condition["corner_points"])
+                  if condition.get("corner_points") else "the full 45-point grid")
+        scaled = ""
+        if "t_per" in condition["overrides"]:
+            scaled = (f" Every period-coupled schedule time (integration window, half split, per-cycle "
+                      f"decision reads, quiescent probe, reset-search anchor, transient stop) was "
+                      f"re-rendered from the effective `t_per` = {condition['t_per_s']!r} s "
+                      f"(window {condition['t_win_s']!r} s vs the nominal 1.000 us), the `clk_period_ns` "
+                      f"check bounds were rescaled to it, and the uW window expressions carry the "
+                      f"{condition['uw_scale']!r} window scale their `1e12` factor needs at this rate. "
+                      f"The input-setup margin scales with the period (`t_setup` = "
+                      f"{condition['t_setup_s']!r} s vs the nominal 2e-08 s): DR-0006's literal "
+                      f"\">= 20 ns before the next rising edge\" clause is stated for 16 MHz and does "
+                      f"not bind at a non-nominal rate -- the deviation is named here, not hidden.")
+        condition_line = (
+            f"- **Condition**: SENSITIVITY-ONLY, NON-NOMINAL (issue #452, DR-0006 feasibility item 4). "
+            f"Overrides: {ov_txt or 'none (corner subset only)'} against the committed nominal `tb.json` "
+            f"condition; corner subset: {subset}.{scaled} UNSCORED: this record is sensitivity evidence "
+            f"for the ratification reviewers and can never be read as the nominal DR-0006 condition, a "
+            f"scored row, or 45-point-grid coverage.")
     n_probe = sum(1 for leg, _ in names.values() if leg == "probe")
     exp_line = (
         f"- **Experiment**: `sim/{a.bench}/` (klt sim requests, two phases -- issue #374: "
@@ -2335,6 +1634,7 @@ def main() -> int:
         exp_line,
         f"- **Topology label**: {a.label or d['dut_id']}",
         claim_line,
+        *([condition_line] if condition else []),
         f"- **DUT**: `{d['dut_id']}` -- **{d['provenance']}** -- `{d['netlist']}` (sha256 `{d['netlist_sha256'][:16]}`), binding `{d['binding_config']}` entry `{d['key']}` (sha256 `{d['binding_entry_sha256'][:16]}`), params {json.dumps(d['params'], sort_keys=True)}",
         f"- **Testbench**: `{t['dir']}/{t['netlist']}` (sha256 `{t['netlist_sha256'][:16]}`), manifest sha256 `{t['manifest_sha256'][:16]}`",
         f"- **Commit**: `{sha}` (originating commit, from the source bundle `corners/{rid}/{mk.BUNDLE_NAME}` sha256 `{bundle_sha[:16]}`; sources staged at request generation and verified at ingest)"
@@ -2375,7 +1675,7 @@ def main() -> int:
         # Issue #374: the extracted record's referral provenance, then its
         # own worst corners -- stated separately from the schematic
         # campaign's numbers, never merged with them.
-        lines += probe_referral_lines(b["probe"], derived, tb, names)
+        lines += probe_referral_lines(b["probe"], derived, tb, names, condition)
         pw = {cid: dd["p_avg_uw"] for cid, dd in derived.items()}
         qm = {cid: dd["q_half_mismatch_pct"] for cid, dd in derived.items()}
         lines.append(
@@ -2414,6 +1714,7 @@ def main() -> int:
         "complete": complete, "outcome": "complete" if complete else "incomplete", "expected_points": expected,
         "reference": reference,
         "points": len(derived), "problems": problems,
+        **({"condition": condition} if condition else {}),
         **({"supplemental_reverse_polarity": rev} if (rev := reverse_polarity_summary(derived)) else {}),
         "derived": derived,
         **({"dut_vos_referral": {**b["probe"],

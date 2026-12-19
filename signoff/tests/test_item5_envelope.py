@@ -328,6 +328,16 @@ class InvalidSourceRefusal(unittest.TestCase):
                 self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
                 self.wrapper.output_path().unlink()
 
+    def test_missing_required_record_is_refused(self) -> None:
+        path = self.rec_path(self.NOISE)
+        path.unlink()
+        self.assert_refused(path.name)
+
+    def test_unparseable_required_record_is_refused(self) -> None:
+        path = self.rec_path(self.NOISE)
+        path.write_text("{not json")
+        self.assert_refused(path.name)
+
     def test_valid_envelope_byte_identical_to_committed(self) -> None:
         proc = self.run_wrapper(["-O"], {})
         self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -479,6 +489,18 @@ class WholeComparatorOffsetScoring(unittest.TestCase):
     def test_missing_record_is_incomplete(self) -> None:
         self.tran.unlink()
         self.assert_degraded("no comparator-offset-tran record")
+
+    def test_unparseable_optional_record_is_disclosed_and_pinned(self) -> None:
+        self.tran.write_text("{not json")
+        env = self.assert_degraded("unparseable JSON")
+        self.assertIn(
+            {"path": self.tran.relative_to(self.root).as_posix(), "content_hash": self.mod._sha(self.tran)},
+            env["source_records"],
+        )
+
+    def test_missing_refusal_reasons_is_incomplete(self) -> None:
+        self.mutate(lambda r: r.pop("not_citable_reasons"))
+        self.assert_degraded("not_citable_reasons")
 
     def test_omitted_corner(self) -> None:
         self.mutate(lambda r: r["derived"].pop("sf_125c_3.63v"))

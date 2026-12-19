@@ -324,7 +324,7 @@ def check_netlist_and_ports(integrator: dict) -> list[str]:
 
     declared: dict[str, tuple[str, ...]] = {}
     if path_file is not None and path_file.is_file():
-        declared = harness._declared_subckts(path_file.read_text())
+        declared = harness.declared_pins(path_file.read_text())
         if isinstance(top, str) and top.lower() not in declared:
             problems.append(
                 f"netlist.top_subckt {top!r} is not declared in netlist.path "

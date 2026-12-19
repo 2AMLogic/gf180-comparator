@@ -59,6 +59,7 @@ from this bundle -- never from whatever the checkout holds at ingest time.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import hashlib
 import json
 import math
@@ -136,10 +137,10 @@ CM_WINDOW_POINTS = {
 #: Per point: the differential output and BOTH coordinates read back from the
 #: same solve, so a report's labels can be checked against what was simulated.
 CM_WINDOW_QUANTITIES = {"dv": "v(dd)[{k}]", "xcm": "v(cm)[{k}]-v(cmb)[{k}]", "xvd": "v(vd)[{k}]"}
-#: `measurements[].expr` (klt #2533) first shipped in klt 0.7.0; a `.meas dc
-#: ... at=` card can only search the inner sweep's scale and so cannot name
-#: the outer coordinate (it returns the first outer slice).
-CM_WINDOW_MIN_RUNNER_KLT = (0, 7, 0)
+#: `measurements[].expr` (klt #2533) first shipped in klt 0.7.0.
+EXPR_MIN_RUNNER_KLT = (0, 7, 0)
+#: The CM window needs expr because `.meas dc ... at=` only searches the inner scale.
+CM_WINDOW_MIN_RUNNER_KLT = EXPR_MIN_RUNNER_KLT
 #: The fleet runner's klt as reported in environment.remote.runner_klt_version
 #: by every batch record in this repository through 2026-10-10.
 FLEET_RUNNER_KLT_OBSERVED = "0.5.0"
@@ -167,8 +168,21 @@ NOISE_LEG_ANALYSIS = {"noise": 1, "ac": 3}
 #: must be refused BEFORE simulating, never diagnosed after a grid has burned
 #: fleet time (the precedent CM_WINDOW_BENCH set in issue #182).
 EXPR_MEASUREMENT_BENCHES = (NOISE_BENCH,)
-#: `measurements[].expr` (klt #2533) first shipped in klt 0.7.0.
-EXPR_MIN_RUNNER_KLT = (0, 7, 0)
+
+#: DR-0006 item-4 sensitivity overrides for the average-power bench
+#: (issue #452). The nominal condition is fixed by the committed tb.json and
+#: is never edited -- a sensitivity record overrides exactly one of these
+#: parameters at request-build time, on a declared corner subset, and
+#: klt_record.py stamps the minted record SENSITIVITY-ONLY so it can never be
+#: read as the nominal condition.
+AVG_POWER_BENCH = "comparator-avg-power"
+AVG_POWER_OVERRIDE_PARAMS = ("v_od", "c_load", "t_per")
+#: The avg-power deck reads its decision 250 ps before each falling edge and
+#: averages the quiescent probe over the last 3 ns of the window. Neither
+#: literal is a tb.json param; both are schedule constants the renderer below
+#: owns, pinned by sim/harness/tests/test_avg_power_overrides.py.
+AVG_POWER_READ_MARGIN_S = 250e-12
+AVG_POWER_IQ_WIDTH_S = 3e-9
 
 #: Monotonic-index variant of the consumer-window bench (issue #218). A SEPARATE
 #: bench: the nested-sweep bench above keeps its refused/expr contract, and
@@ -193,13 +207,17 @@ def cm_index_measurements() -> list[dict]:
             for q in CM_INDEX_NODES]
 
 
+def _mc_block(mc_n: int) -> dict:
+    return {"n": mc_n, "seed": OFFSET_MC_SEED, "vary": "mismatch"}
+
+
 def cm_index_leg(mc_n: int) -> dict:
     """ONE `dc vidx 0 5 1` analysis per draw; all six points are one solve
     sequence of one instance of one mismatch draw."""
     return {
         "analysis": {"kind": "dc", "args": CM_INDEX_DC_ARGS},
         "measurements": cm_index_measurements(),
-        "monte_carlo": {"n": mc_n, "seed": OFFSET_MC_SEED, "vary": "mismatch"},
+        "monte_carlo": _mc_block(mc_n),
     }
 
 
@@ -243,7 +261,7 @@ def cm_window_leg(mc_n: int) -> dict:
     return {
         "analysis": {"kind": "dc", "args": CM_WINDOW_DC_ARGS},
         "measurements": cm_window_measurements(),
-        "monte_carlo": {"n": mc_n, "seed": OFFSET_MC_SEED, "vary": "mismatch"},
+        "monte_carlo": _mc_block(mc_n),
     }
 
 def noise_analysis(tb, leg: str) -> dict:
@@ -548,32 +566,260 @@ def tran_meas_cards(tb, *, drop_let_pairs: bool = False) -> list[dict]:
     return out
 
 
+def is_finite_number(value: object) -> bool:
+    """Whether a JSON value is a number representable as a finite float."""
+    try:
+        return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+    except OverflowError:  # An arbitrarily large JSON integer can overflow a float.
+        return False
+
+
+# --- avg-power sensitivity overrides (issue #452) --------------------------- #
+
+def avg_power_effective_params(params: dict, overrides: dict) -> tuple[dict, float, dict]:
+    """Nominal tb.json `params` + `{v_od, c_load, t_per}` overrides ->
+    (effective params, uw_scale, applied overrides).
+
+    `v_od` / `c_load` substitute directly. A `t_per` override is a CLOCK-RATE
+    override and re-derives every period-coupled parameter: `t_hi` stays
+    exactly half the period (the 50 % duty), `f_clk = 1/t_per`, and `t_setup`
+    scales with the period (20 ns at 62.5 ns -> 10 ns at 31.25 ns) so the
+    input sign change still completes before the next rising edge AND begins
+    after the preceding falling edge, i.e. stays inside the reset phase at
+    the same phase fraction. DR-0006's literal ">= 20 ns before the next
+    rising edge" clause cannot hold at a faster rate (the whole reset phase
+    is 15.625 ns at 32 MHz); the deviation is stated in the record, never
+    hidden. An override numerically equal to the nominal value is dropped
+    (a no-op is not a sensitivity), which is what keeps an explicitly
+    nominal `--t-per 6.25e-08` byte-identical to no override at all.
+
+    `uw_scale` = nominal_window / effective_window rescales the manifest's
+    `p_avg_uw` / `p_avg_vi_uw` expressions, whose `1e12` factor bakes in the
+    nominal `n_win * t_per` = 1.000 us window: at 32 MHz the window is
+    500 ns and the unscaled expression would report half the true power.
+    """
+    unknown = sorted(set(overrides) - set(AVG_POWER_OVERRIDE_PARAMS))
+    if unknown:
+        raise SystemExit(f"unknown avg-power override(s) {', '.join(unknown)}; "
+                         f"overridable: {', '.join(AVG_POWER_OVERRIDE_PARAMS)}")
+    eff = dict(params)
+    applied: dict[str, float] = {}
+    for key in AVG_POWER_OVERRIDE_PARAMS:
+        val = overrides.get(key)
+        if val is None:
+            continue
+        if not is_finite_number(val):
+            raise SystemExit(f"--{key.replace('_', '-')} {val!r}: expected a finite number")
+        val = float(val)
+        if key == "v_od" and not val > 0:
+            raise SystemExit(f"--v-od {val!r}: an overdrive must be positive")
+        if key == "c_load" and val < 0:
+            raise SystemExit(f"--c-load {val!r}: a load capacitance cannot be negative")
+        if key == "t_per" and not val > 0:
+            raise SystemExit(f"--t-per {val!r}: a clock period must be positive")
+        if val == float(params[key]):
+            continue  # numerically nominal: not a sensitivity, no override stamp
+        applied[key] = val
+    if "t_per" in applied:
+        tp = applied["t_per"]
+        eff["t_per"] = tp
+        eff["t_hi"] = tp / 2.0
+        eff["f_clk"] = 1.0 / tp
+        eff["t_setup"] = float(params["t_setup"]) * tp / float(params["t_per"])
+    for key in ("v_od", "c_load"):
+        if key in applied:
+            eff[key] = applied[key]
+    uw_scale = float(params["t_per"]) / float(eff["t_per"])  # N cancels
+    if not math.isfinite(uw_scale) or uw_scale <= 0:
+        raise SystemExit(f"t_per override produced a non-finite window scale {uw_scale!r}")
+    return eff, uw_scale, applied
+
+
+def render_avg_power_cards(p: dict) -> list[str]:
+    """The avg-power bench's whole `analyses` card list, rendered from
+    EFFECTIVE params (issue #452).
+
+    tb.json's cards carry literal times because an ngspice `.meas` card takes
+    literal times, and every one of those literals is derived from the params
+    (anchor `t_rise0`, period `t_per`, half-period `t_hi`, edge `t_edge`,
+    warm-up `n_warm`, window `n_win`). This renders them from the effective
+    parameter set, so a `t_per` override rescales the ENTIRE schedule -- the
+    integration window and its half split, every per-cycle decision read,
+    the quiescent-current probe, the reset-search anchor and the transient
+    stop -- instead of sampling 16 MHz instants at 32 MHz. Fed the nominal
+    params it reproduces tb.json's cards byte for byte; that identity is
+    asserted by the caller before any scaled render is used and pinned by
+    sim/harness/tests/test_avg_power_overrides.py.
+    """
+    tr, tp = float(p["t_rise0"]), float(p["t_per"])
+    th, te = float(p["t_hi"]), float(p["t_edge"])
+    nw, nn = int(p["n_warm"]), int(p["n_win"])
+
+    def ns(t: float) -> str:
+        return f"{t * 1e9:.6g}n"
+
+    t0 = tr + nw * tp                      # window-open rising edge
+    t1 = tr + (nw + nn) * tp               # window-close rising edge
+    tm = tr + (nw + nn / 2) * tp           # half-window split
+    cards = [
+        f"tran 10p {ns(t1)}",
+        f"meas tran vsup_v find v(vdda) at={ns(t0)}",
+        f"meas tran t_elo when v(clkn)=0.5 rise={nw + 1}",
+        f"meas tran t_ehi when v(clkn)=0.5 rise={nw + nn}",
+    ]
+    for k in range(nw, nw + nn):
+        # the decision read sits READ_MARGIN before cycle k's falling edge
+        at = tr + k * tp + th - AVG_POWER_READ_MARGIN_S
+        cards.append(f"meas tran d{k:02d} find v(dn) at={ns(at)}")
+    # complementary-output reads: the window's first and last cycles
+    for k in (nw, nw + nn - 1):
+        at = tr + k * tp + th - AVG_POWER_READ_MARGIN_S
+        cards.append(f"meas tran db{k:02d} find v(dbn) at={ns(at)}")
+    cards += [
+        f"meas tran q_win integ i(vsupa) from={ns(t0)} to={ns(t1)}",
+        f"meas tran q_h1 integ i(vsupa) from={ns(t0)} to={ns(tm)}",
+        f"meas tran q_h2 integ i(vsupa) from={ns(tm)} to={ns(t1)}",
+        f"meas tran e_win integ v(pwr) from={ns(t0)} to={ns(t1)}",
+        f"meas tran q_clk integ i(vclk) from={ns(t0)} to={ns(t1)}",
+        # quiescent probe: the last IQ_WIDTH of the final reset phase, ending
+        # one edge before the window closes
+        f"meas tran i_q avg i(vsupa) from={ns(t1 - AVG_POWER_IQ_WIDTH_S)} to={ns(t1 - te)}",
+        # reset-completion search: confined to the last window cycle's reset
+        # phase (starts one edge after that cycle's falling edge). Dropped
+        # from fleet requests together with its `let` (issue #372).
+        f"let i_rst_thr = -1.1*i_q*1e6",
+        f"meas tran t_rst when v(irst)=i_rst_thr fall=LAST td={ns(tr + (nw + nn - 1) * tp + th + te)}",
+    ]
+    return cards
+
+
+def avg_power_schedule(tb, overrides: dict) -> tuple[dict, list[str], float, dict]:
+    """Resolve overrides against a LOADED nominal manifest ->
+    (effective params, analyses cards, uw_scale, applied overrides).
+
+    Without a `t_per` override the cards are `tb.analyses` verbatim, so a
+    `v_od`/`c_load`-only sensitivity changes no schedule byte. With one, the
+    whole card list is re-rendered from the effective schedule -- but only
+    after the renderer has proven it reproduces the committed nominal cards
+    byte for byte, so a renderer that drifted from tb.json can never quietly
+    ship a scaled schedule that no longer means the nominal one.
+    """
+    eff, uw_scale, applied = avg_power_effective_params(tb.params, overrides)
+    if "t_per" not in applied:
+        return eff, list(tb.analyses), uw_scale, applied
+    if render_avg_power_cards(tb.params) != list(tb.analyses):
+        raise SystemExit(
+            "NOMINAL_RENDER_DRIFT: render_avg_power_cards(tb.params) no longer "
+            "reproduces tb.json's committed `analyses` byte for byte -- the "
+            "scaled schedule cannot be trusted; fix the renderer (see "
+            "sim/harness/tests/test_avg_power_overrides.py)")
+    return eff, render_avg_power_cards(eff), uw_scale, applied
+
+
+def apply_avg_power_overrides(tb, overrides: dict) -> dict:
+    """Apply a bundle's overrides to a loaded STAGED manifest at ingest and
+    return the record's `condition` stamp (issue #452).
+
+    Mutates `tb` in place: the `clk_period_ns` plumbing check is rescaled to
+    the effective period (its nominal 62.49/62.51 bounds would otherwise fail
+    every corner of a 32 MHz run), and the two window-baked µW expressions
+    are multiplied by uw_scale so `p_avg_uw` stays VDD*Q_win/(N*T) at the
+    effective window rather than the nominal 1.000 us its `1e12` factor
+    assumes. Everything else on the manifest is timing-independent and stays
+    nominal -- the staged manifest itself is never edited.
+    """
+    eff, cards, uw_scale, applied = avg_power_schedule(tb, overrides)
+    if not applied:
+        return {}
+    checks = dict(tb.checks)
+    if "clk_period_ns" in checks and "t_per" in applied:
+        tp_ns = float(eff["t_per"]) * 1e9
+        checks["clk_period_ns"] = {**checks["clk_period_ns"],
+                                   "min": tp_ns - 0.01, "max": tp_ns + 0.01}
+    tb.checks = checks
+    if "t_per" in applied:
+        measure = dict(tb.measure)
+        for name in ("p_avg_uw", "p_avg_vi_uw"):
+            measure[name] = f"({measure[name]})*{uw_scale!r}"
+        tb.measure = measure
+    return {
+        "sensitivity_only": True,
+        "overrides": dict(applied),
+        "t_per_s": float(eff["t_per"]),
+        "t_setup_s": float(eff["t_setup"]),
+        "t_win_s": float(eff["t_per"]) * float(tb.params["n_win"]),
+        "uw_scale": uw_scale,
+    }
+
+
+def resolve_corner_points(points: list[str], tb, corner_list, rails: list[float]) \
+        -> list[tuple[float, list, list[float]]]:
+    """Explicit ratified corner ids -> [(vdd, [Corner, ...], [temps, ...])],
+    one group per supply point, in the rails' own order (issue #452).
+
+    The subset is NON-cartesian on purpose (the DR-0006 item-4 sensitivities
+    run nominal / worst-power / slowest, which differ on every axis), but a
+    single request can only carry a process x temperature PRODUCT per supply
+    point -- so each supply's declared points must BE that product, and a set
+    whose per-supply points are not a product is refused (split the run)
+    rather than silently expanded to corners nobody declared.
+    """
+    known = {c.name: c for c in corner_list}
+    by_vdd: dict[float, list[tuple[str, float]]] = {}
+    for cid in points:
+        try:
+            proc, temp, vdd = hc.parse_corner_id(cid)
+        except ValueError as e:
+            raise SystemExit(f"--corner-points: {e}")
+        if proc not in known:
+            raise SystemExit(f"--corner-points: corner {cid!r}: process {proc!r} is not on "
+                             f"this bench's corner list ({', '.join(sorted(known))})")
+        if not any(abs(vdd - r) < 1e-9 for r in rails):
+            raise SystemExit(f"--corner-points: corner {cid!r}: supply {vdd}v is not among "
+                             f"the tolerance rails {rails}")
+        if temp not in (float(t) for t in tb.temperatures_c):
+            raise SystemExit(f"--corner-points: corner {cid!r}: temperature {temp:g}C is not "
+                             f"on this bench's axis {list(tb.temperatures_c)}")
+        by_vdd.setdefault(vdd, []).append((proc, temp))
+    out: list[tuple[float, list, list[float]]] = []
+    for rail in rails:  # the rails' own order keeps request naming deterministic
+        declared = by_vdd.get(rail)
+        if not declared:
+            continue
+        procs = [known[c.name] for c in corner_list if c.name in {p for p, _t in declared}]
+        temps = sorted({t for _p, t in declared})
+        product = {(c.name, t) for c in procs for t in temps}
+        if product != set(declared):
+            extra = sorted(product - set(declared))
+            raise SystemExit(
+                f"--corner-points at {rail}v: the declared points are not a process x "
+                f"temperature product -- one request per supply would also run "
+                f"{', '.join(hc.corner_id(p, t, rail) for p, t in extra)}, which nobody "
+                "declared. Split the subset into one run per supply point.")
+        out.append((rail, procs, temps))
+    return out
+
+
 # --- extracted-binding probe leg (issue #374) ------------------------------ #
-
-#: Subcircuits a testbench fragment may instantiate, mapped to the thing that
-#: must supply them. The DUT binding owns all of these (sim/dut/README.md).
-_FRAGMENT_DUT_SUBCKTS = ("comparator_dut", "comparator_dut_analog",
-                         "comparator_dut_latch")
-_FRAGMENT_DUT_RE = {name: re.compile(rf"\b{name}\b") for name in _FRAGMENT_DUT_SUBCKTS}
-
 
 def check_dut_fragment_compatibility(dut, tb) -> None:
     """Refuse a bench whose fragment instantiates a subckt the bound DUT
     cannot provide -- before any request is written, let alone simulated.
 
-    This is `sim/harness/cli.py`'s runtime DUT-compatibility check, ported to
-    the fleet path now that this tool accepts extracted bindings: a flat
-    extracted netlist defines only the whole-comparator `comparator_dut`, so
-    the two analog-partition benches (offset-mc, preamp-noise) must be told
-    apart BEFORE a grid burns on an undefined-subckt deck."""
-    fragment = tb.netlist.read_text()
-    for name, pattern in _FRAGMENT_DUT_RE.items():
-        if pattern.search(fragment) and not dut.provides(name):
-            raise SystemExit(
-                f"{tb.name}'s fragment instantiates `{name}`, which the bound DUT "
-                f"`{dut.dut_id}` ({dut.provenance}) does not define -- a flat extracted "
-                "netlist carries no analog/latch partition. Re-run against the "
-                "schematic binding (--dut comparator-dr0001, or no --dut at all).")
+    The scan lives in ``harness.dut.Dut.missing_fragment_subckt``, shared
+    with `sim/harness/cli.py`'s runtime DUT-compatibility check (this
+    fleet-side guard ported it in issue #374): a flat extracted netlist
+    defines only the whole-comparator `comparator_dut`, so the two
+    analog-partition benches (offset-mc, preamp-noise) must be told apart
+    BEFORE a grid burns on an undefined-subckt deck. This wrapper keeps the
+    fleet path's SystemExit and bench naming."""
+    name = dut.missing_fragment_subckt(tb.netlist.read_text())
+    if name is not None:
+        raise SystemExit(
+            f"{tb.name}'s fragment instantiates `{name}`, which the bound DUT "
+            f"`{dut.dut_id}` ({dut.provenance}) does not define -- a flat extracted "
+            "netlist carries no analog/latch partition. Re-run against the "
+            "schematic binding (--dut comparator-dr0001, or no --dut at all).")
 
 
 #: ngspice numeric-literal scale suffixes (a trailing letter after the digits).
@@ -700,8 +946,7 @@ def load_probe_results(path: Path, bench: str, vspan: float,
         raise SystemExit(f"--from-probe {path}: generated for bench {raw.get('bench')!r}, "
                          f"not {bench!r}")
     got = raw.get("vspan_v")
-    if not isinstance(got, (int, float)) or not math.isfinite(got) \
-            or abs(float(got) - vspan) > 1e-12:
+    if not is_finite_number(got) or abs(got - vspan) > 1e-12:
         raise SystemExit(f"--from-probe {path}: vspan_v {got!r} does not match the staged "
                          f"probe deck's vspan ({vspan!r}) -- these results were not derived "
                          "from the deck bytes this request set stages")
@@ -716,8 +961,7 @@ def load_probe_results(path: Path, bench: str, vspan: float,
             + " -- failing the campaign here, never falling back to dut_vos = 0. "
               "See the probe reports named in the results file.")
     bad = {k: v for k, v in vos.items() if k in wanted
-           and (not isinstance(v, (int, float)) or isinstance(v, bool)
-                or not math.isfinite(v) or abs(v) >= vspan)}
+           and (not is_finite_number(v) or abs(v) >= vspan)}
     if bad:
         raise SystemExit(
             f"PROBE_VOS_OUT_OF_SPAN: dut_vos outside the probe ramp (vspan {vspan!r}) "
@@ -726,13 +970,20 @@ def load_probe_results(path: Path, bench: str, vspan: float,
     return raw
 
 
+def _tran_main_leg(tb, *, drop_let_pairs: bool = False, mc_n: int | None = None) -> dict:
+    kind, args = tb.analyses[0].split(None, 1)
+    leg = {"analysis": {"kind": kind, "args": args},
+           "measurements": tran_meas_cards(tb, drop_let_pairs=drop_let_pairs)}
+    if mc_n is not None:
+        leg["monte_carlo"] = _mc_block(mc_n)
+    return leg
+
+
 def legs_for(bench: str, tb, mc_n: int) -> dict[str, dict]:
     """leg name -> {analysis, measurements, monte_carlo?}."""
     if bench in ("comparator-kickback", "comparator-regeneration"):
-        kind, args = tb.analyses[0].split(None, 1)
-        return {"main": {"analysis": {"kind": kind, "args": args},
-                         "measurements": tran_meas_cards(tb)}}
-    if bench == "comparator-avg-power":
+        return {"main": _tran_main_leg(tb)}
+    if bench == AVG_POWER_BENCH:
         # DR-0006 pre-ratification bring-up bench (issue #372): a plain tran
         # plus `.meas` cards, except the `let i_rst_thr` / `meas tran t_rst`
         # pair tran_meas_cards drops together -- the fleet request has no
@@ -740,9 +991,7 @@ def legs_for(bench: str, tb, mc_n: int) -> dict[str, dict]:
         # carries no manifest check, so fleet records lose one unchecked
         # proxy and nothing checked (klt_record.py omits the derived
         # quantity and names the gap; see sim/comparator-avg-power/README.md).
-        kind, args = tb.analyses[0].split(None, 1)
-        return {"main": {"analysis": {"kind": kind, "args": args},
-                         "measurements": tran_meas_cards(tb, drop_let_pairs=True)}}
+        return {"main": _tran_main_leg(tb, drop_let_pairs=True)}
     # Issue #355: this bench's two legs ARE expressible for the fleet runner,
     # and were refused here until 2026-11-14 on a rationale that went stale.
     # The refusal said the fleet runner's klt (0.5.0) had "no `noise`
@@ -765,10 +1014,7 @@ def legs_for(bench: str, tb, mc_n: int) -> dict[str, dict]:
         # Whole-comparator transient Monte Carlo: ONE staircase transient per
         # draw; the `.meas` cards in tb.json are the raw ingredients, and
         # klt_record.py derives the trip point / same-draw preamp offset.
-        kind, args = tb.analyses[0].split(None, 1)
-        return {"main": {"analysis": {"kind": kind, "args": args},
-                         "measurements": tran_meas_cards(tb),
-                         "monte_carlo": {"n": mc_n, "seed": OFFSET_MC_SEED, "vary": "mismatch"}}}
+        return {"main": _tran_main_leg(tb, mc_n=mc_n)}
     if bench == "comparator-offset-mc":
         # Two operating points at vcmd = 0 (the bench's offset point `voa`):
         # vd = 0 and vd = 2 mV, from one `dc` sweep of one draw (same-draw
@@ -781,7 +1027,7 @@ def legs_for(bench: str, tb, mc_n: int) -> dict[str, dict]:
         return {"main": {
             "analysis": {"kind": "dc", "args": "vd 0 2m 2m"},
             "measurements": m,
-            "monte_carlo": {"n": mc_n, "seed": OFFSET_MC_SEED, "vary": "mismatch"},
+            "monte_carlo": _mc_block(mc_n),
         }}
     if bench == CM_WINDOW_BENCH:
         gap = cm_window_capability_gap(FLEET_RUNNER_KLT_OBSERVED)
@@ -791,6 +1037,126 @@ def legs_for(bench: str, tb, mc_n: int) -> dict[str, dict]:
     if bench == CM_INDEX_BENCH:
         return {"main": cm_index_leg(mc_n)}
     raise SystemExit(f"unknown bench {bench!r}")
+
+
+def _resolve_phase(dut, tb, emit: str | None, from_probe: str | None) -> str:
+    if dut.provenance == "placeholder":
+        raise SystemExit("mk_klt_request.py refuses placeholder bindings: records made "
+                         "against them substantiate the harness, not a design, and the "
+                         "local path mints those")
+    if dut.provenance == "schematic":
+        if emit == "probe" or from_probe:
+            raise SystemExit("--emit probe / --from-probe are the extracted binding's dut_vos "
+                             "referral (issue #374); the schematic DUT is offset-free by "
+                             "construction (dut_vos = 0) and takes no probe")
+        return "main"
+    if dut.provenance != "extracted":
+        raise SystemExit(f"unknown DUT provenance {dut.provenance!r}")
+    if not tb.offset_probe:
+        raise SystemExit(f"{tb.name} declares no offset_probe: an extracted DUT's overdrive "
+                         "cannot be referred to its own trip point, so this binding has no "
+                         "fleet campaign (issue #374)")
+    if emit is None:
+        raise SystemExit("an extracted DUT needs the two-phase flow (issue #374): run once "
+                         "with --emit probe, dispatch those requests through `klt sim`, then "
+                         f"run again with --emit main --from-probe <workdir>/{PROBE_RESULTS_NAME}")
+    if emit == "probe" and from_probe:
+        raise SystemExit("--from-probe is the phase-2 (`--emit main`) input; phase 1 "
+                         "(--emit probe) must run and be dispatched first")
+    if emit == "main" and not from_probe:
+        raise SystemExit("--emit main for an extracted DUT needs --from-probe "
+                         f"<workdir>/{PROBE_RESULTS_NAME} (the phase-1 probe results); "
+                         "a hard-coded dut_vos = 0 is exactly what this flow exists to prevent")
+    return emit
+
+
+def _probe_section_base(tb, probe_deck: Path, phase: str) -> dict:
+    vspan, tramp, _, _ = probe_deck_spans(probe_deck.read_text())
+    if phase == "probe":
+        mechanism = ("these phase-1 requests measure each point's trip time t_flip; "
+                     "the phase-2 main bodies then bake each point's dut_vos = ")
+    else:
+        mechanism = ("the phase-1 requests request-probe-*.json measured each point's trip time t_flip; "
+                     "these phase-2 bodies bake each point's dut_vos = ")
+    return {
+        "mechanism": "two-phase dut_vos referral (issue #374): " + mechanism + PROBE_VOS_FORMULA,
+        "probe_deck": tb.offset_probe["netlist"],
+        "vspan_v": vspan, "tramp_s": tramp,
+        "vos_formula": PROBE_VOS_FORMULA,
+    }
+
+
+def _carry_phase1_requests(out: Path) -> dict[str, dict]:
+    """Verify the phase-1 requests and bodies before archiving them alongside phase 2."""
+    prev = out / BUNDLE_NAME
+    if not prev.is_file():
+        raise SystemExit(f"--emit main needs the phase-1 bundle {prev} (run --emit probe "
+                         "into this workdir first): without it this request set carries no "
+                         "probe evidence and the dut_vos provenance has no archived source")
+    old = json.loads(prev.read_text())
+    carried = {name: r for name, r in (old.get("requests") or {}).items() if r.get("leg") == "probe"}
+    if not carried:
+        raise SystemExit(f"{prev} carries no probe-leg requests -- it is not a phase-1 "
+                         "bundle of this flow; re-run --emit probe into a fresh workdir")
+    for request in carried.values():
+        for field in ("request", "netlist"):
+            filename, expected = request[field], request[f"{field}_sha256"]
+            got = sha256_file(out / filename)
+            if got != expected:
+                raise SystemExit(f"{filename}: sha256 changed since the phase-1 bundle "
+                                 f"({got[:16]} != {str(expected)[:16]}) -- the staged sources "
+                                 "moved between phases; re-run --emit probe")
+    return carried
+
+
+def _request_groups(grid_by_vdd, phase: str, vos_by_corner: dict[str, float] | None):
+    """Group by rail unless the deck needs a different dut_vos literal at each PVT point."""
+    for vdd, corners, temps in grid_by_vdd:
+        if vos_by_corner is None:
+            # A probe drives a free-running ramp. A schematic DUT is offset-free.
+            yield f"v{vdd:.2f}", vdd, corners, temps, None if phase == "probe" else 0.0
+        else:
+            for corner in corners:
+                for temp in temps:
+                    cid = hc.corner_id(corner.name, float(temp), vdd)
+                    yield cid, vdd, [corner], [float(temp)], vos_by_corner[cid]
+
+
+def _emit_body_and_legs(out: Path, bench: str, tag: str, vdd: float, corners: list[hc.Corner], temps: list[float],
+                        body: list[str], legs: dict[str, dict]) -> dict[str, dict]:
+    """Write the shared body and each leg's request, returning their bundle entries."""
+    netlist = out / f"body-{tag}.spice"
+    netlist.write_text("\n".join(body))
+    body_sha = sha256_file(netlist)
+    process = [{"name": c.name, "sections": list(c.sections)} for c in corners]
+    requests = {}
+    for leg, spec in legs.items():
+        name = f"{leg}-{tag}"
+        path = out / f"request-{name}.json"
+        req = {
+            "netlist": netlist.name,
+            "engine": "ngspice",
+            "models": {"pdk": PDK_VARIANT, "lib": "libs.tech/ngspice/sm141064.ngspice"},
+            "corners": {"process": process, "temperature_c": temps},
+            # Require a compatible runner before spending fleet time on expr measurements.
+            "batch": {"runner_version_check":
+                      "enforce" if bench in (CM_WINDOW_BENCH,) + EXPR_MEASUREMENT_BENCHES else "warn",
+                      "capacity_wait_s": BATCH_CAPACITY_WAIT_S},
+            "analysis": spec["analysis"],
+            "measurements": spec["measurements"],
+            "options": {"timeout_s": 3000, "keep_artifacts": True, "ngspice_init": NGSPICE_INIT},
+        }
+        if "monte_carlo" in spec:
+            req["monte_carlo"] = spec["monte_carlo"]
+        path.write_text(json.dumps(req, indent=2) + "\n")
+        requests[name] = {
+            "leg": leg, "vdd": vdd,
+            "request": path.name, "request_sha256": sha256_file(path),
+            "netlist": netlist.name, "netlist_sha256": body_sha,
+        }
+        units = len(process) * len(temps) * spec.get("monte_carlo", {}).get("n", 1)
+        print(f"wrote {path} ({units} units)")
+    return requests
 
 
 def main() -> int:
@@ -815,10 +1181,38 @@ def main() -> int:
     ap.add_argument("--from-probe", default=None, metavar="PROBE_RESULTS_JSON",
                     help="phase-2 input: the probe-results file sim/tools/klt_record.py writes "
                          "after dispatching the phase-1 probe requests")
+    ap.add_argument("--v-od", type=float, default=None,
+                    help=f"{AVG_POWER_BENCH} only (issue #452): override tb.json's nominal "
+                         "v_od for a DR-0006 item-4 sensitivity record")
+    ap.add_argument("--c-load", type=float, default=None,
+                    help=f"{AVG_POWER_BENCH} only (issue #452): override tb.json's nominal "
+                         "c_load (farad) for a DR-0006 item-4 sensitivity record")
+    ap.add_argument("--t-per", type=float, default=None,
+                    help=f"{AVG_POWER_BENCH} only (issue #452): override tb.json's nominal "
+                         "t_per (second) -- a clock-rate override; every period-coupled "
+                         "parameter and .meas schedule time is re-derived from it")
+    ap.add_argument("--corner-points", nargs="*", default=None, metavar="CORNER_ID",
+                    help=f"{AVG_POWER_BENCH} only (issue #452): an explicit, NON-cartesian "
+                         "PVT-point subset as ratified corner ids (<process>_<temp>c_<supply>v), "
+                         "e.g. tt_27c_3.30v ff_125c_3.63v ss_125c_2.97v; one request per supply "
+                         "point, exactly the declared points -- never their cartesian product")
     a = ap.parse_args()
 
     if a.tolerance_profile and a.bench != CM_INDEX_BENCH:
         raise SystemExit(f"--tolerance-profile is defined for {CM_INDEX_BENCH} only (issue #240)")
+
+    # Sensitivity overrides and the corner subset (issue #452): avg-power
+    # only, and never mixed with the cartesian grid restricts, whose
+    # combination would be ambiguous about which points the set covers.
+    overrides_cli = {"v_od": a.v_od, "c_load": a.c_load, "t_per": a.t_per}
+    if (any(v is not None for v in overrides_cli.values()) or a.corner_points) \
+            and a.bench != AVG_POWER_BENCH:
+        raise SystemExit(f"--v-od / --c-load / --t-per / --corner-points are defined for "
+                         f"{AVG_POWER_BENCH} only (issue #452, DR-0006 item-4 sensitivities)")
+    if a.corner_points and (a.corners or a.temps or a.supply_v):
+        raise SystemExit("--corner-points is an explicit PVT-point subset and cannot be "
+                         "combined with the cartesian --corners / --temps / --supply-v "
+                         "restricts (which points would the set cover? split the runs)")
 
     if a.bench == CM_WINDOW_BENCH:
         # Refused BEFORE anything is staged (issue #182): no request set,
@@ -831,45 +1225,7 @@ def main() -> int:
     dut = resolve_dut(a.dut)
     check_dut_fragment_compatibility(dut, tb)
 
-    # Phase resolution (issue #374). The blanket schematic-only refusal this
-    # replaced declared the probe leg "not implemented" -- a declared gap (the
-    # message and sim/README.md's tracking citation both said so), now
-    # implemented for extracted bindings via the two-phase flow.
-    if dut.provenance == "placeholder":
-        raise SystemExit("mk_klt_request.py refuses placeholder bindings: records made "
-                         "against them substantiate the harness, not a design, and the "
-                         "local path mints those")
-    probe_section: dict | None = None
-    if dut.provenance == "schematic":
-        if a.emit == "probe" or a.from_probe:
-            raise SystemExit("--emit probe / --from-probe are the extracted binding's dut_vos "
-                             "referral (issue #374); the schematic DUT is offset-free by "
-                             "construction (dut_vos = 0) and takes no probe")
-        phase = "main"
-    elif dut.provenance == "extracted":
-        if not tb.offset_probe:
-            raise SystemExit(f"{tb.name} declares no offset_probe: an extracted DUT's overdrive "
-                             "cannot be referred to its own trip point, so this binding has no "
-                             "fleet campaign (issue #374)")
-        if a.emit is None:
-            raise SystemExit("an extracted DUT needs the two-phase flow (issue #374): run once "
-                             "with --emit probe, dispatch those requests through `klt sim`, then "
-                             "run again with --emit main --from-probe <workdir>/"
-                             + PROBE_RESULTS_NAME)
-        if a.emit == "probe":
-            if a.from_probe:
-                raise SystemExit("--from-probe is the phase-2 (`--emit main`) input; phase 1 "
-                                 "(--emit probe) must run and be dispatched first")
-            phase = "probe"
-        else:
-            if not a.from_probe:
-                raise SystemExit("--emit main for an extracted DUT needs --from-probe "
-                                 f"<workdir>/{PROBE_RESULTS_NAME} (the phase-1 probe results); "
-                                 "a hard-coded dut_vos = 0 is exactly what this flow exists "
-                                 "to prevent")
-            phase = "main"
-    else:
-        raise SystemExit(f"unknown DUT provenance {dut.provenance!r}")
+    phase = _resolve_phase(dut, tb, a.emit, a.from_probe)
 
     out = Path(a.outdir).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -891,200 +1247,80 @@ def main() -> int:
     tol_lines = tolerance_option_lines(a.tolerance_profile) if a.tolerance_profile else []
     temps = list(a.temps) if a.temps else [float(t) for t in tb.temperatures_c]
 
-    def body_for(vdd: float, *, dut_vos_lines: list[str], include_netlist: str,
-                 main_leg: bool) -> list[str]:
-      return [
-        f"* {tb.name} -- GENERATED by sim/tools/mk_klt_request.py, do not edit",
-        f"* dut={dut.dut_id} ({dut.provenance}) sha256={dut.netlist_sha256[:16]}",
-        # Content binding of every staged source (issue #151): the `.include`
-        # lines below name files, these lines name their bytes.
-        *source_shas,
-        f".param vdd_nom={tb.nominal_supply_v!r}",
-        f".param vdd_val={vdd!r}",
-        ".param temp_c=27.0",
-        *dut.param_lines(),
-        # The harness injects dut_vos: 0 for a schematic DUT (offset-free by
-        # construction); the phase-2 body of an extracted point carries that
-        # point's PROBED trip-point offset (issue #374 -- a hard-coded 0.0
-        # would measure a different operating condition than DR-0006 defines
-        # the overdrive against).
-        *dut_vos_lines,
-        # differential probe for the dc `.meas` cards (the 0.5.0 runner cannot
-        # evaluate v(a)-v(b) inside .meas); a high-Z VCVS, no loading.
-        *(["Eddprobe dd 0 aop aon 1"] if a.bench == "comparator-offset-mc" else []),
-        *(f".param {k}={v}" for k, v in tb.params.items()),
-        # A copy of the PDK's design.ngspice, staged with the request: an
-        # off-host runner does not expand the harness's absolute PDK path.
-        '.include "design.ngspice"',
-        *(f".options {o}" for o in tb.options),
-        *tol_lines,
-        # The STAGED copies (issue #151), relative like design.ngspice: the
-        # bytes simulated are the bytes the source bundle hashes, not a
-        # checkout path that can change before the record is minted.
-        f'.include "{staged["dut"]}"',
-        f'.include "{include_netlist}"',
-        # The supplemental reverse-polarity ladder (issue #158): a second
-        # staged fragment, so the fleet transient matches the local harness
-        # deck and every reverse `.meas` card has its instance. Main legs
-        # only -- the probe fragment drives no reverse ladder.
-        *(reverse_ladder_include(staged)
-          if main_leg and staged.get("reverse_ladder_netlist") else []),
-        # One OpenMP thread per unit (issue #157); main legs only -- the
-        # probe fragment carries no `.control`-conflicting deck.
-        *(SINGLE_THREAD_CONTROL if main_leg and a.bench in SINGLE_THREAD_BENCHES else []),
-        "",
-    ]
+    # Sensitivity schedule (issue #452): effective params for the body's
+    # `.param` lines and -- with a t_per override -- the re-rendered `meas`
+    # card list. legs_for reads tb.analyses; a t_per override re-points it at
+    # the rendered cards via the schedule-verified shallow copy. Other benches
+    # take no overrides (gated above) and keep their manifest params verbatim.
+    if a.bench == AVG_POWER_BENCH:
+        eff_params, sched_cards, _uw_scale, overrides = avg_power_schedule(tb, overrides_cli)
+    else:
+        eff_params, overrides = dict(tb.params), {}
+    legs_tb = tb
+    if overrides and "t_per" in overrides:
+        legs_tb = dataclasses.replace(tb, analyses=tuple(sched_cards))
+
+    # The grid. Default: the full cartesian corner_list x temps x vdds, one
+    # request per supply point. --corner-points (issue #452): an explicit
+    # NON-cartesian PVT-point subset, still one request per supply point --
+    # each request's process x temperature list must cover exactly that
+    # supply's declared points, never their product.
+    grid_by_vdd: list[tuple[float, list, list[float]]] = [
+        (vdd, corner_list, temps) for vdd in vdds]
+    if a.corner_points:
+        grid_by_vdd = resolve_corner_points(a.corner_points, tb, corner_list, vdds)
+        vdds = [vdd for vdd, _c, _t in grid_by_vdd]
+
+    is_probe = phase == "probe"
+    include_netlist = staged["probe_netlist" if is_probe else "testbench_netlist"]
+
+    def body_for(vdd: float, dut_vos: float | None) -> list[str]:
+        return [
+            f"* {tb.name} -- GENERATED by sim/tools/mk_klt_request.py, do not edit",
+            f"* dut={dut.dut_id} ({dut.provenance}) sha256={dut.netlist_sha256[:16]}",
+            *source_shas,
+            f".param vdd_nom={tb.nominal_supply_v!r}",
+            # Each rail needs a body because ngspice alter cannot sweep the clock's pulse amplitude.
+            f".param vdd_val={vdd!r}",
+            ".param temp_c=27.0",
+            *dut.param_lines(),
+            *([f".param dut_vos={dut_vos!r}"] if dut_vos is not None else []),
+            # High-Z differential probe for runners that cannot evaluate v(a)-v(b) in .meas.
+            *(["Eddprobe dd 0 aop aon 1"] if a.bench == "comparator-offset-mc" else []),
+            *(f".param {k}={v}" for k, v in eff_params.items()),
+            '.include "design.ngspice"',
+            *(f".options {o}" for o in tb.options),
+            *tol_lines,
+            # Include the staged copies whose hashes the bundle records.
+            f'.include "{staged["dut"]}"',
+            f'.include "{include_netlist}"',
+            # Only the main transient measures the supplemental reverse-polarity ladder.
+            *(reverse_ladder_include(staged) if not is_probe and staged.get("reverse_ladder_netlist") else []),
+            *(SINGLE_THREAD_CONTROL if not is_probe and a.bench in SINGLE_THREAD_BENCHES else []),
+            "",
+        ]
+
     (out / "design.ngspice").write_text(Path(pdk.design_include).read_text())
     requests: dict[str, dict] = {}
+    probe_section = None
+    vos_by_corner = None
+    if dut.provenance == "extracted":
+        probe_section = _probe_section_base(tb, out / staged["probe_netlist"], phase)
+        if phase == "main":
+            requests = _carry_phase1_requests(out)
+            wanted = {hc.corner_id(c.name, float(t), vdd)
+                      for vdd, cs, ts in grid_by_vdd for c in cs for t in ts}
+            probe_path = Path(a.from_probe)
+            results = load_probe_results(probe_path, a.bench, probe_section["vspan_v"], wanted)
+            vos_by_corner = {cid: float(results["vos_by_corner"][cid]) for cid in sorted(wanted)}
+            probe_section.update(vos_by_corner=vos_by_corner, probe_results_sha256=sha256_file(probe_path))
+            if isinstance(results.get("probe_reports"), dict):
+                probe_section["probe_reports"] = results["probe_reports"]
 
-    def write_leg_requests(leg: str, vdd: float, vtag: str, spec: dict,
-                           proc_entries: list[dict], leg_temps: list[float]) -> None:
-        req = {
-            "netlist": f"body-{vtag}.spice",
-            "engine": "ngspice",
-            "models": {"pdk": PDK_VARIANT, "lib": "libs.tech/ngspice/sm141064.ngspice"},
-            "corners": {"process": proc_entries, "temperature_c": leg_temps},
-            # The fleet image's klt can lag the submitting client; run anyway
-            # and let the record state the runner/client versions it saw.
-            # A Spot capacity refusal is retried with the client's own
-            # backoff for up to BATCH_CAPACITY_WAIT_S instead of being
-            # terminal on the first refusal (issue #157; klt #2721).
-            # A request that depends on `expr` must be refused BEFORE
-            # simulating (`enforce`), never detected after the fact
-            # (issue #182's precedent; issue #355 for the noise legs,
-            # whose 45 corners would otherwise burn fleet time before a
-            # skew surfaced). Benches whose measurements are plain
-            # `.meas` cards stay on `warn`: they run on any runner, and
-            # the record states the runner/client versions it saw.
-            "batch": {"runner_version_check":
-                      "enforce" if a.bench in (CM_WINDOW_BENCH,) + EXPR_MEASUREMENT_BENCHES else "warn",
-                      "capacity_wait_s": BATCH_CAPACITY_WAIT_S},
-            "analysis": spec["analysis"],
-            "measurements": spec["measurements"],
-            "options": {
-                "timeout_s": 3000,
-                "keep_artifacts": True,
-                "ngspice_init": NGSPICE_INIT,
-            },
-        }
-        if "monte_carlo" in spec:
-            req["monte_carlo"] = spec["monte_carlo"]
-        (out / f"request-{leg}-{vtag}.json").write_text(json.dumps(req, indent=2) + "\n")
-        requests[f"{leg}-{vtag}"] = {
-            "leg": leg, "vdd": vdd,
-            "request": f"request-{leg}-{vtag}.json",
-            "request_sha256": sha256_file(out / f"request-{leg}-{vtag}.json"),
-            "netlist": f"body-{vtag}.spice",
-            "netlist_sha256": sha256_file(out / f"body-{vtag}.spice"),
-        }
-        n = len(proc_entries) * len(leg_temps) * (a.mc_n if "monte_carlo" in spec else 1)
-        print(f"wrote {out}/request-{leg}-{vtag}.json ({n} units)")
+    legs = probe_legs(tb) if is_probe else legs_for(a.bench, legs_tb, a.mc_n)
+    for tag, vdd, corners, leg_temps, vos in _request_groups(grid_by_vdd, phase, vos_by_corner):
+        requests.update(_emit_body_and_legs(out, a.bench, tag, vdd, corners, leg_temps, body_for(vdd, vos), legs))
 
-    # One request (and one body netlist with `.param vdd_val=<V>` baked in)
-    # PER SUPPLY POINT on the schematic path. A `corners.supply_v` sweep
-    # cannot be used: it works by ngspice `alter <source>=V`, which (a) is
-    # refused for the clock's pulse source and (b) would leave the
-    # testbench's {vdd_val}-scaled clock amplitude / vdda rail at nominal.
-    # An `alter vdd_val=...` on the .param name is a silent no-op -- an
-    # earlier revision of this tool did exactly that and produced
-    # supply-independent "45-corner" records.
-    process = [{"name": c.name, "sections": list(c.sections)} for c in corner_list]
-    if phase == "probe":
-        # Phase 1 (issue #374): the offset_probe deck over the full grid, one
-        # body per supply point (the probe fragment is offset-free -- a
-        # free-running ramp -- so nothing point-specific is baked).
-        vspan, tramp, _vs_raw, _tr_raw = probe_deck_spans(
-            (out / staged["probe_netlist"]).read_text())
-        probe_section = {
-            "mechanism": "two-phase dut_vos referral (issue #374): these phase-1 requests "
-                         "measure each point's trip time t_flip; the phase-2 main bodies "
-                         "then bake each point's dut_vos = " + PROBE_VOS_FORMULA,
-            "probe_deck": tb.offset_probe["netlist"],
-            "vspan_v": vspan, "tramp_s": tramp,
-            "vos_formula": PROBE_VOS_FORMULA,
-        }
-        for vdd in vdds:
-            vtag = f"v{vdd:.2f}"
-            (out / f"body-{vtag}.spice").write_text("\n".join(body_for(
-                vdd, dut_vos_lines=[], include_netlist=staged["probe_netlist"],
-                main_leg=False)))
-            for leg, spec in probe_legs(tb).items():
-                write_leg_requests(leg, vdd, vtag, spec, process, temps)
-    elif dut.provenance == "extracted":
-        # Phase 2 (issue #374): ONE body -- and one request -- PER PVT POINT,
-        # each baking that point's PROBED dut_vos as a parse-time literal. A
-        # per-supply body cannot carry a per-corner dut_vos: the request
-        # schema has no per-corner param position (the structural difficulty
-        # that makes this a two-phase flow at all), and the deck's stimulus
-        # levels sit inside a `pulse(...)` evaluated at parse time, so the
-        # value must be a literal, not a behavioural expression. The staged
-        # fragment is included byte-verbatim (issue #151), exactly as the
-        # schematic path and the local harness compose_deck both do.
-        vspan, tramp, _vs_raw, _tr_raw = probe_deck_spans(
-            (out / staged["probe_netlist"]).read_text())
-        wanted = {hc.corner_id(c.name, float(t), vdd)
-                  for c in corner_list for t in temps for vdd in vdds}
-        # The phase-1 probe requests live on in the phase-2 bundle (same
-        # staged sources, same bytes): the record archives ONE bundle whose
-        # request set covers both phases, so ingestion verifies and archives
-        # the probe evidence beside the main reports. The phase-1 bundle must
-        # be present -- without it the probe reports are not part of this
-        # request set and the record's dut_vos provenance would rest on the
-        # results file's word alone.
-        prev = out / BUNDLE_NAME
-        if not prev.is_file():
-            raise SystemExit(f"--emit main needs the phase-1 bundle {prev} (run --emit probe "
-                             "into this workdir first): without it this request set carries no "
-                             "probe evidence and the dut_vos provenance has no archived source")
-        old = json.loads(prev.read_text())
-        carried = {n: r for n, r in (old.get("requests") or {}).items()
-                   if r.get("leg") == "probe"}
-        if not carried:
-            raise SystemExit(f"{prev} carries no probe-leg requests -- it is not a phase-1 "
-                             "bundle of this flow; re-run --emit probe into a fresh workdir")
-        for n, r in carried.items():
-            for f, k in ((r["request"], "request_sha256"), (r["netlist"], "netlist_sha256")):
-                got = sha256_file(out / f)
-                if got != r[k]:
-                    raise SystemExit(f"{f}: sha256 changed since the phase-1 bundle "
-                                     f"({got[:16]} != {str(r[k])[:16]}) -- the staged sources "
-                                     "moved between phases; re-run --emit probe")
-            requests[n] = r
-        probe_raw = load_probe_results(Path(a.from_probe), a.bench, vspan, wanted)
-        probe_section = {
-            "mechanism": "two-phase dut_vos referral (issue #374): the phase-1 requests "
-                         "request-probe-*.json measured each point's trip time t_flip; "
-                         "these phase-2 bodies bake each point's dut_vos = "
-                         + PROBE_VOS_FORMULA,
-            "probe_deck": tb.offset_probe["netlist"],
-            "vspan_v": vspan, "tramp_s": tramp,
-            "vos_formula": PROBE_VOS_FORMULA,
-            "vos_by_corner": {k: float(probe_raw["vos_by_corner"][k]) for k in sorted(wanted)},
-            "probe_results_sha256": sha256_file(Path(a.from_probe)),
-            **({"probe_reports": probe_raw["probe_reports"]}
-               if isinstance(probe_raw.get("probe_reports"), dict) else {}),
-        }
-        for vdd in vdds:
-            for c in corner_list:
-                for t in temps:
-                    cid = hc.corner_id(c.name, float(t), vdd)
-                    (out / f"body-{cid}.spice").write_text("\n".join(body_for(
-                        vdd,
-                        dut_vos_lines=[f".param dut_vos={float(probe_raw['vos_by_corner'][cid])!r}"],
-                        include_netlist=staged["testbench_netlist"], main_leg=True)))
-                    for leg, spec in legs_for(a.bench, tb, a.mc_n).items():
-                        write_leg_requests(leg, vdd, cid, spec,
-                                           [{"name": c.name, "sections": list(c.sections)}],
-                                           [float(t)])
-    else:
-        for vdd in vdds:
-            vtag = f"v{vdd:.2f}"
-            (out / f"body-{vtag}.spice").write_text("\n".join(body_for(
-                vdd,
-                dut_vos_lines=[".param dut_vos=0.0"],
-                include_netlist=staged["testbench_netlist"], main_leg=True)))
-            for leg, spec in legs_for(a.bench, tb, a.mc_n).items():
-                write_leg_requests(leg, vdd, vtag, spec, process, temps)
     write_bundle(out, a.bench, tb, dut, binding, a.dut, staged, commit, dirty_paths, checked, {
         "corners": [c.name for c in corner_list], "temperatures_c": temps,
         "supply_tolerance": tol, "supply_v": vdds,
@@ -1092,6 +1328,13 @@ def main() -> int:
         **({"tolerance_profile": {"name": a.tolerance_profile,
                                   "options": [[k, v] for k, v in TOLERANCE_PROFILES[a.tolerance_profile]],
                                   "cards": tol_lines}} if a.tolerance_profile else {}),
+        # Issue #452: the DR-0006 item-4 sensitivity declaration. `overrides`
+        # carries only the APPLIED (non-nominal) values; `corner_points` the
+        # explicit PVT subset when one was declared. klt_record.py reads both
+        # at ingest, stamps the record SENSITIVITY-ONLY and rescales the
+        # period-coupled quantities (mk.apply_avg_power_overrides).
+        **({"overrides": overrides} if overrides else {}),
+        **({"corner_points": list(a.corner_points)} if a.corner_points else {}),
     }, requests, phase=phase, probe_section=probe_section, pinned_sources=pinned)
     print(f"wrote {out}/{BUNDLE_NAME} (commit {commit[:7]}"
           + (f", DIRTY: {', '.join(dirty_paths)}" if dirty_paths else ", clean")

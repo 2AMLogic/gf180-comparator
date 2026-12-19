@@ -1,12 +1,15 @@
 """Layout-flow facts shared by `run_drc.py`, `run_lvs.py` and
-`run_extract_sim.py`: paths, deck/top cell, the interface pin contract and the
-single `klt extract` invocation. Defined once here so the scripts cannot drift.
+`run_extract_sim.py`: paths, deck/top cell, the interface pin contract, the
+single `klt extract` invocation, and the SPICE netlist line/subcircuit-header
+readers every layout-side parser shares (#487). Defined once here so the
+scripts cannot drift.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -26,6 +29,97 @@ TOP = "COMPARATOR"
 #: itself prove pin order); `sim/harness/dut.py` deliberately keeps an
 #: independent textual copy as a drift check.
 INTERFACE_PINS = ("vinp", "vinn", "clk", "ibias", "dout", "doutb", "vdd", "vss")
+
+
+# Only whitespace outside a quoted or braced value separates fields. Spaces
+# immediately around '=' belong to the assignment, e.g. "gain = {2 * vdd}".
+_FIELD_DELIMITERS = re.compile(r"""'[^']*'|"[^"]*"|[{}]|\s*=\s*|\s+""")
+
+
+def split_tokens(line: str) -> list[str]:
+    """Split a logical card into fields, keeping literal assignments intact."""
+    fields = []
+    start = depth = 0
+    for match in _FIELD_DELIMITERS.finditer(line):
+        delimiter = match.group()
+        if delimiter == "{":
+            depth += 1
+        elif delimiter == "}" and depth:
+            depth -= 1
+        elif not depth and delimiter.isspace():
+            if match.start() > start:
+                fields.append(line[start:match.start()])
+            start = match.end()
+    if start < len(line):
+        fields.append(line[start:])
+    return fields
+
+
+def strip_eol_comment(line: str) -> str:
+    """Strip unquoted ';', '//' and '$' comments, preserving names like M$1."""
+    quote = ""
+    for i, ch in enumerate(line):
+        if quote:
+            if ch == quote:
+                quote = ""
+        elif ch in "'\"":
+            quote = ch
+        elif ch == ";" or line.startswith("//", i):
+            return line[:i].rstrip()
+        elif ch == "$" and (i == 0 or line[i - 1].isspace()):
+            return line[:i].rstrip()
+    return line
+
+
+def logical_lines(text: str) -> list[str]:
+    """`text` as SPICE logical lines: stripped, with blank and `*` comment
+    lines dropped, end-of-line comments (`;`, `//`, `$`) removed and every `+`
+    continuation appended to the card it continues (whether or not the `+`
+    is indented)."""
+    out: list[str] = []
+    for raw in text.splitlines():
+        stripped = strip_eol_comment(raw.strip())
+        if not stripped or stripped.startswith("*"):
+            continue
+        if stripped.startswith("+") and out:
+            out[-1] += " " + stripped[1:].strip()
+        else:
+            out.append(stripped)
+    return out
+
+
+def subckt_header(line: str) -> tuple[str, tuple[str, ...]] | None:
+    """Read a logical .subckt card's name and ordered pins with their original case."""
+    head = line.split(None, 1)
+    if len(head) != 2 or head[0].lower() != ".subckt":
+        return None
+    name, *fields = split_tokens(head[1])
+    pins = []
+    for field in fields:
+        if field.lower() == "params:":
+            break
+        if "=" not in field:
+            pins.append(field)
+    return name, tuple(pins)
+
+
+def declared_subckts(text: str) -> dict[str, tuple[str, ...]]:
+    """`{subckt name (lowercase): (pins...)}` for every `.subckt` header in
+    `text`, in each header's own declared pin ORDER.
+
+    Read off `logical_lines`, so an indented, mixed-case or `+`-continued
+    header parses the same as a plain one. A later redeclaration of a name
+    wins. `name=value` default-parameter tokens are dropped (they are not
+    pins); pin tokens keep their declared case, so a caller that compares
+    case-insensitently says so itself.
+    """
+    out: dict[str, tuple[str, ...]] = {}
+    for line in logical_lines(text):
+        header = subckt_header(line)
+        if header is not None:
+            name, pins = header
+            out[name.lower()] = pins
+    return out
 
 
 def run_extract(netlist: str, report_path: str, parasitics: bool = False) -> dict:

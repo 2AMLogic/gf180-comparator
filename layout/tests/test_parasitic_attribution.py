@@ -11,18 +11,25 @@ DUT; byte-identity of the control's decks with the cited `klt pex` decks; and
 
 from __future__ import annotations
 
+import argparse
 import contextlib
+import copy
+import hashlib
 import io
 import json
+import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "pex"))
 
 import design_lever_study as dl  # noqa: E402
 import parasitic_attribution as pa  # noqa: E402
+import pex_stage as stage  # noqa: E402
 
 SYN = """\
 .GLOBAL vsubs
@@ -173,8 +180,22 @@ class CommittedNetlist(unittest.TestCase):
     def test_bench_consumed_fields_pinned(self):
         pa.check_bench()
 
+    def test_one_trip_rule_shared_with_pex_measure(self):
+        """#483: the attribution compatibility alias for the probe rule IS
+        pex_measure's own rule, and `cited_vos` is that rule over the cited
+        probe with the flip-less points dropped."""
+        self.assertIs(pa._trip_from_probe, pa.pm._trip_from_probe)
+        probe = json.loads((pa.CITED_MEASURE / "extracted" / "probe.report.json").read_text())
+        trips = pa.pm._trip_from_probe(probe)
+        self.assertEqual(len(trips), 45)
+        self.assertEqual(pa.cited_vos("extracted"),
+                         {k: x for k, x in trips.items() if x is not None})
+        self.assertNotIn(None, pa.cited_vos("extracted").values())
+
 
 class CommittedEvidence(unittest.TestCase):
+    ARCHIVE = pa.HERE / "artifacts" / "parasitic-attribution" / "20261010-120720-230574b"
+
     def test_verify_every_committed_run(self):
         runs = sorted(p for p in (pa.HERE / "artifacts" / "parasitic-attribution").glob("*")
                       if (p / "attribution.json").exists())
@@ -183,6 +204,167 @@ class CommittedEvidence(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 rc = pa.main(["verify", str(run)])
             self.assertEqual(rc, 0, f"{run.name}:\n{out.getvalue()}")
+
+    def scratch(self) -> Path:
+        """A scratch copy of the committed #229 run (removed with the test)."""
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        run = Path(tmp.name) / "run"
+        shutil.copytree(self.ARCHIVE, run)
+        return run
+
+    @staticmethod
+    def verify(run: Path) -> tuple[int, str]:
+        # Called in-process: an uncaught exception fails the test, which is
+        # the point -- verification reports, it never crashes (#483).
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            rc = pa.main(["verify", str(run)])
+        return rc, out.getvalue()
+
+    def test_intact_copy_verifies(self):
+        self.assertEqual(self.verify(self.scratch()), (0, "verify: 0 error(s)\n"))
+
+    def test_verify_rejects_edited_or_missing_table(self):
+        run = self.scratch()
+        table = run / "attribution-table.md"
+        table.write_text(table.read_text() + "| `bogus` | n/a | 1.0 | +0.0 % | 1.0 | +0.0 % | +0.0 % |\n")
+        for case in ("edited", "missing"):
+            with self.subTest(case=case):
+                if case == "missing":
+                    table.unlink()
+                rc, text = self.verify(run)
+                self.assertEqual(rc, 1)
+                self.assertIn("FAIL attribution-table.md is not what `analyze` generates", text)
+                self.assertIn("verify: 1 error(s)", text)
+
+    def test_verify_rejects_edited_or_missing_requests(self):
+        """The probe request was never checked and a missing ladder request
+        raised; both are FAIL lines now, naming the variant and the tag."""
+        for rel, tag in (("ctrl/probe.request.json", "ctrl/probe"),
+                         ("cg0-sn/ladder-ss.request.json", "cg0-sn/ladder-ss")):
+            with self.subTest(rel=rel):
+                run = self.scratch()
+                request = run / rel
+                request.write_text("{}")
+                rc, text = self.verify(run)
+                self.assertEqual(rc, 1)
+                self.assertIn(f"FAIL {tag}: request differs from the generated one", text)
+                self.assertIn("verify: 1 error(s)", text)
+                request.unlink()
+                rc, text = self.verify(run)
+                self.assertEqual(rc, 1)
+                self.assertIn(f"FAIL {tag}: no request", text)
+                self.assertIn("verify: 1 error(s)", text)
+
+    def test_missing_probe_report_is_a_fail_not_a_crash(self):
+        run = self.scratch()
+        (run / "ctrl" / "probe.report.json").unlink()
+        rc, text = self.verify(run)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL ctrl/probe: no report", text)
+        for p in pa.PROCESSES:
+            self.assertIn(f"FAIL ctrl/ladder-{p}: no probed trip point", text)
+        self.assertIn("FAIL attribution.json is not what `analyze` derives", text)
+
+
+class FixedCornerRun(unittest.TestCase):
+    """The `run` command (#229) is the shared stage runner under #229's own
+    file tags. It only ever talks to the batch fleet, so `submit` is faked:
+    what it is handed must be exactly the decks and requests the #229
+    constructors build; what fails must reach the exit status and the
+    persisted run log."""
+
+    def setUp(self):
+        self.plan = {v["id"]: v for v in pa.variants(pa.load_extracted())}
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.calls = []
+        self.probe_ok = True
+        self.flips = {p: pa.pm.PROBE_TRAMP / 2 for p in pa.PROCESSES}
+        for patcher in (mock.patch.object(stage, "submit", self._submit),
+                        mock.patch.object(pa.pm, "_klt_identity", return_value={})):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def _submit(self, vdir, tag, deck, request, backend, capacity_wait_s=None):
+        self.calls.append((vdir.name, tag, deck, request))
+        if tag == "probe" and not self.probe_ok:
+            return {"tag": tag, "ok": False, "rc": 3, "stderr": "boom", "attempts": 1}
+        report = {"corners": [
+            {"process": proc["name"], "temperature_c": pa.TEMP_C, "supply_v": {"vsup": pa.VDD_V},
+             "measurements": [{"name": "t_flip", "value": self.flips[proc["name"]]}]}
+            for proc in request["corners"]["process"]]}
+        if tag == "probe":
+            self.probe_report = report
+        return {"tag": tag, "ok": True, "report": report, "resumed": False, "attempts": 1}
+
+    def handed(self, tag):
+        (call,) = [c for c in self.calls if c[1] == tag]
+        return call[2], call[3]
+
+    def cli(self, *only, corner=None):
+        """`run OUTDIR --only <id> [--corner <process>]`, one job at a time,
+        so submissions reach `submit` in the plan's order."""
+        argv = ["run", str(self.tmp), "--jobs", "1"]
+        for vid in only:
+            argv += ["--only", vid]
+        for p in corner or ():
+            argv += ["--corner", p]
+        self.calls.clear()
+        with contextlib.redirect_stdout(io.StringIO()):
+            return pa.main(argv)
+
+    def log(self, *only):
+        """The run log `run --only <id>` persists."""
+        return json.loads((self.tmp / f"run-log-{'-'.join(only)}.json").read_text())
+
+    def test_probed_variant_submits_probe_then_ladders_under_229_tags(self):
+        v = self.plan["ctrl"]
+        self.assertEqual(self.cli("ctrl"), 0)
+        self.assertEqual([c[:2] for c in self.calls],
+                         [("ctrl", "probe"), ("ctrl", "ladder-tt"), ("ctrl", "ladder-ss")])
+        self.assertEqual(self.handed("probe"), (pa.probe_deck(v["dut"]), pa.probe_request(pa.PROCESSES)))
+        trips = pa._trip_from_probe(self.probe_report)
+        for p in pa.PROCESSES:
+            self.assertEqual(self.handed(f"ladder-{p}"), (
+                pa.ladder_deck(v["dut"], v["side"], p, "probed", trips[(p, pa.TEMP_C, pa.VDD_V)]),
+                pa.ladder_request(p)), p)
+        log = self.log("ctrl")
+        self.assertEqual((log["variants"], log["failed_jobs"], log["job_errors"]), (["ctrl"], [], {}))
+
+    def test_zero_centred_variants_submit_ladders_only(self):
+        for vid in ("ctrl-ctr0", "sch"):
+            with self.subTest(vid=vid):
+                v = self.plan[vid]
+                self.assertEqual(self.cli(vid), 0)
+                self.assertEqual([c[1] for c in self.calls], ["ladder-tt", "ladder-ss"])
+                for p in pa.PROCESSES:
+                    self.assertEqual(self.handed(f"ladder-{p}"), (
+                        pa.ladder_deck(v["dut"], v["side"], p, "zero", None), pa.ladder_request(p)), p)
+                self.assertEqual(self.log(vid)["failed_jobs"], [])
+
+    def test_corner_subset_narrows_probe_and_ladders(self):
+        self.assertEqual(self.cli("ctrl", corner=("ss",)), 0)
+        self.assertEqual([c[1] for c in self.calls], ["probe", "ladder-ss"])
+        self.assertEqual(self.handed("probe")[1], pa.probe_request(("ss",)))
+        self.assertEqual(len(self.probe_report["corners"]), 1)
+        self.assertEqual(self.log("ctrl")["failed_jobs"], [])
+
+    def test_failed_probe_stops_before_any_ladder(self):
+        self.probe_ok = False
+        self.assertEqual(self.cli("ctrl"), 1)
+        self.assertEqual([c[1] for c in self.calls], ["probe"])
+        log = self.log("ctrl")
+        self.assertEqual(log["failed_jobs"], [["ctrl", "probe"]])
+        self.assertEqual(log["job_errors"], {"ctrl/probe": "boom"})
+
+    def test_probe_without_a_flip_skips_that_ladder_only(self):
+        self.flips["tt"] = None
+        self.assertEqual(self.cli("ctrl"), 1)
+        self.assertEqual([c[1] for c in self.calls], ["probe", "ladder-ss"])
+        log = self.log("ctrl")
+        self.assertEqual(log["failed_jobs"], [["ctrl", "ladder-tt"]])
+        self.assertEqual(log["job_errors"], {"ctrl/ladder-tt": "probe found no trip point"})
 
 
 class BudgetScaling(unittest.TestCase):
@@ -280,12 +462,14 @@ class BudgetCommitted(unittest.TestCase):
                                          {(pa.TEMP_C, pa.VDD_V): vos[(p, pa.TEMP_C, pa.VDD_V)]})
             self.assertEqual(pa.sha(deck), cited, p)
 
-    def test_requests_match_229_shape_at_the_same_point(self):
+    def test_requests_match_the_committed_229_controls(self):
+        ctrl = (pa.HERE / "artifacts" / "parasitic-attribution"
+                / "20261010-120720-230574b" / "ctrl")
+        self.assertEqual(pa.probe_request(pa.PROCESSES),
+                         json.loads((ctrl / "probe.request.json").read_text()))
         for p in pa.PROCESSES:
-            r = pa.budget_ladder_request("ladder-x", (p, pa.TEMP_C, pa.VDD_V))
-            old = pa.ladder_request(p)
-            r["netlist"] = old["netlist"]
-            self.assertEqual(r, old)
+            self.assertEqual(pa.ladder_request(p),
+                             json.loads((ctrl / f"ladder-{p}.request.json").read_text()), p)
 
 
 class BudgetCommittedEvidence(unittest.TestCase):
@@ -296,6 +480,42 @@ class BudgetCommittedEvidence(unittest.TestCase):
                 rc = pa.main(["budget-verify", str(st.parent)])
             self.assertEqual(rc, 0, f"{st.parent}:\n{out.getvalue()}")
 
+    def test_budget_verify_rejects_edited_or_missing_table(self):
+        source = next((pa.HERE / "artifacts" / "ground-c-budget").glob("*/stage1-*/stage.json"))
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            shutil.copytree(source.parent, stage)
+            table = stage / "budget-table.md"
+            table.write_text(table.read_text() + "| extra row |\n")
+            for case in ("edited", "missing"):
+                with self.subTest(case=case):
+                    if case == "missing":
+                        table.unlink()
+                    with contextlib.redirect_stdout(io.StringIO()) as out:
+                        rc = pa.main(["budget-verify", str(stage)])
+                    self.assertEqual(rc, 1)
+                    self.assertIn("FAIL budget-table.md is not what `budget-analyze` generates",
+                                  out.getvalue())
+                    self.assertIn("budget-verify: 1 error(s)", out.getvalue())
+
+    def test_missing_probe_report_is_a_fail_not_a_crash(self):
+        """#483: a missing probe report used to escape `budget-verify` as an
+        uncaught ValueError from the ladder-deck rebuild."""
+        source = next((pa.HERE / "artifacts" / "ground-c-budget").glob("*/stage1-*/stage.json"))
+        with tempfile.TemporaryDirectory() as tmp:
+            stage = Path(tmp) / "stage"
+            shutil.copytree(source.parent, stage)
+            (stage / "ctrl" / "probe-125c_2.97v.report.json").unlink()
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                rc = pa.main(["budget-verify", str(stage)])
+            self.assertEqual(rc, 1)
+            for line in ("FAIL ctrl/probe-125c_2.97v: no report",
+                         "FAIL ctrl/ladder-tt_125c_2.97v: no probed trip point",
+                         "FAIL ctrl/ladder-ss_125c_2.97v: no probed trip point"):
+                self.assertIn(line, out.getvalue())
+            # every other variant still verified: only ctrl is named
+            self.assertNotIn("cgs-", out.getvalue())
+
     def test_source_edit_alone_cannot_break_committed_verification(self):
         """#249: an edit to pex_measure.py / this script / the tb.json pin
         (simulated by perturbing what `file_sha` and the pin constant return
@@ -303,28 +523,29 @@ class BudgetCommittedEvidence(unittest.TestCase):
         reported as provenance drift only."""
         stages = sorted((pa.HERE / "artifacts" / "ground-c-budget").glob("*/stage*/stage.json"))
         self.assertTrue(stages)
-        real_file_sha, real_pin, real_check = pa.file_sha, pa.TB_JSON_CONSUMED_SHA256, pa.check_bench
+        real_file_sha = stage.file_sha
         code = {(pa.HERE / "pex_measure.py").resolve(),
                 Path(pa.__file__).resolve()}
 
         def edited_file_sha(path):
             h = real_file_sha(path)
             return ("0" * 64 if h != "0" * 64 else "1" * 64) if Path(path).resolve() in code else h
-        try:
-            pa.file_sha = edited_file_sha
-            # a re-pin of tb.json's consumed fields moves the constant and
-            # tb.json together; the bench gate itself is not under test here
-            pa.TB_JSON_CONSUMED_SHA256 = "f" * 64
-            pa.check_bench = lambda: None
+
+        # A re-pin moves tb.json and its pin together. The bench pin check
+        # has separate coverage.
+        with mock.patch.object(stage, "file_sha", edited_file_sha), \
+                mock.patch.object(stage, "TB_JSON_CONSUMED_SHA256", "f" * 64), \
+                mock.patch.object(stage, "check_bench"):
             for st in stages:
                 with contextlib.redirect_stdout(io.StringIO()) as out:
                     rc = pa.cmd_budget_verify(type("A", (), {"outdir": str(st.parent)})())
                 self.assertEqual(rc, 0, f"{st.parent}:\n{out.getvalue()}")
                 self.assertIn("provenance drift", out.getvalue())
-                self.assertIn("pex_measure_py", out.getvalue())
-        finally:
-            pa.file_sha, pa.TB_JSON_CONSUMED_SHA256, pa.check_bench = \
-                real_file_sha, real_pin, real_check
+                recorded = json.loads(st.read_text())["source_sha256"]
+                for key in ("pex_measure_py", "parasitic_attribution_py", "tb_json_consumed_fields"):
+                    new = ("f" if key == "tb_json_consumed_fields" else "0") * 64
+                    self.assertIn(f"source_sha256.{key}: recorded {recorded[key]}, working tree {new}",
+                                  out.getvalue())
 
     def test_manifest_diff_still_gates_plan_and_data_inputs(self):
         st = sorted((pa.HERE / "artifacts" / "ground-c-budget").glob("*/stage*/stage.json"))[0]
@@ -408,7 +629,7 @@ class BudgetCommittedEvidence(unittest.TestCase):
 
 class ResumeAppendOnly(unittest.TestCase):
     """#366: the write/resume guard's exemption rule -- the orchestrating
-    code (the manifest's generated_by module plus the run_stage harness),
+    code (the manifest's generated_by module plus the attribution CLI),
     not a hardcoded key name. Deliberately stricter than
     is_provenance_source_key: a resume appends new measurements into a stage
     that already holds earlier ones, so the measure harness and the tb.json
@@ -448,18 +669,63 @@ class ResumeAppendOnly(unittest.TestCase):
         self.assertFalse(pa.append_only_conflict(
             self.budget, self.drifted(self.budget, "parasitic_attribution_py")))
 
-    def test_measurement_regime_drift_still_aborts(self):
-        for key in ("pex_measure_py", "tb_json_consumed_fields"):
-            self.assertTrue(pa.append_only_conflict(self.lever, self.drifted(self.lever, key)),
-                            key)
+    def test_regenerated_budget_stage_can_resume_without_rewriting_legacy_manifest(self):
+        archive_path = (pa.HERE / "artifacts/ground-c-budget/20261010-154019-b9fff0f"
+                        / "stage1-two-corner/stage.json")
+        archived = json.loads(archive_path.read_text())
+        text = pa.load_extracted()
+        plan = pa._plan_from_manifest(archived, text)
+        points = pa.budget_points("two")
+        fresh = pa.budget_manifest(text, plan, points, archived["nets"])
 
-    def test_genuinely_different_plan_still_aborts(self):
-        for mutate in (lambda m: m["variants"][0].__setitem__("dut_sha256", "0" * 64),
-                       lambda m: m["variants"][0].__setitem__("probe_deck_sha256", "0" * 64),
-                       lambda m: m["points"].pop()):
-            other = json.loads(json.dumps(self.lever))
-            mutate(other)
-            self.assertTrue(pa.append_only_conflict(self.lever, other))
+        errors, drift = pa.budget_manifest_diff(archived, fresh)
+        self.assertEqual(errors, [])
+        for key in ("pex_netlist_py", "pex_stage_py"):
+            self.assertNotIn(key, archived["source_sha256"])
+            self.assertIn(f"source_sha256.{key}: recorded None, working tree "
+                          f"{fresh['source_sha256'][key]}", drift)
+
+        # This archive predates changes to pex_measure. Isolate the module split.
+        fresh["source_sha256"]["pex_measure_py"] = archived["source_sha256"]["pex_measure_py"]
+        with tempfile.TemporaryDirectory() as tmp:
+            manifest = Path(tmp) / "stage.json"
+            shutil.copyfile(archive_path, manifest)
+            with mock.patch.object(pa.pm, "_klt_identity", return_value={}), \
+                    mock.patch.object(stage, "run_budget_variant",
+                                      side_effect=lambda v, *args: {"id": v["id"], "jobs": {}}):
+                self.assertEqual(pa.run_stage(Path(tmp), fresh, plan, points, "batch", 1, 243), 0)
+            self.assertEqual(manifest.read_bytes(), archive_path.read_bytes())
+
+    def test_recorded_sibling_hashes_and_partial_pairs_block_resume(self):
+        fresh = copy.deepcopy(self.budget)
+        siblings = ("pex_netlist_py", "pex_stage_py")
+        fresh["source_sha256"].update(dict.fromkeys(siblings, "a" * 64))
+        self.assertFalse(pa.append_only_conflict(fresh, fresh))
+        self.assertTrue(pa.append_only_conflict(fresh, self.budget))
+        for key in siblings:
+            with self.subTest(key=key):
+                self.assertTrue(pa.append_only_conflict(fresh, self.drifted(fresh, key)))
+                partial = copy.deepcopy(fresh)
+                del partial["source_sha256"][key]
+                for old, new in ((partial, fresh), (fresh, partial), (partial, partial),
+                                 (self.budget, partial)):
+                    self.assertTrue(pa.append_only_conflict(old, new))
+
+    def test_measurement_or_plan_change_blocks_resume_for_each_shape(self):
+        fresh = copy.deepcopy(self.budget)
+        fresh["source_sha256"].update(pex_netlist_py="a" * 64, pex_stage_py="b" * 64)
+        for old in (self.budget, fresh):
+            for key in ("pex_measure_py", "tb_json_consumed_fields"):
+                with self.subTest(legacy=old is self.budget, key=key):
+                    self.assertTrue(pa.append_only_conflict(old, self.drifted(fresh, key)))
+            for key in ("dut_sha256", "probe_deck_sha256"):
+                other = copy.deepcopy(fresh)
+                other["variants"][0][key] = "0" * 64
+                with self.subTest(legacy=old is self.budget, key=key):
+                    self.assertTrue(pa.append_only_conflict(old, other))
+            other = copy.deepcopy(fresh)
+            other["points"].pop()
+            self.assertTrue(pa.append_only_conflict(old, other))
 
     def test_identical_manifest_is_not_a_conflict(self):
         for man in (self.lever, self.budget, self.combo):
@@ -492,19 +758,21 @@ class ManifestKeySets(unittest.TestCase):
     def test_core_helper_and_each_builder_emit_the_pinned_key_sets(self):
         core = {"extracted_dut", "schematic_dut", "cited_report",
                 "tb_json_consumed_fields", "pex_measure_py",
-                "parasitic_attribution_py"}
-        self.assertEqual(set(pa.common_source_sha256("")), core)
-        self.assertEqual(
-            set(pa.budget_manifest("", [], [], ("a",))["source_sha256"]),
-            core | {"attribution_json_229"})
-        self.assertEqual(
-            set(pa.combo_manifest(SYN, [], [], "grid")["source_sha256"]),
-            core | {"attribution_json_229", "ground_c_budget_243_readme"})
-        self.assertEqual(
-            set(dl.manifest(SYN, [], [])["source_sha256"]),
-            core | {"design_lever_study_py"})
+                "parasitic_attribution_py", "pex_netlist_py", "pex_stage_py"}
+        common = pa.common_source_sha256(SYN)
+        self.assertEqual(set(common), core)
+        for manifest, extra_keys in (
+            (pa.budget_manifest(SYN, [], [], ("a",)), {"attribution_json_229"}),
+            (pa.combo_manifest(SYN, [], [], "grid"), {"attribution_json_229", "ground_c_budget_243_readme"}),
+            (dl.manifest(SYN, [], []), {"design_lever_study_py"}),
+            (dl.manifest(SYN, [], [], combined=True), {"design_lever_study_py"}),
+        ):
+            with self.subTest(command=manifest["generated_by"]):
+                sources = manifest["source_sha256"]
+                self.assertEqual(set(sources), core | extra_keys)
+                self.assertEqual({key: sources[key] for key in core}, common)
 
-    def test_core_helper_values_match_the_hands_typed_expressions(self):
+    def test_common_hashes_match_the_source_files_and_bench_pin(self):
         common = pa.common_source_sha256(pa.load_extracted())
         self.assertEqual(common["extracted_dut"], pa.sha(pa.load_extracted()))
         self.assertEqual(common["schematic_dut"], pa.file_sha(pa.SCHEMATIC_DUT))
@@ -513,6 +781,32 @@ class ManifestKeySets(unittest.TestCase):
         self.assertEqual(common["pex_measure_py"], pa.file_sha(pa.HERE / "pex_measure.py"))
         self.assertEqual(common["parasitic_attribution_py"],
                          pa.file_sha(pa.HERE / "parasitic_attribution.py"))
+
+        for module in ("pex_netlist", "pex_stage"):
+            self.assertEqual(common[module + "_py"],
+                             hashlib.sha256((pa.HERE / (module + ".py")).read_bytes()).hexdigest())
+
+    def test_changing_one_sibling_changes_only_its_hash(self):
+        def manifest():
+            return pa.budget_manifest("", [], [], pa.BUDGET_NETS)
+
+        original = manifest()
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for module in ("pex_measure", "parasitic_attribution", "pex_netlist", "pex_stage"):
+                shutil.copy(pa.HERE / (module + ".py"), root)
+            with mock.patch.object(stage, "HERE", root):
+                self.assertEqual(manifest(), original)
+                for module in ("pex_netlist", "pex_stage"):
+                    with self.subTest(module=module):
+                        path = root / (module + ".py")
+                        source = path.read_bytes()
+                        edited = source + b"\n# source edit\n"
+                        path.write_bytes(edited)
+                        expected = copy.deepcopy(original)
+                        expected["source_sha256"][module + "_py"] = hashlib.sha256(edited).hexdigest()
+                        self.assertEqual(manifest(), expected)
+                        path.write_bytes(source)
 
 
 class ComboScaling(unittest.TestCase):
@@ -606,7 +900,6 @@ class ComboScaling(unittest.TestCase):
         self.assertEqual(pa.count_requests(plan, pa.budget_points("two")), 6)
 
     def test_request_budget_caps(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
             with self.assertRaises(ValueError):
@@ -669,6 +962,57 @@ class ComboCommittedEvidence(unittest.TestCase):
             total = sum(json.loads(s.read_text())["requests_planned"]
                         for s in root.glob("*/stage.json"))
             self.assertLessEqual(total, pa.COMBO_TOTAL_CAP, root)
+
+
+class SharedPexMeasureHelpers(unittest.TestCase):
+    """#491: the bench pin, deck hash and file hash are pex_measure's own."""
+
+    def test_aliases(self):
+        self.assertIs(pa.tb_consumed_sha256, pa.pm._tb_deck_sha256)
+        self.assertIs(pa.file_sha, pa.pm._sha256)
+        self.assertEqual(pa.TB_JSON_CONSUMED_SHA256, pa.pm.TB_JSON_DECK_SHA256)
+
+    def test_malformed_tb_is_refused_not_hashed(self):
+        for tb in ({}, {"options": "x", "analyses": [], "offset_probe": {"analyses": []}}):
+            with self.subTest(tb=tb), self.assertRaises(SystemExit):
+                pa.tb_consumed_sha256(tb)
+
+    def test_check_bench_honours_a_patched_pin(self):
+        pa.check_bench()
+        with mock.patch.object(stage, "TB_JSON_CONSUMED_SHA256", "0" * 64):
+            with self.assertRaises(SystemExit):
+                pa.check_bench()
+
+    def test_factor_validators_share_the_finite_real_check(self):
+        for bad in (True, "1", float("nan"), float("inf"), -0.1, 1.5):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    pa.validate_fraction(bad)
+                with self.assertRaises(ValueError):
+                    pa.validate_positive_fraction(bad)
+        self.assertEqual(pa.validate_fraction(0), 0.0)
+        with self.assertRaises(ValueError):
+            pa.validate_positive_fraction(0)
+
+
+class FixedCornerRunLog(unittest.TestCase):
+    """#491: `cmd_run` is the shared stage runner, so a failed #229 job's
+    stderr reaches run-log.json as `job_errors`."""
+
+    def test_job_errors_are_logged(self):
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, True)
+        fail = {"tag": "probe", "ok": False, "rc": 3, "stderr": "boom", "attempts": 1}
+        args = argparse.Namespace(only=["ctrl"], corner=None, backend="batch", jobs=1,
+                                  outdir=str(tmp))
+        with mock.patch.object(stage, "submit", return_value=fail), \
+                mock.patch.object(pa.pm, "_klt_identity", return_value={}), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(pa.cmd_run(args), 1)
+        log = json.loads((tmp / "run-log-ctrl.json").read_text())
+        self.assertEqual(log["failed_jobs"], [["ctrl", "probe"]])
+        self.assertEqual(log["job_errors"], {"ctrl/probe": "boom"})
+        self.assertFalse((tmp / "stage.json").exists())
 
 
 if __name__ == "__main__":

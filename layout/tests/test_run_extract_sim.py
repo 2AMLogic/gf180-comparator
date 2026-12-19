@@ -64,11 +64,24 @@ class ExtractedTopPins(Base):
         self.write_raw(f".subckt {res.TOP.lower()} a b c\n.ends\n")
         self.assertEqual(res._extracted_top_pins(self.raw), ["a", "b", "c"])
 
+    def test_continued_indented_mixed_case_header(self):
+        head, tail = ALPHA_PINS[:3], ALPHA_PINS[3:]
+        self.write_raw("* fixture\n"
+                       f"  .Subckt {res.TOP} {' '.join(p.upper() for p in head)}\n"
+                       f"    + {' '.join(p.upper() for p in tail)}\n"
+                       ".ENDS\n")
+        self.assertEqual(res._extracted_top_pins(self.raw), [p.upper() for p in ALPHA_PINS])
+
+    def test_header_default_parameters_are_not_pins(self):
+        self.write_raw(f".SUBCKT {res.TOP} {' '.join(ALPHA_PINS)} VDD_NOM=3.3 W='1u'\n.ENDS\n")
+        self.assertEqual(res._extracted_top_pins(self.raw), ALPHA_PINS)
+
     def test_missing_top_exits(self):
         self.write_raw(raw_text(top="OTHER"))
         with self.assertRaises(SystemExit) as cm:
             res._extracted_top_pins(self.raw)
         self.assertIn("no `.SUBCKT", str(cm.exception))
+        self.assertIn(res.TOP, str(cm.exception))
 
 
 class AdaptNetlist(Base):
@@ -122,6 +135,28 @@ class AdaptNetlist(Base):
         self.assertTrue(out.index(f".SUBCKT {res.TOP}") < out.index(".subckt comparator_dut"))
         self.assertTrue(out.rstrip().endswith(".ends"))
 
+    def test_wrapper_pin_order_with_parameter_expressions(self):
+        pins = [p.upper() for p in ALPHA_PINS]
+        for defaults in ("gain={2 * 1.65}", "params: gain=3",
+                         "PaRaMs: gain = {2 * {1 + 0.65}}"):
+            with self.subTest(defaults=defaults):
+                _, out = self.adapt(f".SUBCKT {res.TOP} {' '.join(pins)}\n+ {defaults}\n.ENDS\n")
+                self.assertEqual(res._extracted_top_pins(self.raw), pins)
+                self.assertIn(f"Xlayout_dut {' '.join(pins)} {res.TOP}\n", out)
+
+    def test_continued_header_with_defaults_wires_positionally(self):
+        head, tail = ALPHA_PINS[:3], ALPHA_PINS[3:]
+        self.write_raw("* fixture\n"
+                       f"  .subckt {res.TOP.lower()} {' '.join(head)} VDD_NOM=3.3\n"
+                       f"    + {' '.join(tail)}\n"
+                       f"{MOS}\n.ENDS\n")
+        res._adapt_netlist(self.raw, self.dut)
+        out = Path(self.dut).read_text()
+        inst = next(l for l in out.splitlines() if l.startswith("Xlayout_dut "))
+        self.assertEqual(inst, f"Xlayout_dut {' '.join(ALPHA_PINS)} {res.TOP}")
+        self.assertNotIn("VDD_NOM", inst)
+        res._check_interface_contract(self.dut)
+
 
 class InterfaceContract(Base):
     def test_generated_wrapper_passes(self):
@@ -141,6 +176,55 @@ class InterfaceContract(Base):
         with self.assertRaises(SystemExit) as cm:
             res._check_interface_contract(self.dut)
         self.assertIn("<missing>", str(cm.exception))
+
+    def test_continued_indented_mixed_case_header_with_defaults_passes(self):
+        head, tail = list(res.INTERFACE_PINS)[:3], list(res.INTERFACE_PINS)[3:]
+        Path(self.dut).write_text(
+            "* wrapper\n"
+            f"  .Subckt COMPARATOR_DUT {' '.join(p.upper() for p in head)} VDD_NOM=3.3\n"
+            f"    + {' '.join(tail)}\n"
+            ".ends\n")
+        res._check_interface_contract(self.dut)
+
+    def test_pin_order_drift_across_continuation_exits(self):
+        head, tail = list(res.INTERFACE_PINS)[:3], list(res.INTERFACE_PINS)[3:]
+        Path(self.dut).write_text(
+            f".subckt comparator_dut {' '.join(head)}\n+ {' '.join(tail[1:] + tail[:1])}\n.ends\n")
+        with self.assertRaises(SystemExit) as cm:
+            res._check_interface_contract(self.dut)
+        self.assertIn("pin order", str(cm.exception))
+        self.assertIn(" ".join(head + tail[1:] + tail[:1]).lower(), str(cm.exception))
+
+    #: Issue #510's header matrix, each row as this adapter sees it:
+    #: (label, header lines, whether the contract holds).
+    HEADER_MATRIX = (
+        ("header as shown",
+         (".subckt comparator_dut " + " ".join(res.INTERFACE_PINS),), True),
+        ("final four pins on a `+` line",
+         (".subckt comparator_dut " + " ".join(res.INTERFACE_PINS[:4]),
+          "+ " + " ".join(res.INTERFACE_PINS[4:])), True),
+        ("PARAMS: default after the pins",
+         (".subckt comparator_dut " + " ".join(res.INTERFACE_PINS) + " PARAMS: gain=2",), True),
+        ("semicolon comment after the pins",
+         (".subckt comparator_dut " + " ".join(res.INTERFACE_PINS) + " ; comment",), True),
+        ("ninth pin on a `+` line",
+         (".subckt comparator_dut " + " ".join(res.INTERFACE_PINS), "+ extra"), False),
+        (".subcktX directive",
+         (".subcktX comparator_dut " + " ".join(res.INTERFACE_PINS),), False),
+        ("first two pins swapped",
+         (".subckt comparator_dut " + " ".join(
+             res.INTERFACE_PINS[1:2] + res.INTERFACE_PINS[:1] + res.INTERFACE_PINS[2:]),), False),
+    )
+
+    def test_header_matrix_agrees_with_the_harness(self):
+        for label, header, holds in self.HEADER_MATRIX:
+            with self.subTest(label):
+                Path(self.dut).write_text("\n".join(header) + "\n.ends\n")
+                if holds:
+                    res._check_interface_contract(self.dut)
+                else:
+                    with self.assertRaises(SystemExit):
+                        res._check_interface_contract(self.dut)
 
 
 class CheckReport(unittest.TestCase):

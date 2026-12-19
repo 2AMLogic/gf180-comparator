@@ -29,9 +29,12 @@ import run_store_evidence  # noqa: E402
 REPO = "owner/repo"
 
 
-def fake_klt(store: dict, *, fail=None, corrupt=False, uri=None):
+def fake_klt(store: dict, *, fail=None, corrupt=False, uri=None,
+             mutate_entry=None, mutate_manifest=None):
     """Emulate ``klt artifact put FILE --name N --manifest M --format json``.
-    ``uri`` overrides the written uri (given the key) to emulate an old klt."""
+    ``uri`` overrides the written uri (given the key) to emulate an old klt.
+    ``mutate_entry`` / ``mutate_manifest`` mutate the written entry or manifest
+    in place for malformed-manifest regression tests."""
 
     def run(cmd, **kw):
         assert cmd[:3] == ["klt", "artifact", "put"], cmd
@@ -50,9 +53,13 @@ def fake_klt(store: dict, *, fail=None, corrupt=False, uri=None):
                  "producer": {"tool": "klt", "version": "t", "loom.repo": REPO, "commit": None},
                  "uri": uri(key) if uri else f"artifact:{key}",
                  "name": name}
+        if mutate_entry is not None:
+            mutate_entry(entry)
         p = Path(manifest)
         m = json.loads(p.read_text()) if p.exists() else {"schema_version": 1, "entries": []}
         m["entries"].append(entry)
+        if mutate_manifest is not None:
+            mutate_manifest(m)
         p.write_text(json.dumps(m))
         return subprocess.CompletedProcess(cmd, 0, json.dumps({"status": "stored"}), "")
 
@@ -158,6 +165,73 @@ class Writer(Base):
         (self.stage / "corners/r1/link.log").symlink_to(self.stage / "r1.json")
         with self.assertRaises(es.StoreError):
             es.stage_files(self.stage / "corners/r1", "sim/b/corners/r1")
+
+    def test_malformed_generated_manifests_are_refused(self):
+        # Issue #494: the writer must enforce the same manifest schema rules as
+        # scripts/check_artifact_manifests.py and fail closed before installing
+        # the manifest or summary.
+        one_byte = self.stage / "one.bin"
+        one_byte.write_bytes(b"x")
+        one_file = [(one_byte, "sim/b/records/one.bin")]
+
+        # One-byte valid control: size == 1 passes, proving the boolean-size
+        # case below fails specifically on bool, not on 1-byte files.
+        ctrl_summary = self.root / "sim/b/records/ctrl.md"
+        ctrl_mpath = es.store_files(
+            one_file, repo_root=self.root, bench="b", rid="ctrl",
+            summary_text="# ctrl\n", summary_path=ctrl_summary,
+            put=self.put(),
+        )
+        self.assertTrue(ctrl_mpath.is_file())
+        self.assertTrue(ctrl_summary.is_file())
+
+        def dup_entry(m):
+            if len(m["entries"]) == 1:
+                m["entries"].append(dict(m["entries"][0]))
+
+        cases = {
+            "top-level unknown key": (
+                one_file,
+                {"mutate_manifest": lambda m: m.__setitem__("bucket", "leaked")},
+            ),
+            "duplicate entry name": (
+                one_file,
+                {"mutate_manifest": dup_entry},
+            ),
+            "boolean size on 1-byte file": (
+                one_file,
+                {"mutate_entry": lambda e: e.__setitem__("size", True)},
+            ),
+            "entry unknown key": (
+                one_file,
+                {"mutate_entry": lambda e: e.__setitem__("bucket", "leaked")},
+            ),
+            "empty producer": (
+                one_file,
+                {"mutate_entry": lambda e: e.__setitem__("producer", {})},
+            ),
+            "repo-mismatched uri key": (
+                one_file,
+                {"uri": lambda k: f"artifact:evidence/other__repo/{k.split('/', 2)[2]}"},
+            ),
+            "non-evidence uri key": (
+                one_file,
+                {"uri": lambda k: f"artifact:wrong/path/{k.rsplit('/', 1)[-1]}"},
+            ),
+        }
+        for label, (files, kw) in cases.items():
+            with self.subTest(label):
+                bad_summary = self.root / f"sim/b/records/bad-{label.replace(' ', '_')}.md"
+                bad_mpath = es.manifest_path(self.root, "b", f"bad-{label.replace(' ', '_')}")
+                with self.assertRaises(es.StoreError):
+                    es.store_files(
+                        files, repo_root=self.root, bench="b",
+                        rid=f"bad-{label.replace(' ', '_')}",
+                        summary_text="# bad\n", summary_path=bad_summary,
+                        put=self.put(**kw),
+                    )
+                self.assertFalse(bad_mpath.exists())
+                self.assertFalse(bad_summary.exists())
 
 
 def klt_probe_answer(cmd, *, current=True):
@@ -335,9 +409,14 @@ class Probe(unittest.TestCase):
         with self.assertRaisesRegex(es.StoreError, "unreachable"):
             es.probe_broker(f"http://127.0.0.1:{port}", REPO, timeout=5)
 
-    def test_url_with_credentials_refused(self):
-        with self.assertRaises(es.StoreError):
-            es.probe_broker("http://u:p@127.0.0.1:1", REPO)
+    def test_invalid_broker_url_diagnostics(self):
+        for bad in ("ftp://broker", "http://u:p@127.0.0.1:1",
+                    "http://127.0.0.1:1?token=secret", "http://127.0.0.1:1#myfragtoken"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(es.StoreError) as cm:
+                    es.probe_broker(bad, REPO)
+                self.assertEqual(str(cm.exception),
+                                 f"${es.ENV_BROKER} is not a plain http(s) base URL")
 
 
 class CampaignCli(unittest.TestCase):

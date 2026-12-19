@@ -101,12 +101,19 @@ is [`WORK_PLAN.md`](WORK_PLAN.md).
   devices, the DRC/LVS/extract envelopes are re-pinned and a 45-point
   post-layout kickback and regeneration record exists. Blocked by: DR-0004
   ratification.
-- **Combined decision-time lever, re-measured on the cascode layout.** DR-0007
-  recommends the input-pair lever together with the parasitic reduction the
-  combined-budget study (#264) found necessary; the pair-plus-tail combination
-  was never run. Done when a proposed record ranks the combination at
-  `ss_125c_2.97v` and `tt_125c_2.97v` with source records. Blocked by: #112.
-  Needs a new issue; #323 is parked as delivered-with-negative-result.
+- **Combined decision-time lever, re-measured on the cascode layout.**
+  The pre-cascode study (#453, proposed
+  [DR-0009](spec/decision-records/DR-0009-combined-decision-time-lever-budget.md))
+  is complete on the current extraction
+  (`layout/pex/artifacts/design-levers-combined/20261123-192546-559b686/`): all
+  three width levers (`tail-x1.5`, `pair-x1.5`, `pair+tail`) clear 1.5 ns across
+  all seven failing corners at global residue `(f_c, f_r) = (0.25, 1.0)` and
+  `(0.25, 0.5)` while none clears at `f_c >= 0.50`, setting a pre-cascode global
+  budget of `f_c <= 0.25, f_r <= 1.0` with cascode-independent `tail-x1.5`
+  (`+8 µm` added W, `ss_125c_2.97v` `1.49201 ns`). Re-measure the pair and
+  pair-plus-tail levers (which load `aop/aon`) on the cascode extraction and
+  rank them at `ss_125c_2.97v` and `tt_125c_2.97v` with source records.
+  Post-cascode re-measurement remains open and is blocked by #112.
 - **Average-power scoring** (#125 stage 2): transient-power bench wired into
   the item-5 corner-matrix wrapper with regressions. Blocked by: DR-0006
   ratification.

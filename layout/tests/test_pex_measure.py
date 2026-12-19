@@ -151,6 +151,43 @@ class Derive(unittest.TestCase):
         self.assertIsNone(out["resolve_decades"])
 
 
+class TripFromProbe(unittest.TestCase):
+    """The probe trip point at every PVT point: the ONE ramp-inversion rule
+    (`measure` and every parasitic study derive with it)."""
+
+    @staticmethod
+    def probe(flips: dict) -> dict:
+        return {"corners": [
+            {"process": p, "temperature_c": t, "supply_v": {"vsup": vv},
+             "measurements": [{"name": "i_stat", "value": -1e-4},
+                              {"name": "t_flip", "value": f}]}
+            for (p, t, vv), f in flips.items()]}
+
+    def test_flip_time_maps_onto_the_linear_ramp(self):
+        s, r = pm.PROBE_VSPAN, pm.PROBE_TRAMP
+        vos = pm._trip_from_probe(self.probe({
+            ("tt", 27.0, 3.3): 0.0, ("ss", 125, 2.97): r, ("ff", -40.0, 3.63): r / 2,
+            ("sf", 27.0, 5.0): r / 4, ("fs", 27.0, 3.3): 3 * r / 4}))
+        # keyed by (process, temperature, vsup) in report order, like `measure`'s lookup
+        self.assertEqual(list(vos), [("tt", 27.0, 3.3), ("ss", 125.0, 2.97), ("ff", -40.0, 3.63),
+                                     ("sf", 27.0, 5.0), ("fs", 27.0, 3.3)])
+        # -vspan at t=0, +vspan at tramp, linear between (rmp is a linear PWL)
+        self.assertEqual(vos[("tt", 27.0, 3.3)], -s)
+        self.assertAlmostEqual(vos[("ss", 125.0, 2.97)], s)
+        self.assertAlmostEqual(vos[("ff", -40.0, 3.63)], 0.0)
+        self.assertAlmostEqual(vos[("sf", 27.0, 5.0)], -s / 2)
+        self.assertAlmostEqual(vos[("fs", 27.0, 3.3)], s / 2)
+
+    def test_no_flip_is_none_at_its_point_not_a_missing_key(self):
+        vos = pm._trip_from_probe(self.probe({("tt", 27.0, 3.3): None, ("ss", 27.0, 3.3): 0.0}))
+        self.assertIn(("tt", 27.0, 3.3), vos)
+        self.assertIsNone(vos[("tt", 27.0, 3.3)])
+        self.assertEqual(vos[("ss", 27.0, 3.3)], -pm.PROBE_VSPAN)
+
+    def test_empty_probe(self):
+        self.assertEqual(pm._trip_from_probe({"corners": []}), {})
+
+
 class Grade(unittest.TestCase):
     def test_none_is_error_never_pass(self):
         self.assertEqual(pm._grade("td_od50_ns", None, {}), "error")
@@ -518,6 +555,33 @@ class CommittedReverseCampaign(unittest.TestCase):
         self.assertEqual(len(doc["corners"]), 45)
         for c in doc["corners"]:
             self.assertFalse(any("rev" in m["name"] for m in c["measurements"]))
+
+
+class SharedDefaultsAndPins(unittest.TestCase):
+    """#491: the PVT defaults are the harness's own, and the fragment + deck
+    preflight is shared with sibling campaigns."""
+
+    def test_pvt_defaults_are_the_harness_defaults(self):
+        hc = pm.hc
+        self.assertEqual(pm.TEMPERATURES_C, hc.DEFAULT_TEMPERATURES_C)
+        self.assertEqual(pm.VDD_NOM, hc.DEFAULT_NOMINAL_SUPPLY_V)
+        self.assertEqual(pm.SUPPLIES_V, tuple(hc.supply_points(hc.DEFAULT_NOMINAL_SUPPLY_V)))
+
+    def test_check_pins_without_grading_ignores_a_graded_bound_only(self):
+        tb = pm._load_tb()
+        tb["checks"][pm.GRADED_CHECK_ROWS[0]]["max"] = 1e9
+        with mock.patch.object(pm, "_load_tb", return_value=tb):
+            with self.assertRaises(SystemExit):
+                pm._check_pins()
+            pm._check_pins(check_grading=False)
+        tb["options"] = list(tb["options"]) + ["extra"]
+        with mock.patch.object(pm, "_load_tb", return_value=tb):
+            with self.assertRaises(SystemExit):
+                pm._check_pins(check_grading=False)
+
+    def test_check_pins_deck_pin_override(self):
+        with self.assertRaises(SystemExit):
+            pm._check_pins(check_grading=False, deck_pin="0" * 64)
 
 
 if __name__ == "__main__":

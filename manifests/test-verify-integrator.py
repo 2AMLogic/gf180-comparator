@@ -57,10 +57,12 @@ def run_verifier(sandbox: Path) -> subprocess.CompletedProcess[str]:
 ENVELOPE = "layout/comparator.gen-compose.json"
 
 #: Committed files the verifier reads besides the two JSONs: the harness
-#: DUT loader, the binding and the netlists it may bind, the placement
-#: envelope, and every path the manifest publishes.
+#: DUT loader, the SPICE subckt-header reader it shares with layout/, the
+#: binding and the netlists it may bind, the placement envelope, and every
+#: path the manifest publishes.
 SANDBOX_FILES = (
     "sim/harness/dut.py",
+    "layout/layout_common.py",
     "sim/dut.json",
     "sim/dut/README.md",
     "sim/dut/experiment_comparator_dr0004_cascode.spice",
@@ -174,6 +176,18 @@ def reorder_netlist_pins(sandbox: Path):
         path.read_text().replace(
             ".subckt comparator_dut vinp vinn clk ibias dout doutb vdd vss",
             ".subckt comparator_dut vinn vinp clk ibias dout doutb vdd vss",
+        )
+    )
+
+
+def continue_ninth_pin(sandbox: Path):
+    """Issue #510: a ninth pin carried on a `+` continuation line, which the
+    harness's old one-line parser did not see."""
+    path = sandbox / "design" / "comparator.spice"
+    path.write_text(
+        path.read_text().replace(
+            ".subckt comparator_dut vinp vinn clk ibias dout doutb vdd vss",
+            ".subckt comparator_dut vinp vinn clk ibias dout doutb vdd vss\n+ extra",
         )
     )
 
@@ -303,6 +317,9 @@ STRUCT_CASES = [
      ("netlist.binding", "DUT_CONFIG")),
     ("committed netlist pin order drifts", no_change, reorder_netlist_pins, 1,
      ("does not load", "pin order", "`.subckt comparator_dut` pin list in design/comparator.spice")),
+    ("committed netlist gains a ninth pin on a continuation line (#510)", no_change,
+     continue_ninth_pin, 1,
+     ("does not load", "pin order", "extra")),
     ("harness DUT loader missing", no_change, drop_harness_dut, 1,
      ("missing sim/harness/dut.py", "the harness DUT loader is the authority")),
     # -- top cell

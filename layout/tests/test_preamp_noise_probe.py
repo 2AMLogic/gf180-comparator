@@ -50,6 +50,13 @@ class CheckFinitePositive(unittest.TestCase):
             del vals[f"m_hub_{k}"]
             self.assertEqual(pnp.check_finite_positive(vals, ["hub"]), [f"hub.{k}=None"])
 
+    def test_rejects_booleans_and_strings(self):
+        for value in (True, False, "bad"):
+            with self.subTest(value=value):
+                vals = good()
+                vals["m_hub_av_dc"] = value
+                self.assertEqual(pnp.check_finite_positive(vals, ["hub"]), [f"hub.av_dc={value!r}"])
+
     def test_empty_vals_all_missing(self):
         self.assertEqual(len(pnp.check_finite_positive({}, ["hub"])), len(KEYS))
 
@@ -117,6 +124,13 @@ class ObservationPoints(unittest.TestCase):
 
 
 class BuildDeck(unittest.TestCase):
+    def test_uses_shared_corner_sections_and_file_hash(self):
+        import mk_klt_request as mk
+        from harness import corners as hc
+
+        self.assertEqual(pnp.TT_SECTIONS, hc.resolve_corners(["tt"])[0].sections)
+        self.assertIs(pnp.sha256, mk.sha256_file)
+
     def deck(self, label, dut="/d/dut.cir", leg=False, c_route="0", c_nodes=None, tie=False):
         obs = pnp.observation_points(label, NODES, leg)
         return pnp.build_deck(label, dut, PDK, obs, c_route, c_nodes, PARAMS, tie)

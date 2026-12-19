@@ -164,6 +164,7 @@ ROWS = [
     ("decision_time_od50_ns", "Decision time (50 mV overdrive)", "comparator-regeneration", "ns", 1.5, 0.8),
     (KICKBACK_ROW, "Kickback into 1 kOhm", "comparator-kickback", "mV", 5.0, 2.0),
 ]
+ROW_BOUNDS = {bench: (target, stretch) for _, _, bench, _, target, stretch in ROWS}
 
 # The ratified supply/power row: average power at a stated clock rate (TBD).
 # Not measurable from the records; only its static component is.
@@ -204,8 +205,12 @@ def _value(row: str, point: dict) -> float:
     }[row]()
 
 
+def _content_hash(data: bytes) -> str:
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
 def _sha(path: Path) -> str:
-    return "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+    return _content_hash(path.read_bytes())
 
 
 def work_id(domain: str, *parts) -> str:
@@ -213,8 +218,8 @@ def work_id(domain: str, *parts) -> str:
     return domain + ":" + json.dumps(parts, separators=(",", ":"), ensure_ascii=True)
 
 
-def _tag() -> str:
-    ids = [KICKBACK_BOTH_RECORD_ID if b == KICKBACK_BENCH else rid for b, rid in RECORDS]
+def _tag(kickback_id: str = KICKBACK_BOTH_RECORD_ID) -> str:
+    ids = [kickback_id if b == KICKBACK_BENCH else rid for b, rid in RECORDS]
     return "-".join(ids + [OFFSET_TRAN_RECORD_ID])
 
 
@@ -234,8 +239,7 @@ def predecessor_path() -> Path:
 def supersedes_path() -> Path:
     """The revision-5 (issue #303) envelope this one supersedes (it scored
     the kickback row on the non-qualified record, issue #288)."""
-    ids = [KICKBACK_BOTH_SUPERSEDED_RECORD_ID if b == KICKBACK_BENCH else rid for b, rid in RECORDS]
-    tag = "-".join(ids + [OFFSET_TRAN_RECORD_ID])
+    tag = _tag(KICKBACK_BOTH_SUPERSEDED_RECORD_ID)
     return REPO_ROOT / "sim" / "corner-matrix" / f"item5-corner-matrix-{tag}-r5.json"
 
 
@@ -247,24 +251,25 @@ KICKBACK_BOTH_KEY = "comparator-kickback-both"
 def load_records() -> tuple[dict, list]:
     recs = {}
     sources = []
-    for bench, rid in RECORDS:
-        p = REPO_ROOT / "sim" / bench / "records" / f"{rid}.json"
-        recs[bench] = json.loads(p.read_text())
-        sources.append({"path": p.relative_to(REPO_ROOT).as_posix(), "content_hash": _sha(p)})
-    # The whole-comparator record is cited whenever present (even if it then
-    # fails validation, so the envelope says which bytes it rejected).
-    tp = REPO_ROOT / "sim" / OFFSET_TRAN_BENCH / "records" / f"{OFFSET_TRAN_RECORD_ID}.json"
-    if tp.is_file():
-        recs[OFFSET_TRAN_BENCH] = json.loads(tp.read_text())
-        sources.append({"path": tp.relative_to(REPO_ROOT).as_posix(), "content_hash": _sha(tp)})
-    # Likewise the both-node kickback record (issue #204).
-    kp = REPO_ROOT / "sim" / KICKBACK_BENCH / "records" / f"{KICKBACK_BOTH_RECORD_ID}.json"
-    if kp.is_file():
+    required = {bench: (bench, rid) for bench, rid in RECORDS}
+    optional = {OFFSET_TRAN_BENCH: (OFFSET_TRAN_BENCH, OFFSET_TRAN_RECORD_ID),
+                KICKBACK_BOTH_KEY: (KICKBACK_BENCH, KICKBACK_BOTH_RECORD_ID)}
+    for key, (bench, rid) in (required | optional).items():
+        path = Path("sim", bench, "records", f"{rid}.json")
         try:
-            recs[KICKBACK_BOTH_KEY] = json.loads(kp.read_text())
-        except ValueError as e:  # unparseable: disclosed by the validator, never raised
-            recs[KICKBACK_BOTH_KEY] = f"unparseable JSON: {e}"
-        sources.append({"path": kp.relative_to(REPO_ROOT).as_posix(), "content_hash": _sha(kp)})
+            data = (REPO_ROOT / path).read_bytes()
+        except OSError as e:
+            if key in optional and isinstance(e, FileNotFoundError):
+                continue
+            raise SourceValidationError(f"cannot read {path}: {e}") from e
+        try:
+            recs[key] = json.loads(data.decode())
+        except ValueError as e:
+            if key in required:
+                raise SourceValidationError(f"{path}: unparseable JSON: {e}") from e
+            recs[key] = f"unparseable JSON: {e}"
+        # Cite even a rejected optional source, pinning the bytes we read.
+        sources.append({"path": path.as_posix(), "content_hash": _content_hash(data)})
     return recs, sources
 
 
@@ -308,7 +313,10 @@ def _is_number(x) -> bool:
 
 
 def _finite(x) -> bool:
-    return _is_number(x) and math.isfinite(x)
+    try:
+        return _is_number(x) and math.isfinite(x)
+    except OverflowError:  # a JSON integer outside the floating-point range
+        return False
 
 
 def validate_sources(recs: dict) -> None:
@@ -394,11 +402,13 @@ OFFSET_TRAN_FIELDS = (
 )
 
 
+def is_qualified_fleet_record(rec: dict) -> bool:
+    return (rec.get("citable") is True and rec.get("reference") is True
+            and rec.get("not_citable_reasons") == [])
+
+
 def _validate_record_provenance(rec, bench: str) -> list[str]:
-    """The shared source-provenance run (issue #370): the record names its
-    bench, is complete with no named problem, covers exactly the committed
-    matrix, is a citable reference minted from a clean tree, and its DUT is
-    the current netlist. Never raises."""
+    """Check the fleet record's bench, completeness, citability and DUT pin."""
     errs: list[str] = []
     if rec.get("bench") != bench:
         errs.append(f"bench {rec.get('bench')!r} != {bench!r}")
@@ -408,7 +418,7 @@ def _validate_record_provenance(rec, bench: str) -> list[str]:
         errs.append(f"record lists {len(rec['problems'])} named problem(s): {list(rec['problems'])[:3]}")
     if rec.get("expected_points") != len(EXPECTED_CORNER_IDS):
         errs.append(f"expected_points {rec.get('expected_points')!r} != {len(EXPECTED_CORNER_IDS)}")
-    if rec.get("citable") is not True or rec.get("reference") is not True or rec.get("not_citable_reasons"):
+    if not is_qualified_fleet_record(rec):
         errs.append(
             f"source provenance not valid (citable={rec.get('citable')!r}, reference={rec.get('reference')!r}, "
             f"not_citable_reasons={rec.get('not_citable_reasons')!r})"
@@ -423,14 +433,11 @@ def _validate_record_provenance(rec, bench: str) -> list[str]:
 
 
 def _validate_derived_coverage(rec) -> tuple[dict | None, list[str]]:
-    """The shared corner-coverage run (issue #370): ``derived`` must be an
-    object carrying exactly the committed matrix's corner ids. Returns
-    ``(derived, errs)``; ``derived`` is ``None`` when missing or not an
-    object, so the caller need not re-check. Never raises."""
+    """Return the derived object and any differences from the committed corner set."""
     errs: list[str] = []
     derived = rec.get("derived")
     if not isinstance(derived, dict):
-        return None, errs + ["'derived' missing or not an object"]
+        return None, ["'derived' missing or not an object"]
     missing = [c for c in EXPECTED_CORNER_IDS if c not in derived]
     extra = sorted(str(c) for c in derived if c not in EXPECTED_COORDS)
     if missing:
@@ -441,36 +448,23 @@ def _validate_derived_coverage(rec) -> tuple[dict | None, list[str]]:
 
 
 def _non_object_derived_errs(derived: dict, cid: str, d) -> list[str]:
-    """The one shared non-object guard for a ``derived`` entry (issue #370):
-    an entry that is present but not an object is a named error, never a
-    silent skip -- the fail-closed guard ``validate_kickback_both`` already
-    had, now shared with ``validate_offset_tran``."""
+    """Coverage already reports absent corners. Report malformed entries here."""
     if isinstance(d, dict) or cid not in derived:
         return []
     return [f"{cid}: derived entry is not an object"]
 
 
-def validate_offset_tran(rec) -> list[str]:
-    """Problems that stop ``rec`` backing a full-corner whole-comparator claim.
-
-    Empty list = complete supported coverage AND valid, clean source
-    provenance: the 45 committed PVT points, each with exactly
-    ``OFFSET_TRAN_N`` valid draws, no named problem (saturation, missing trip,
-    non-finite derivation), a citable clean-bundle record whose DUT is the
-    current netlist and whose ratified bounds are untouched. Never raises."""
-    if not isinstance(rec, dict):
-        return [f"{OFFSET_TRAN_BENCH}: record is not an object"]
-    errs = _validate_record_provenance(rec, OFFSET_TRAN_BENCH)
-    bundle = rec.get("source_bundle")
-    if not (isinstance(bundle, dict) and isinstance(bundle.get("sha256"), str)
-            and isinstance(bundle.get("origin_commit"), str) and bundle.get("origin_dirty_paths") == []):
-        errs.append("source_bundle identity (sha256, origin_commit, clean origin_dirty_paths) missing or dirty")
+def _spec_row_problems(rec: dict, measure: str, bench: str, description: str) -> list[str]:
+    target, stretch = ROW_BOUNDS[bench]
     row = rec.get("spec_row")
-    if not (isinstance(row, dict) and row.get("measure") == OFFSET_TRAN_SCORED
-            and row.get("target_max") == 15.0 and row.get("stretch_max") == 8.0):
-        errs.append("spec_row does not score the conservative total against the unchanged 15 / 8 mV bounds")
-    derived, cov_errs = _validate_derived_coverage(rec)
-    errs.extend(cov_errs)
+    if (isinstance(row, dict) and row.get("measure") == measure
+            and row.get("target_max") == target and row.get("stretch_max") == stretch):
+        return []
+    return [f"spec_row does not score {description} against the unchanged {target:g} / {stretch:g} mV bounds"]
+
+
+def _validate_derived_fields(rec: dict, fields: tuple[str, ...], *, n_samples: int | None = None) -> list[str]:
+    derived, errs = _validate_derived_coverage(rec)
     if derived is None:
         return errs
     for cid in EXPECTED_CORNER_IDS:
@@ -478,9 +472,9 @@ def validate_offset_tran(rec) -> list[str]:
         if not isinstance(d, dict):
             errs.extend(_non_object_derived_errs(derived, cid, d))
             continue
-        if d.get("n_samples") != OFFSET_TRAN_N:
-            errs.append(f"{cid}: n_samples {d.get('n_samples')!r} != {OFFSET_TRAN_N} valid draws")
-        for f in OFFSET_TRAN_FIELDS:
+        if n_samples is not None and d.get("n_samples") != n_samples:
+            errs.append(f"{cid}: n_samples {d.get('n_samples')!r} != {n_samples} valid draws")
+        for f in fields:
             if f not in d:
                 errs.append(f"{cid}: measurement {f} missing")
             elif not _finite(d[f]):
@@ -488,52 +482,47 @@ def validate_offset_tran(rec) -> list[str]:
     return errs
 
 
-def select_offset_source(recs: dict) -> tuple[bool, list[str]]:
-    """-> (use the whole-comparator record?, why not)."""
-    if OFFSET_TRAN_BENCH not in recs:
-        return False, [f"no {OFFSET_TRAN_BENCH} record {OFFSET_TRAN_RECORD_ID} is committed"]
-    problems = validate_offset_tran(recs[OFFSET_TRAN_BENCH])
+def validate_offset_tran(rec) -> list[str]:
+    """Qualify whole-comparator offset, including the clean bundle and draws per corner."""
+    if not isinstance(rec, dict):
+        return [f"{OFFSET_TRAN_BENCH}: record is not an object ({rec!r})"]
+    errs = _validate_record_provenance(rec, OFFSET_TRAN_BENCH)
+    bundle = rec.get("source_bundle")
+    if not (isinstance(bundle, dict) and isinstance(bundle.get("sha256"), str)
+            and isinstance(bundle.get("origin_commit"), str) and bundle.get("origin_dirty_paths") == []):
+        errs.append("source_bundle identity (sha256, origin_commit, clean origin_dirty_paths) missing or dirty")
+    errs.extend(_spec_row_problems(rec, OFFSET_TRAN_SCORED, OFFSET_TRAN_BENCH, "the conservative total"))
+    return errs + _validate_derived_fields(rec, OFFSET_TRAN_FIELDS, n_samples=OFFSET_TRAN_N)
+
+
+def _select_optional_source(recs, key, bench, rid, validator) -> tuple[bool, list[str]]:
+    if key not in recs:
+        return False, [f"no {bench} record {rid} is committed"]
+    problems = validator(recs[key])
     return not problems, problems
 
 
-def validate_kickback_both(rec) -> list[str]:
-    """Problems that stop ``rec`` backing a both-node kickback claim.
+def select_offset_source(recs: dict) -> tuple[bool, list[str]]:
+    """-> (use the whole-comparator record?, why not)."""
+    return _select_optional_source(recs, OFFSET_TRAN_BENCH, OFFSET_TRAN_BENCH, OFFSET_TRAN_RECORD_ID,
+                                   validate_offset_tran)
 
-    Empty list = the klt-record format, 45 committed PVT points, citable
-    reference record on a clean tree, DUT = the current netlist, ratified
-    5 / 2 mV bounds untouched, ``input_node_coverage`` = ``both`` and a finite
-    ``kick_1k_peak_mv`` at every corner. Never raises."""
+
+def validate_kickback_both(rec) -> list[str]:
+    """Qualify kickback from both input nodes over the committed corner set."""
     if not isinstance(rec, dict):
         return [f"{KICKBACK_BENCH}: both-node record is not an object ({rec!r})"]
     errs = _validate_record_provenance(rec, KICKBACK_BENCH)
-    row = rec.get("spec_row")
-    if not (isinstance(row, dict) and row.get("measure") == KICKBACK_FIELD
-            and row.get("target_max") == 5.0 and row.get("stretch_max") == 2.0):
-        errs.append("spec_row does not score kick_1k_peak_mv against the unchanged 5 / 2 mV bounds")
+    errs.extend(_spec_row_problems(rec, KICKBACK_FIELD, KICKBACK_BENCH, KICKBACK_FIELD))
     if rec.get("input_node_coverage") != KICKBACK_COVERAGE:
         errs.append(f"input_node_coverage {rec.get('input_node_coverage')!r} != {KICKBACK_COVERAGE!r}")
-    derived, cov_errs = _validate_derived_coverage(rec)
-    errs.extend(cov_errs)
-    if derived is None:
-        return errs
-    for cid in EXPECTED_CORNER_IDS:
-        d = derived.get(cid)
-        if not isinstance(d, dict):
-            errs.extend(_non_object_derived_errs(derived, cid, d))
-            continue
-        if KICKBACK_FIELD not in d:
-            errs.append(f"{cid}: measurement {KICKBACK_FIELD} missing")
-        elif not _finite(d[KICKBACK_FIELD]):
-            errs.append(f"{cid}: measurement {KICKBACK_FIELD} = {d[KICKBACK_FIELD]!r} is not a finite number")
-    return errs
+    return errs + _validate_derived_fields(rec, (KICKBACK_FIELD,))
 
 
 def select_kickback_source(recs: dict) -> tuple[bool, list[str]]:
     """-> (use the both-node record?, why not)."""
-    if KICKBACK_BOTH_KEY not in recs:
-        return False, [f"no {KICKBACK_BENCH} record {KICKBACK_BOTH_RECORD_ID} is committed"]
-    problems = validate_kickback_both(recs[KICKBACK_BOTH_KEY])
-    return not problems, problems
+    return _select_optional_source(recs, KICKBACK_BOTH_KEY, KICKBACK_BENCH, KICKBACK_BOTH_RECORD_ID,
+                                   validate_kickback_both)
 
 
 def _kickback_disclosure(use_both: bool, problems: list[str]) -> dict:

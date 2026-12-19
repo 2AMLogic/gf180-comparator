@@ -209,9 +209,9 @@ PROCESS_BUNDLES = {
     "fs": ["fs"] + _TYP[1:],
     "sf": ["sf"] + _TYP[1:],
 }
-TEMPERATURES_C = (-40.0, 27.0, 125.0)
-VDD_NOM = 3.3
-SUPPLIES_V = (round(VDD_NOM * 0.9, 6), VDD_NOM, round(VDD_NOM * 1.1, 6))
+TEMPERATURES_C = hc.DEFAULT_TEMPERATURES_C
+VDD_NOM = hc.DEFAULT_NOMINAL_SUPPLY_V
+SUPPLIES_V = tuple(hc.supply_points(VDD_NOM))
 
 #: DR-0002's ratified TARGET bounds for the rows this bench measures.
 SPEC_TD_OD50_NS_MAX = 1.5
@@ -269,20 +269,25 @@ def _tb_deck_sha256(tb: dict) -> str:
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
-def _tb_grading_sha256(tb: dict) -> str:
-    """Canonical hash of the min/max bounds of the checks of emitted rows."""
+def _tb_checks_sha256(tb: dict, rows: tuple, label: str) -> str:
+    """Canonical hash of the min/max bounds of the named rows' checks."""
     checks = tb.get("checks")
     if not isinstance(checks, dict):
         sys.exit(f"{os.path.relpath(TB_JSON, REPO_ROOT)}: required `checks` "
                  "missing or not an object")
     subset = {}
-    for name in GRADED_CHECK_ROWS:
+    for name in rows:
         check = checks.get(name)
         if not isinstance(check, dict):
-            sys.exit(f"{os.path.relpath(TB_JSON, REPO_ROOT)}: graded check "
+            sys.exit(f"{os.path.relpath(TB_JSON, REPO_ROOT)}: {label} check "
                      f"{name!r} missing or malformed")
         subset[name] = {k: check[k] for k in ("min", "max") if k in check}
     return hashlib.sha256(json.dumps(subset, sort_keys=True).encode()).hexdigest()
+
+
+def _tb_grading_sha256(tb: dict) -> str:
+    """Canonical hash of the min/max bounds of the checks of emitted rows."""
+    return _tb_checks_sha256(tb, GRADED_CHECK_ROWS, "graded")
 
 
 def _tb_reverse_sha256(tb: dict) -> str:
@@ -298,31 +303,25 @@ def _tb_reverse_sha256(tb: dict) -> str:
 
 def _tb_reverse_grading_sha256(tb: dict) -> str:
     """Canonical hash of the min/max bounds of the reverse rows' checks."""
-    checks = tb.get("checks")
-    if not isinstance(checks, dict):
-        sys.exit(f"{os.path.relpath(TB_JSON, REPO_ROOT)}: required `checks` "
-                 "missing or not an object")
-    subset = {}
-    for name in REVERSE_CHECK_ROWS:
-        check = checks.get(name)
-        if not isinstance(check, dict):
-            sys.exit(f"{os.path.relpath(TB_JSON, REPO_ROOT)}: reverse check "
-                     f"{name!r} missing or malformed")
-        subset[name] = {k: check[k] for k in ("min", "max") if k in check}
-    return hashlib.sha256(json.dumps(subset, sort_keys=True).encode()).hexdigest()
+    return _tb_checks_sha256(tb, REVERSE_CHECK_ROWS, "reverse")
+
+
+def _check_fragment_pins(pins: dict, what: str, hint: str) -> None:
+    for path, want in pins.items():
+        got = _sha256(path)
+        if got != want:
+            sys.exit(
+                f"{os.path.relpath(path, REPO_ROOT)}: {what} sha256 {got} is "
+                f"not the pinned {want} this re-expression was written "
+                f"against -- {hint}"
+            )
 
 
 def _check_reverse_pins() -> None:
     """Reverse-campaign contracts; only called with --reverse."""
-    for path, want in REVERSE_PINNED_SHA256.items():
-        got = _sha256(path)
-        if got != want:
-            sys.exit(
-                f"{os.path.relpath(path, REPO_ROOT)}: reverse SPICE fragment sha256 "
-                f"{got} is not the pinned {want} this re-expression was written "
-                "against -- update the reverse rewrite rules and re-pin, do not "
-                "just re-pin"
-            )
+    _check_fragment_pins(REVERSE_PINNED_SHA256, "reverse SPICE fragment",
+                         "update the reverse rewrite rules and re-pin, do not "
+                         "just re-pin")
     tb = _load_tb()
     got = _tb_reverse_sha256(tb)
     if got != TB_JSON_REVERSE_SHA256:
@@ -339,25 +338,27 @@ def _check_reverse_pins() -> None:
         )
 
 
-def _check_pins() -> None:
-    for path, want in PINNED_SHA256.items():
-        got = _sha256(path)
-        if got != want:
-            sys.exit(
-                f"{os.path.relpath(path, REPO_ROOT)}: SPICE fragment sha256 {got} is "
-                f"not the pinned {want} this re-expression was written against -- "
-                "update the rewrite rules in layout/pex/pex_measure.py and "
-                "re-pin, do not just re-pin"
-            )
+def _check_pins(*, check_grading: bool = True, deck_pin: str = None) -> None:
+    """Fragment + deck-field (+ grading-subset) preflight.
+
+    `check_grading=False` / `deck_pin` let a sibling campaign reuse the exact
+    fragment and deck-field checks against its own pin.
+    """
+    _check_fragment_pins(PINNED_SHA256, "SPICE fragment",
+                         "update the rewrite rules in layout/pex/pex_measure.py "
+                         "and re-pin, do not just re-pin")
     tb = _load_tb()
     got = _tb_deck_sha256(tb)
-    if got != TB_JSON_DECK_SHA256:
+    want = TB_JSON_DECK_SHA256 if deck_pin is None else deck_pin
+    if got != want:
         sys.exit(
             f"{os.path.relpath(TB_JSON, REPO_ROOT)}: deck-field contract broken: "
             f"options/analyses/offset_probe.analyses hash {got}, not the pinned "
-            f"{TB_JSON_DECK_SHA256} -- update the rewrite rules and MAIN_MEAS/"
+            f"{want} -- update the rewrite rules and MAIN_MEAS/"
             "PROBE_MEAS, do not just re-pin"
         )
+    if not check_grading:
+        return
     got = _tb_grading_sha256(tb)
     if got != TB_JSON_GRADING_SHA256:
         sys.exit(
@@ -577,15 +578,15 @@ def _request(netlist: str, processes: list[str], meas, tran: str, timeout_s: int
     }
 
 
-def _klt() -> list[str]:
+def _klt(version: str = "0.6.0") -> list[str]:
     return shlex.split(os.environ.get(
-        "PEX_SIM_KLT", "uvx --isolated --from klayout-tools==0.6.0 klt"))
+        "PEX_SIM_KLT", f"uvx --isolated --from klayout-tools=={version} klt"))
 
 
-def _klt_identity() -> dict:
+def _klt_identity(command=None) -> dict:
     """The submitting client's build identity -- must be a released wheel
     (a same-version snapshot is not the same code, signoff/regenerate.sh)."""
-    proc = subprocess.run([*_klt(), "version", "--format", "json"],
+    proc = subprocess.run([*(command or _klt()), "version", "--format", "json"],
                           capture_output=True, text=True, check=True)
     info = json.loads(proc.stdout)
     if info.get("is_release") is not True or not info.get("git_tag"):
@@ -616,6 +617,22 @@ def _point_key(corner: dict) -> tuple[str, float, float]:
 
 def _values(corner: dict) -> dict[str, float | None]:
     return {m["name"]: m["value"] for m in corner["measurements"]}
+
+
+def _trip_from_probe(probe: dict) -> dict[tuple[str, float, float], float | None]:
+    """The offset-probe trip point (`dut_vos_v`) at every PVT point of a probe
+    report, keyed like `_point_key`. vrmp is a linear PWL from -vspan at t=0
+    to +vspan at tramp, so the ramp value at the flip (the harness's
+    `find v(rmp) at=t_flip`) is exactly this line. A point whose probe found
+    no flip maps to None: present in the dict, never filled."""
+    vos: dict[tuple[str, float, float], float | None] = {}
+    for corner in probe["corners"]:
+        t_flip = _values(corner).get("t_flip")
+        vos[_point_key(corner)] = (
+            None if t_flip is None
+            else -PROBE_VSPAN + 2 * PROBE_VSPAN * t_flip / PROBE_TRAMP
+        )
+    return vos
 
 
 # --------------------------------------------------------------------------- #
@@ -770,16 +787,7 @@ def measure(side: str, netlist: str, workdir: str, backend: str,
     probe_req = narrowed(_request("probe.spice", processes, PROBE_MEAS,
                                   "100n 80u 0 100n", TIMEOUT_PROBE_S, ["vsup"]))
     probe = _run_klt_sim(probe_req, workdir, "probe", backend)
-    vos: dict[tuple[str, float, float], float | None] = {}
-    for corner in probe["corners"]:
-        t_flip = _values(corner).get("t_flip")
-        # vrmp is a linear PWL from -vspan at t=0 to +vspan at tramp, so the
-        # ramp value at the flip (the harness's `find v(rmp) at=t_flip`) is
-        # exactly this line.
-        vos[_point_key(corner)] = (
-            None if t_flip is None
-            else -PROBE_VSPAN + 2 * PROBE_VSPAN * t_flip / PROBE_TRAMP
-        )
+    vos = _trip_from_probe(probe)
 
     # Stage 2: the overdrive ladder, one request per process corner (the
     # dut_vos source is keyed on temperature and supply only).

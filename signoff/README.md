@@ -887,12 +887,21 @@ of `scripts/run-pdk-free-tests.sh`, excluding the re-grade (circular).
 **Item 9 is attested (issue #322).** `signoff/envelopes/item-9.json` is the
 `klt signoff --attest 9` envelope (klt 0.8.0), produced by `selftest.yml` on the
 toolchain host (ngspice >= 46, pinned open_pdks) in `workflow_dispatch` run 43953014100 on `feature/issue-398` (issue #398)
-and downloaded unmodified. The manifest pins the inventory hash it is bound to,
-and `signoff.yml` re-runs `--check` for items 1, 9 and 10. Caveat: item 9's cold
-start (`./sim/selftest.sh`) is `local_only`, so the PDK-free `--check`
-re-verifies the 78 inventoried checks — the 75 files, plus the committed
-cold-start outcome (`pass`) and the two pins — and carries that outcome
-forward; it does not re-run the cold start. `selftest.yml` does. If an
+and downloaded unmodified; re-produced the same way (79/79 checks, adding
+`sim/harness/tests/test_avg_power_overrides.py` and the edited avg-power README) from
+`selftest.yml` run 44840704257 on `feature/issue-452` (issue #452), and again from
+runs 44863740368 and 45186423722 on `feature/issue-452` (issue #452; the latter after the
+Judge-feedback edits to the avg-power README).
+After issue #461 added `sim/harness/tests/klt_record_fixtures.py` to the
+inventory, [selftest run 44908806277](https://github.com/2AMLogic/gf180-comparator/actions/runs/44908806277)
+on `feature/issue-461` passed all 80 checks. The current envelope comes from
+`feature/issue-465` at `8bbe7b1`, where all 80 checks passed with the shared
+DUT fragment scan. [Selftest run 45146302274](https://github.com/2AMLogic/gf180-comparator/actions/runs/45146302274)
+
+The manifest pins the inventory hash, and `signoff.yml` re-runs `--check` for
+items 1, 9 and 10. For item 9, the PDK-free check verifies the 77 files and
+the two pins. It carries forward the passing cold-start result from
+`selftest.yml`, which runs the `local_only` command `./sim/selftest.sh`. If an
 inventoried file changes, `--check` exits 3 until the envelope is re-produced
 from a green `selftest.yml` run (download the `item-9-envelope` artifact, commit
 it, re-pin, re-grade). See the addenda in

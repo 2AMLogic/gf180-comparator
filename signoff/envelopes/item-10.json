@@ -24,7 +24,7 @@
         "role": "hygiene",
         "path": ".github/workflows/signoff.yml",
         "passed": true,
-        "content_hash": "sha256:344ab67859f45eceb8447e081518a07ef83a894e0ddb90ad32ca87372d67c7c3"
+        "content_hash": "sha256:f4f0ef0c9ecf09ebb1c7fde3e54ecefa5d376f2877681966eea7d2a3de929670"
       },
       {
         "check": "present",
@@ -52,14 +52,14 @@
         "role": "hygiene",
         "path": "scripts/check_claim_drift.py",
         "passed": true,
-        "content_hash": "sha256:9ca0e0b70988c7e7fd3484ae92d73d0827dafe10d42d6383f3a10beebdc8a9e1"
+        "content_hash": "sha256:b493fa44843cefe048e43bba8675d92a47d60288b5c5b8961822c2ccb95a622b"
       },
       {
         "check": "present",
         "role": "hygiene",
         "path": "scripts/run-pdk-free-tests.sh",
         "passed": true,
-        "content_hash": "sha256:38516f3ab8a3aec1c4e108ec1614f2cfdef05fe08c0b2b8b1eebbd3c3eade519"
+        "content_hash": "sha256:db2596b66b3a606cb58028309fc6ce658321a365626c339805b739ab38a16ded"
       },
       {
         "check": "present",
@@ -80,7 +80,7 @@
         "role": "hygiene",
         "path": "signoff/verify-report.py",
         "passed": true,
-        "content_hash": "sha256:cb3349f83431b22ca6a7d470a1097d5a4de9a2d3bf8f2f1d0246b953a7ecd19d"
+        "content_hash": "sha256:11524f968a82e0f7fbb927b2a19630d6e85c85e1718c1090a98896bf36965b9d"
       },
       {
         "check": "command",
