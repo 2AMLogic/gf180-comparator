@@ -61,12 +61,15 @@ and a documented way to reproduce it — see [`sim/`](sim/). `sim/` holds nine b
 `comparator-offset-tran` (whole-comparator offset evidence), the
 supplemental, unscored `comparator-offset-cm-window` (no record yet) and its
 monotonic-index variant `comparator-offset-cm-index` (unscored; complete
-45-point record, verdict Unknown), `comparator-offset-tran-extracted-feasibility`
-(bounded, unscored, fleet-only feasibility probe; no record), and
-`comparator-avg-power` (supplemental, unscored; the periodic-clock bench that
-measures what DR-0006's own feasibility list leaves unestablished, with a
-1-of-45 bring-up probe record — it scores no row and the Supply / power row
-below keeps its TBD clock rate).
+45-point record, verdict Unknown),
+`comparator-offset-tran-extracted-feasibility` (bounded, unscored,
+fleet-only; its two-point feasibility probe and two later experimental
+45-point, N = 200 campaigns mint no record), and `comparator-avg-power`
+(supplemental, unscored; the periodic-clock bench that measures what
+DR-0006's own feasibility list leaves unestablished — after its bring-up
+probes it holds complete, citable, unscored 45-of-45 records for both the
+schematic and the extracted DUT, linked from [`sim/README.md`](sim/README.md);
+it scores no row and the Supply / power row below keeps its TBD clock rate).
 
 ```bash
 python3 sim/run_corners.py --check-env   # PDK, pinned toolchain, DUT contract
