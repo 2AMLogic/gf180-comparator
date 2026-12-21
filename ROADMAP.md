@@ -65,12 +65,14 @@ issue carries `loom:blocked`.
 What landed since the last edition, all of it evidence for the proposed
 records rather than a grade change:
 
-- **DR-0006's pre-ratification evidence is complete** (#452, closed). Its four
-  feasibility items are measured on the unscored `sim/comparator-avg-power/`
-  bench: 45-corner records on the schematic and on the extracted DUT
-  (`20261115-075832478887-79abbcc`, `20261116-203811672880-81544ac`), worst
-  `P_avg` 174.487 µW and 207.376 µW at `ff_125c_3.63v`, plus load, overdrive
-  and clock-rate sensitivity records. Nothing is scored until ratification.
+- **DR-0006's four feasibility items are measured** (#452, closed), on the
+  unscored `sim/comparator-avg-power/` bench: 45-corner records on the
+  schematic and on the extracted DUT (`20261115-075832478887-79abbcc`,
+  `20261116-203811672880-81544ac`), worst `P_avg` 174.487 µW and 207.376 µW at
+  `ff_125c_3.63v`, plus load, overdrive and clock-rate sensitivity records.
+  Nothing is scored until ratification, and the record still needs a live
+  re-read of the consumer's clock rate before its ceremony (see **Blocked and
+  waiting**).
 - **The extracted avg-power record is citable** (#398, closed), re-minted under
   the staged-source provenance check that proposed
   [DR-0008](spec/decision-records/DR-0008-staged-source-provenance.md) records
@@ -118,9 +120,19 @@ In dependency order, each waiting on the gate named:
   pre-cascode budget of at most 25 % of today's extracted ground capacitance.
   Question first: after the cascode re-layout, how much of the post-layout
   delay is still on the nets the attribution study (#229) named?
-- **Whole-comparator offset on the extracted netlist.** Only a feasibility
-  probe exists (`comparator-offset-tran-extracted-feasibility`, no record).
-  Question first: is the transient Monte Carlo affordable at a useful N?
+- **Whole-comparator offset on the extracted netlist.** The feasibility
+  question is answered. The transient Monte Carlo has run twice on the fleet
+  over all 45 corners at N = 200, with 45/45 corners valid both times:
+  `campaign/20261010/` (#231) and the clean-source rerun `campaign/20261011/`
+  (#247), both in
+  [`sim/comparator-offset-tran-extracted-feasibility/`](sim/comparator-offset-tran-extracted-feasibility/README.md).
+  Both runs are experimental. They mint no record, carry
+  `ratified_total_offset_verdict: null`, repin no signoff item, and use a
+  feasibility-only mismatch-capable variant of the extracted netlist, because
+  the committed adapter's bare MOS cards bypass the PDK mismatch subckt.
+  Decision first: should the production adapter (`layout/run_extract_sim.py`)
+  adopt the mismatch-capable form? Doing so re-pins the binding's netlist hash
+  and every extracted record's provenance, so it needs its own decision.
 - **Metastability as a scored row** (DR-0005). It needs no new simulation;
   the question is whether its deterministic small-overdrive definition is
   accepted.
@@ -134,8 +146,12 @@ In dependency order, each waiting on the gate named:
 - **DR-0004 ratification** gates #112 and, through it, items 5 and 7
   (operator triage of 2026-10-15 on #112: stay blocked until the record is
   ratified through the independent-key process).
-- **DR-0006 ratification** gates power scoring (#125). Its evidence package is
-  complete as of #452; what is missing is the two-key ceremony.
+- **DR-0006 ratification** gates power scoring (#125). Its four feasibility
+  items are measured as of #452. Two things are still missing. The first is a
+  live re-read of the consumer's clock rate, which DR-0006 requires before
+  ratification: the 16 MHz proposal rests on a snapshot of `gf180-sar-adc` @
+  `773f906` read on 2026-09-22 ([`spec/consumers.md`](spec/consumers.md)), and
+  no later read is committed. The second is the two-key ceremony.
 - **DR-0005, DR-0007, DR-0008 and DR-0009** stay proposed. DR-0007 and DR-0009
   both wait on #112 for their post-cascode half.
 - **#323** needs a disposition: close as delivered (DR-0007's negative result
@@ -160,7 +176,7 @@ described in [`spec/README.md`](spec/README.md).
 ## Open direction questions
 
 1. Will DR-0004 (input cascode) be put through the two-key ratification ceremony, or should the block pursue a different kickback fix? Every remaining path to items 5 and 7 runs through #112.
-2. Will DR-0006 (16 MHz average-power condition) be ratified now that its four feasibility items are measured (#452), so #125 stage 2 can score the Supply / power row?
+2. Will DR-0006 (16 MHz average-power condition) be ratified now that its four feasibility items are measured (#452), so #125 stage 2 can score the Supply / power row? The record requires a live re-read of the consumer's clock rate before the ceremony, and the committed snapshot dates from 2026-09-22.
 3. Should #323 be closed as delivered with DR-0007 and DR-0009, or re-scoped to a buildable increment?
-4. While both ratifications are pending, what should agents work on here: nothing (leave the repo idle), or a named ungated item from **Later** such as the extracted-netlist offset feasibility question or the grader re-pin?
+4. While both ratifications are pending, what should agents work on here: nothing (leave the repo idle), or a named ungated item from **Later** such as the grader re-pin? On the extracted-netlist offset the feasibility study has already run twice as an experiment (45 corners, N = 200, no record); what remains open there is whether to adopt the mismatch-capable extraction adapter for production.
 5. DR-0001 (the topology the whole block is built on), DR-0003, DR-0008 and DR-0009 are all still `proposed`. Are any of them meant to be ratified, or do they stand as working records?
