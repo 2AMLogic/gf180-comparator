@@ -7,6 +7,144 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 - [2026-10](work_log/WORK_LOG_2026-10.md)
 - [2026-09](work_log/WORK_LOG_2026-09.md)
 
+## Entries
+
+### 2026-12-21
+
+- **PR #536**: refactor: share one grader resolver between preflight and verifier
+- **PR #531**: refactor(sim): remove unchecked collect() parser from klt_record
+- **Issue #535** (closed): Share grader selection between regrade preflight and report verification
+- **Issue #456** (closed): Remove the unchecked fleet report parser from klt_record.py
+- **Issue #452** (closed): Run DR-0006's unrun sensitivity sweeps and fold all four validation results into the proposed record (T1 item 5, average power)
+- **Issue #494** (closed): Share stored-evidence manifest validator and HTTP broker client between evidence_store.py and check_artifact_manifests.py
+
+### 2026-12-19
+
+- **Issue #482** (closed): Isolate Loom test fixtures before changing Git remotes
+- **Issue #448** (closed): WORK_PLAN hold marker: upstream renderer half of #446 and the follow-up Guide re-render are untracked
+
+### 2026-12-18
+
+- **PR #541**: refactor: move fixed-corner attribution tests to the run command
+- **Issue #539** (closed): Exercise fixed-corner attribution through the CLI and retire its test-only runner
+
+### 2026-12-17
+
+- **PR #540**: Bump Repo Skills 0.27.8 -> 0.29.20
+
+### 2026-12-16
+
+- **PR #538**: refactor: share staged-file integrity check across evidence ingests
+- **PR #534**: chore(loom): resync installed Loom to v0.20.144
+- **PR #533**: chore(loom): resync installed Loom to v0.20.136
+- **Issue #537** (closed): Share staged-file integrity checks across fleet and paired-noise ingest
+
+### 2026-12-13
+
+- **PR #532**: chore(loom): resync installed Loom to v0.20.125
+
+### 2026-12-08
+
+- **PR #530**: chore(loom): resync installed Loom to v0.20.112
+
+### 2026-12-07
+
+- **PR #529**: chore(loom): resync installed Loom to v0.20.108
+- **PR #528**: chore(loom): resync installed Loom to v0.20.103
+- **PR #527**: refactor: drop 20 unreferenced re-exports from parasitic_attribution
+- **PR #525**: chore(loom): resync installed Loom to v0.20.101
+- **Issue #526** (closed): Remove the 20 unreferenced compatibility re-exports in parasitic_attribution.py
+
+### 2026-12-06
+
+- **PR #524**: chore(loom): resync installed Loom to v0.20.95
+
+### 2026-12-05
+
+- **PR #523**: chore(loom): resync installed Loom to v0.20.92
+
+### 2026-12-04
+
+- **PR #522**: test: collect each avg-power manifest check once under discovery
+- **PR #520**: Install Repo Skills 0.27.8
+- **PR #519**: refactor: share the PDK-free runner warning check
+- **PR #517**: chore(loom): resync installed Loom to v0.20.87
+- **PR #516**: chore(loom): resync installed Loom to v0.20.86
+- **Issue #521** (closed): Run each average-power manifest check once under unittest discovery
+- **Issue #518** (closed): Use one ResourceWarning check for named steps and single-file PDK-free runs
+
+### 2026-12-03
+
+- **PR #515**: chore(loom): resync installed Loom to v0.20.84
+- **PR #514**: chore(loom): resync installed Loom to v0.20.82
+- **PR #509**: chore(loom): resync installed Loom to v0.20.78
+- **PR #513**: test: move unittest entry points to EOF in recorder and runner tests
+- **PR #511**: fix: read DUT subckt headers as SPICE logical cards in harness
+- **PR #508**: refactor: split qualification and summary helpers out of klt_record
+- **PR #505**: refactor: share PEX netlist editing and stage execution across studies
+- **Issue #512** (closed): Move two unittest entry points to EOF so direct runs include 86 skipped tests
+- **Issue #510** (closed): Remove the DUT loader’s line-based SPICE header parser so continued pins are checked
+- **Issue #507** (closed): Split qualification and summary modules out of klt_record.py
+- **Issue #504** (closed): Split shared PEX netlist editor and ladder-stage engine out of parasitic_attribution.py
+
+### 2026-12-02
+
+- **PR #500**: refactor: share artifact manifest validator and HTTP broker client
+- **PR #502**: fix: validate signoff evidence consistently under optimized Python
+- **PR #501**: fix: validate probe inputs and unify KLT request generation
+- **PR #495**: refactor: share SPICE netlist parsers and the device-geometry census
+- **PR #497**: refactor: share PEX bench pins, stage runner and factor validation
+- **PR #499**: fix: verify preamp noise DUT hashes and close dispatch streams
+- **PR #492**: fix: compare supply rails when choosing record replay guidance
+- **PR #490**: fix: gate regrade on the pinned klt release and honor $KLT
+- **PR #484**: refactor(klt_record): share common-mode ingest helpers, gate cm-index full coverage
+- **PR #486**: refactor: share pex probe trip-point rule and stage verify across studies
+- **PR #479**: refactor: share ladder stage output and verify budget tables
+- **Issue #496** (closed): Deduplicate DR-0002 row bounds, wrapper validators, and assert gates in make_item5_envelope.py and make_item8_envelope.py
+- **Issue #493** (closed): Share finite-number checks, leg/request builders, and corner parsing across mk_klt_request.py, cm_tolerance_probe.py, and regen_reverse_control.py
+- **Issue #487** (closed): Share SPICE netlist parsers, layout constants, and device-geometry census across layout/ and extracted_tran_feasibility.py
+- **Issue #491** (closed): Share PEX bench-pin checks, #229 stage wrappers, and factor validation across pex_measure.py, parasitic_attribution.py, and design_lever_study.py
+- **Issue #489** (closed): Share fleet constants, report-hash/body-sha checks, and finite-positive helpers across preamp_noise_pvt.py and preamp_noise_probe.py
+- **Issue #488** (closed): Preserve a supply-only grid restriction in record reproduction guidance
+- **Issue #485** (closed): run-pdk-free-tests.sh: regrade step is red on hosts whose klt is not the pinned 0.8.0 grader
+- **Issue #480** (closed): Share common-mode ingest pipeline and request/executor validators in klt_record.py
+- **Issue #483** (closed): Share probe trip-point derivation and fixed-corner runner/verifier helpers across layout/pex
+- **Issue #478** (closed): Share stage analysis and verification helpers across the three ladder studies
+
+### 2026-11-28
+
+- **PR #472**: chore: resync installed Loom surfaces
+
+### 2026-11-24
+
+- **PR #466**: refactor: share the DUT fragment-compatibility scan between local and fleet guards
+- **PR #471**: feat: record pre-cascode combined lever and RC budget in DR-0009
+- **Issue #465** (closed): Share the DUT fragment compatibility check between local and fleet simulations
+- **Issue #453** (closed): DR-0007 follow-up: measure pair + tail levers combined with parasitic reduction on the current extracted netlist and state the td_od50 parasitic budget (T1 item 7)
+
+### 2026-11-23
+
+- **PR #470**: fix: report bundle overdrive in extracted probe resolution
+- **PR #457**: feat: screen combined latch sizing and parasitic budgets on the pre-cascode DUT
+- **PR #460**: fix: derive the extracted referral's probe-resolution period from the bundle's t_per override
+- **PR #458**: Land the DR-0006 item-4 sensitivity records (0/100 fF, 1/50 mV, 32 MHz) on both DUTs
+- **PR #467**: fix: thread the claim-drift count threshold through walk() per call
+- **Issue #468** (closed): Decide the disclosure policy for client-local paths and AWS execution detail in committed fleet evidence
+- **Issue #469** (closed): Extracted referral's overdrive figure quotes nominal v_od under a --v-od sensitivity override
+- **Issue #459** (closed): avg-power recorder: dut_vos referral quantisation note quotes nominal t_per in t_per-overridden sensitivity records
+- **Issue #454** (closed): Remove the shared count threshold from the claim-drift checker
+
+### 2026-11-22
+
+- **PR #464**: refactor: delegate fixed-corner parasitic attribution builders to the budget builders
+- **PR #462**: test: move shared klt evidence fixtures into harness.tests.klt_record_fixtures
+- **Issue #463** (closed): Reuse the budget study’s deck and request builders for fixed-corner parasitic attribution
+- **Issue #461** (closed): Decouple average-power sensitivity tests from the recorder test suite
+
+### 2026-11-21
+
+- **PR #455**: feat: sensitivity overrides and corner subsets for the avg-power fleet recorder
+
 ### 2026-11-18
 
 - **PR #447**: fix: accept the renderer's *(held)* row marker in the WORK_PLAN provenance checker
