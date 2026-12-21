@@ -65,10 +65,21 @@ proxy.
 A further supplemental feasibility stage,
 [`comparator-offset-tran-extracted-feasibility/`](comparator-offset-tran-extracted-feasibility/)
 (issue #219), establishes the measurement contract for the whole-comparator
-transient offset against the **extracted** binding (two PVT points, N = 20, no
-record). It finds that the committed extraction adapter's bare `M` MOS cards
-bypass the PDK mismatch subckt, and runs only with a feasibility-only
-mismatch-capable variant. It claims no signoff item and no full-grid statistics.
+transient offset against the **extracted** binding. Its feasibility probe
+covered two PVT points at N = 20 draws and minted no record. It finds that
+the committed extraction adapter's bare `M` MOS cards bypass the PDK mismatch
+subckt, and runs only with a feasibility-only mismatch-capable variant. Two
+later campaigns took that variant over the 45-point PVT grid, 45 valid points
+each at N = 200 draws per point:
+[`campaign/20261010/`](comparator-offset-tran-extracted-feasibility/campaign/20261010/)
+(issue #231) and its clean-source rerun
+[`campaign/20261011/`](comparator-offset-tran-extracted-feasibility/campaign/20261011/)
+(issue #247), both described in the bench
+[README](comparator-offset-tran-extracted-feasibility/README.md). Both are
+experimental: each ran on the feasibility-only mismatch-capable netlist,
+minted no record (`mints_record: false`) and has a null ratified total-offset
+verdict (`ratified_total_offset_verdict: null`). The bench claims no signoff
+item.
 
 Metastability and kickback are first-class rows here, not appendices, per
 [`CLAUDE.md`](../CLAUDE.md).
