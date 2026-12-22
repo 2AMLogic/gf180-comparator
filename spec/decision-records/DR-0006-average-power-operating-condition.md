@@ -93,6 +93,10 @@ Basis (consumer snapshot versus current requirement kept separate):
   1 MS/s** (the ratified rate; 16× clock, 16 MHz) and **15.625 ns at 2 MS/s**
   (stretch rate, 32 MHz). That is dated third-party data, not a requirement of
   this repo, and must be re-read live before ratification.
+- **Re-read** (2026-12-22, issue #552): `gf180-sar-adc` @
+  `7069e9ddaf6828aa8abb92df2fc8693d7852aafc` reads the same — 16 MHz at
+  1 MS/s, 32 MHz at the stretch rate, 31.25 ns decide phase. The dated
+  record is under "Ratification ceremony status".
 - Choosing the **ratified** 1 MS/s rate (16 MHz) rather than the 32 MHz
   stretch rate keeps the power row tied to the consumer's ratified, not
   aspirational, rate. The 32 MHz condition is not proposed as a scored
@@ -423,3 +427,22 @@ except that the direct reset margin of 30.484 ns is a single schematic
 TT/27 °C/3.30 V measurement; item 4's signed clock-pin charge is an
 informational diagnostic, its clock-driver cost and sensitivity sweep records
 open until they land).
+
+**Consumer re-read, 2026-12-22 (issue #552).** The read the paragraph above
+asks for is committed in [`spec/consumers.md`](../consumers.md): every
+consumer row was re-read from `gf180-sar-adc` `main` at
+`7069e9ddaf6828aa8abb92df2fc8693d7852aafc` on 2026-12-22, superseding the
+`773f906` snapshot cited under Basis. Each element of the proposed condition,
+as read at that commit:
+
+| This record's basis | Consumer at `7069e9d` | Still matches? |
+|---|---|---|
+| Clock rate **16 MHz** at the ratified 1 MS/s (32 MHz at the 2 MS/s stretch) | README `Clock` row: "16 × f_s → 16 MHz @ 1 MS/s"; stretch "32 MHz @ 2 MS/s"; `Rate` row; its DR-0003 (ratified) | **Yes** — same text as at `773f906` |
+| Evaluate phase **31.25 ns** at 50 % duty (15.625 ns at the stretch rate) | budget memo §6: 62.5 ns bit cycle, decide phase 31.25 ns at 50 % duty; 31.25 / 15.625 ns at the two rates | **Yes** — unchanged |
+| Input common mode **`dut_vcm = 1.65 V`** | README `V_CM` row: `V_cm = V_REF/2 = 1.65 V`; memo §0: constant at 1.65 V in differential mode, moves by `residue/2` in single-ended mode | **Yes** in differential mode — unchanged. The record the consumers row cited for it is superseded (its DR-0011 → DR-0014, bottom-plate sampling, there `proposed`); the value did not move |
+| **One decision per cycle** as an upper bound on the consumer's duty | README `Latency` row: "4 sample + 10 bit-trial + 2 reset/output cycles" of 16; budget memo §7: "11 decisions/conversion" | **Yes** — 10 and 11 are both inside 16, so one decision per cycle still over-states the consumer's duty. The two consumer figures differ; why was not traced, and both are recorded as read. The Basis text above says 10. |
+
+No number in Decision, Stimulus, Warm-up / window / quantities, or What
+stays unchanged is touched by this note, and the record stays `proposed`.
+The read is dated. If the ceremony is held well after 2026-12-22, it is the
+reviewers' call whether this is still the live read the Basis asks for.
