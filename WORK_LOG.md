@@ -11,6 +11,7 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 ### 2026-12-22
 
+- **PR #553**: chore(loom): resync installed Loom to v0.20.165
 - **PR #549**: chore(loom): resync installed Loom to v0.20.164
 
 ### 2026-12-21

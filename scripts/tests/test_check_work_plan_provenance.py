@@ -270,6 +270,44 @@ class Check(unittest.TestCase):
             fetch=make_fake_fetch({406: title}))
         self.assertEqual(errs, [])
 
+    def test_approved_and_operator_annotations_match_after_the_exact_title(self):
+        approved = "Approved (Awaiting Merge)"
+        operator = "Operator Attention: Merge-Risk-Hold Pileup"
+        hold = " *(held: champion ratification hold)*"
+        closes = " — closes #552"
+        # Both pieces of annotation syntax can also occur in the forge title.
+        title = "Review the fix" + closes + hold
+        for heading, suffix in (
+            (operator, hold), (approved, hold), (approved, closes + hold),
+            (approved, " — closes #7, #552"), (approved, closes + " *(held)*"),
+            (operator, " *(held: blocked by owner/repo#42 (release))*"),
+            (approved, ""), (operator, ""),
+        ):
+            with self.subTest(heading=heading, suffix=suffix):
+                text = plan(section(heading, "", [(554, title + suffix)]),
+                            table((heading, 1)))
+                self.assertEqual(self.run_check(
+                    text, fetch=make_fake_fetch({554: title})), [])
+
+    def test_pr_annotations_reject_title_drift_and_malformed_suffixes(self):
+        approved = "Approved (Awaiting Merge)"
+        operator = "Operator Attention: Merge-Risk-Hold Pileup"
+        hold = " *(held: champion merge-risk hold)*"
+        closes = " — closes #552"
+        for heading, suffix in (
+            (approved, " edited" + closes + hold), (operator, " edited" + hold),
+            (operator, closes + hold), ("Ready", hold), ("PRs Awaiting Review", closes),
+            (approved, hold + closes), (approved, hold + hold),
+            (approved, closes + " trailing"), (approved, " — closes #7, 552"),
+            (operator, " *(held: )*"),
+        ):
+            with self.subTest(heading=heading, suffix=suffix):
+                text = plan(section(heading, "", [(406, READY_TITLE + suffix)]),
+                            table((heading, 1)))
+                errs = self.run_check(text)
+                self.assertEqual(len(errs), 1)
+                self.assertIn("pinned title no longer matches", errs[0])
+
     def test_title_that_merely_differs_fails(self):
         errs = self.run_check(
             plan(section("Ready", "blurb",

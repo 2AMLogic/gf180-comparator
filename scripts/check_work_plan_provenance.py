@@ -115,8 +115,17 @@ OPEN_PR_SECTION = "Issues with Open PRs (Not Dispatchable)"
 HELD_ONLY_BUCKET = "Held, no other bucket"
 LINKED_PR = (r"#[1-9][0-9]* \((?:held|approved|fix in progress|changes requested|"
              r"in review|draft|unlabeled)\)")
-OPEN_PR_ANNOTATION = re.compile(
-    rf" — open (?:PR {LINKED_PR}|PRs {LINKED_PR}(?:, {LINKED_PR})+)")
+# Guide emits a single-line hold reason of up to 160 characters with no
+# asterisks or surrounding whitespace. Parentheses and issue refs are valid.
+HOLD_REASON = r"[^\s*](?:[^*\r\n]{0,158}[^\s*])?"
+PR_HOLD = rf" \*\(held(?:: {HOLD_REASON})?\)\*"
+CLOSING_REFS = r" — closes #[1-9][0-9]*(?:, #[1-9][0-9]*)*"
+SECTION_ANNOTATIONS = {
+    OPEN_PR_SECTION: re.compile(
+        rf" — open (?:PR {LINKED_PR}|PRs {LINKED_PR}(?:, {LINKED_PR})+)"),
+    "Operator Attention: Merge-Risk-Hold Pileup": re.compile(rf"(?:{PR_HOLD})?"),
+    "Approved (Awaiting Merge)": re.compile(rf"(?:{CLOSING_REFS})?(?:{PR_HOLD})?"),
+}
 BALANCE_HEADER = "| Bucket | Count |"
 SECTION = re.compile(r"^## (.+?)\s*$", re.M)
 COUNT_ROW = re.compile(r"^\|\s*(.+?)\s*\|\s*(\d+)\s*\|$")
@@ -283,11 +292,11 @@ def check_balance(region):
 
 def match(rendered, forge_title, heading=None):
     """Verify the forge title with the annotation its section allows."""
-    if heading == OPEN_PR_SECTION:
-        # Guide appends the linked PR numbers and stages to the exact title.
-        # Match from the title boundary even when the title contains PR text.
+    annotation = SECTION_ANNOTATIONS.get(heading)
+    if annotation is not None:
+        # A forge title can itself end in text that looks like an annotation.
         return (rendered.startswith(forge_title)
-                and OPEN_PR_ANNOTATION.fullmatch(rendered, len(forge_title)) is not None)
+                and annotation.fullmatch(rendered, len(forge_title)) is not None)
     if rendered == forge_title:
         return True
     base = HELD.sub("", rendered, count=1)
