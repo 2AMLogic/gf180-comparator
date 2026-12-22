@@ -102,7 +102,7 @@ Basis (consumer snapshot versus current requirement kept separate):
   aspirational, rate. The 32 MHz condition is not proposed as a scored
   condition here (see Alternatives).
 - Time margin in the evaluate phase, from committed evidence: worst
-  clock-to-output delay at the 1 mV rung is 1.673 ns schematic / 2.716 ns
+  clock-to-output delay (LOW→HIGH, the scored direction) at the 1 mV rung is 1.673 ns schematic / 2.716 ns
   extracted, and at the 0.1 mV rung 1.956 ns / 3.190 ns, all at
   `ss_125c_2.97v` (records `…4805118`, `…baeffe5`; see `spec/consumers.md`).
   That is ≥ 9.8× inside the proposed 31.25 ns evaluate phase and ≥ 4.9×
@@ -117,7 +117,7 @@ Basis (consumer snapshot versus current requirement kept separate):
 
 | Item | Proposed definition |
 |---|---|
-| Input common mode | `dut_vcm = 1.65 V` held fixed at every corner (the DUT's `sim/dut.json` operating point; equal to the consumer's constant `V_cm`). |
+| Input common mode | `dut_vcm = 1.65 V` held fixed at every corner (the DUT's `sim/dut.json` operating point; equal to the consumer's differential-mode `V_cm` where `V_REF = 3.3 V`, **not** at the 2.97 V supply points, where the consumer's decision runs use 1.485 V — see the 2026-12-22 re-read under "Ratification ceremony status"). |
 | Differential input | Alternating sign each cycle: `+Vod` on even cycles, `−Vod` on odd cycles, **`Vod = 10 mV` above/below the DUT's own trip point** (schematic: trip point 0 V; extracted: the per-corner probed `dut_vos`, as the existing `tb_vosprobe.spice` flow does). Alternation forces a real flip of the SR latch on every cycle, i.e. the worst-case output toggling, not a repeat of the same answer. |
 | Input timing | The sign change is applied inside the reset (clk-low) phase, ≥ 20 ns before the next rising edge, matching the existing deck's settling argument (`tb.json`: ">10 time constants" for the front-end output pole), so every decision is on a settled overdrive. |
 | Overdrive rationale | 10 mV is large enough that every cycle completes a full decision (worst 1 mV-rung delay is 2.7 ns of a 31.25 ns phase), and small enough not to be an unrealistic rail-to-rail input. It is engineering judgment, not a derived value. Power sensitivity to `Vod` at 1 mV and 50 mV is to be reported alongside (informational, not scored). |
@@ -439,18 +439,20 @@ as read at that commit:
 |---|---|---|
 | Clock rate **16 MHz** at the ratified 1 MS/s (32 MHz at the 2 MS/s stretch) | README `Clock` row: "16 × f_s → 16 MHz @ 1 MS/s"; stretch "32 MHz @ 2 MS/s"; `Rate` row; its DR-0003 (ratified) | **Yes** — same text as at `773f906` |
 | Evaluate phase **31.25 ns** at 50 % duty (15.625 ns at the stretch rate) | budget memo §6: 62.5 ns bit cycle, decide phase 31.25 ns at 50 % duty; 31.25 / 15.625 ns at the two rates | **Yes** — unchanged |
-| Input common mode **`dut_vcm = 1.65 V`** | README `V_CM` row: `V_cm = V_REF/2 = 1.65 V`; memo §0: constant at 1.65 V in differential mode, moves by `residue/2` in single-ended mode. Its offset decision runs set `V_CM = V_REF/2` with `V_REF = 2.97 V` at `V_DD = 2.97 V`, so **1.485 V** there, and 1.65 V at 3.30 V and 3.63 V (`sim/adc-offset-mc/README.md` §6.3; `testbench/gen_pilot.py`, `decision_supplies`) | **Partly.** In differential mode it matches at the 3.30 V and 3.63 V supply points, where `V_REF = 3.3 V` — unchanged. It **does not match at the 2.97 V supply points**: Stimulus holds 1.65 V at every corner, and the consumer's common mode there is 1.485 V. The single-ended excursion is not part of this condition either. The record the consumers row cited for the value is superseded (its DR-0011 → DR-0014, bottom-plate sampling, there `proposed`); the stated 1.65 V did not move |
+| Input common mode **`dut_vcm = 1.65 V`** | README `V_CM` row: `V_cm = V_REF/2 = 1.65 V`; memo §0: constant at 1.65 V in differential mode, moves by `residue/2` in single-ended mode. Its offset decision runs set `V_CM = V_REF/2` with `V_REF = 2.97 V` at `V_DD = 2.97 V`, so **1.485 V** there, and 1.65 V at 3.30 V and 3.63 V (`sim/adc-offset-mc/README.md` §6.3; `testbench/gen_pilot.py`, `decision_supplies`) | **Partly.** In differential mode it matches at the 3.30 V and 3.63 V supply points, where `V_REF = 3.3 V` — unchanged. It **does not match at the 2.97 V supply points**: Stimulus holds 1.65 V at every corner, and the consumer's common mode there is 1.485 V. The single-ended excursion is not part of this condition either. The record the consumers row cited for the value is superseded (its DR-0011 → DR-0014, bottom-plate sampling, there `proposed`; already so at `773f906`, the memo's citation having caught up since); the stated 1.65 V did not move |
 | **One decision per cycle** as an upper bound on the consumer's duty | README `Latency` row: "4 sample + 10 bit-trial + 2 reset/output cycles" of 16; budget memo §7: "11 decisions/conversion" | **Yes** — 10 and 11 are both inside 16, so one decision per cycle still over-states the consumer's duty. The two consumer figures differ; why was not traced, and both are recorded as read. The Basis text above says 10. |
 
 The common-mode difference is recorded for the ceremony, not resolved here.
-Stimulus calls 1.65 V "equal to the consumer's constant `V_cm`"; as read at
-this commit that holds where `V_REF = 3.3 V` and not at the fifteen 2.97 V
+Stimulus had called 1.65 V "equal to the consumer's constant `V_cm`". As read
+at this commit that holds where `V_REF = 3.3 V` and not at the fifteen 2.97 V
 points, where the unscored records were taken 165 mV above the consumer's
-1.485 V. The worst `P_avg` those records report is at `ff_125c_3.63v`, a
+1.485 V, so that parenthetical is now qualified; the voltage Stimulus holds is
+unchanged. The worst `P_avg` those records report is at `ff_125c_3.63v`, a
 point where the common mode does match. Whether the 2.97 V points should be
 measured at 1.485 V is a question for the ratification reviewers.
 
-No number in Decision, Stimulus, Warm-up / window / quantities, or What
-stays unchanged is touched by this note, and the record stays `proposed`.
+No number or condition in Decision, Stimulus, Warm-up / window / quantities,
+or What stays unchanged is changed by this re-read, and the record stays
+`proposed`.
 The read is dated. If the ceremony is held well after 2026-12-22, it is the
 reviewers' call whether this is still the live read the Basis asks for.
