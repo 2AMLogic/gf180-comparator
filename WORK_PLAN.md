@@ -3,12 +3,13 @@
 This roadmap is generated from the repository's current GitHub label state.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-22T03:28:18Z (snapshot; compare against live labels)_
+_Generated: 2026-12-22T16:04:20Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
 
-_None._
+- **#551**: Bump Repo Skills 0.29.20 -> 0.29.29 *(held: champion merge-risk hold)*
+- **#554**: docs: re-read consumer requirements and date the DR-0006 re-read *(held: champion ratification hold)*
 
 ## Very Important
 
@@ -40,7 +41,7 @@ _None._
 
 Issues currently being built (`loom:building`).
 
-_None._
+- **#552**: Re-read consumer requirements from gf180-sar-adc before the DR-0006 ratification
 
 ## PRs Awaiting Review
 
@@ -52,7 +53,8 @@ _None._
 
 PRs that passed review (`loom:pr`); unmarked PRs are queued for Champion auto-merge, PRs marked `*(held …)*` are not (the hold decides).
 
-_None._
+- **#551**: Bump Repo Skills 0.29.20 -> 0.29.29 *(held: champion merge-risk hold)*
+- **#554**: docs: re-read consumer requirements and date the DR-0006 re-read — closes #552 *(held: champion ratification hold)*
 
 ## Proposed
 
@@ -61,6 +63,7 @@ Issues carrying `loom:curated`.
 - **#3**: Gap-to-T1 tracker: gf180-comparator artifact-presence survey *(curated)* *(held)*
 - **#125**: Define and measure the missing average-power operating condition for T1 *(curated)* *(held)*
 - **#323**: Propose a design change that closes the 7 post-layout decision-time misses (T1 item 7) *(curated)* *(held)*
+- **#552**: Re-read consumer requirements from gf180-sar-adc before the DR-0006 ratification *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -74,15 +77,15 @@ _None._
 
 | Bucket | Count |
 |------|-------|
-| Operator merge-risk holds | 0 |
+| Operator merge-risk holds | 2 |
 | Very important | 0 |
 | Important | 3 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 0 |
+| In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
-| Approved PRs awaiting merge | 0 |
-| Curated | 3 |
+| Approved PRs awaiting merge | 2 |
+| Curated | 4 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
