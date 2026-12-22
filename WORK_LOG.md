@@ -9,6 +9,10 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 ## Entries
 
+### 2026-12-22
+
+- **PR #549**: chore(loom): resync installed Loom to v0.20.164
+
 ### 2026-12-21
 
 - **PR #547**: docs: update bench summaries for 45-corner power and offset campaigns
