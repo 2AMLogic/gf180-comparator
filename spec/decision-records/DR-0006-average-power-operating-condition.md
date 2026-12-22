@@ -105,9 +105,11 @@ Basis (consumer snapshot versus current requirement kept separate):
   clock-to-output delay (LOW→HIGH, the scored direction) at the 1 mV rung is 1.673 ns schematic / 2.716 ns
   extracted, and at the 0.1 mV rung 1.956 ns / 3.190 ns, all at
   `ss_125c_2.97v` (records `…4805118`, `…baeffe5`; see `spec/consumers.md`).
-  That is ≥ 9.8× inside the proposed 31.25 ns evaluate phase and ≥ 4.9×
-  inside even the 15.625 ns stretch-rate phase. This is evidence about
-  **evaluate**, not about reset.
+  With the regeneration deck’s fixed 1.65 V common mode and no explicit
+  external output load, the 31.25 ns and 15.625 ns evaluate phases are
+  about 9.8× and 4.9× the worst 0.1 mV delay, respectively. Receiver
+  capacitance changes the output crossing time. These measurements cover
+  evaluation with the extracted ladder centred on the slow-ramp probe.
 - The consumer needs 10 decisions per 16 clock cycles for a 10-bit
   conversion (per `consumers.md` rates). Charging a decision every cycle is
   therefore a **conservative upper bound** on its duty, not a claim about
@@ -120,7 +122,7 @@ Basis (consumer snapshot versus current requirement kept separate):
 | Input common mode | `dut_vcm = 1.65 V` held fixed at every corner (the DUT's `sim/dut.json` operating point; equal to the consumer's differential-mode `V_cm` where `V_REF = 3.3 V`, **not** at the 2.97 V supply points, where the consumer's decision runs use 1.485 V — see the 2026-12-22 re-read under "Ratification ceremony status"). |
 | Differential input | Alternating sign each cycle: `+Vod` on even cycles, `−Vod` on odd cycles, **`Vod = 10 mV` above/below the DUT's own trip point** (schematic: trip point 0 V; extracted: the per-corner probed `dut_vos`, as the existing `tb_vosprobe.spice` flow does). Alternation forces a real flip of the SR latch on every cycle, i.e. the worst-case output toggling, not a repeat of the same answer. |
 | Input timing | The sign change is applied inside the reset (clk-low) phase, ≥ 20 ns before the next rising edge, matching the existing deck's settling argument (`tb.json`: ">10 time constants" for the front-end output pole), so every decision is on a settled overdrive. |
-| Overdrive rationale | 10 mV is large enough that every cycle completes a full decision (worst 1 mV-rung delay is 2.7 ns of a 31.25 ns phase), and small enough not to be an unrealistic rail-to-rail input. It is engineering judgment, not a derived value. Power sensitivity to `Vod` at 1 mV and 50 mV is to be reported alongside (informational, not scored). |
+| Overdrive rationale | 10 mV is large enough that every cycle completes a full decision (the worst measured 1 mV delay was 2.716 ns with no explicit external output load), and small enough not to be an unrealistic rail-to-rail input. It is engineering judgment, not a derived value. Power sensitivity to `Vod` at 1 mV and 50 mV is to be reported alongside (informational, not scored). |
 | Output loads | `dout` and `doutb` each loaded with **20 fF to `vss`**, the same on both. Engineering judgment for an adjacent SR-logic gate plus routing in this PDK; the existing regeneration deck has **no** explicit output load, and this repo does not know the consumer's real load. Sensitivity at 0 fF and 100 fF to be reported (informational). The scored figure uses 20 fF. |
 | Bias | `ibias` driven by the DUT's `dut_ib` current source (10 µA, `sim/dut.json`), drawn **from the DUT's own `vdd` rail** as in the existing deck's `iba vdda ibna`. |
 | Mismatch / noise | Mismatch-free (`sw_stat_mismatch` = 0) and noiseless; this is a PVT-corner row, not a distribution row. |
@@ -344,7 +346,8 @@ make it pass.
 
 - **32 MHz (the consumer's 2 MS/s stretch rate).** Doubles the dynamic
   component, is the consumer's stretch not its ratified rate, and leaves only
-  a 15.625 ns phase with ≥ 4.9× delay margin. Not chosen as the scored
+  a 15.625 ns phase with about 4.9× delay margin on the regeneration deck
+  with no explicit external output load. Not chosen as the scored
   condition because tying the *target* to a stretch rate would silently
   tighten the ratified row. It is a natural informational sensitivity run.
 - **Keep the existing 30 ns / 10 ns-high regeneration clock (≈ 33 MHz).**
