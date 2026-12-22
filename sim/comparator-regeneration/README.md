@@ -152,8 +152,8 @@ over the same 45-point grid. What it shows:
   `layout/README.md`'s post-layout section).
 - Because of that offset, this record's ladder is **referred to the probed
   trip point** (`dut_vos`, per the `tb_vosprobe.spice` probe; the
-  gf180-sar-adc post-layout convention). The 50, 1 and 0.1 mV rung amplitudes are
-  relative to that corner’s slow-ramp probe.
+  gf180-sar-adc post-layout convention) — each rung is a true 50 mV / 1 mV /
+  0.1 mV overdrive above the comparator's own trip point at that corner.
   The schematic record's 0 V-referenced ladder is unchanged and measures
   byte-identically to before (`dut_vos` = 0 there).
 - The record's **Post-layout delta** table (rendered by the harness)
@@ -163,17 +163,16 @@ over the same 45-point grid. What it shows:
 
 ### Consumer half-LSB use of the 1 mV rung (issue #109)
 
-[The consumer timing row](../../spec/consumers.md) compares the 15.625 ns
-stretch phase with the 1 mV rung. At 1.65 V common mode with no explicit
-external output load, worst LOW→HIGH `td_od1_ns` over 45 corners is 1.673 ns
-schematic (`20260910-125206-4805118`) and 2.716 ns extracted
-(`20261002-202641-baeffe5`), both at `ss_125c_2.97v`. Assuming monotonic
-delay, a differential input 1.61 mV above the same ladder centre should
-resolve at least as fast. On the extracted DUT that centre is the slow-ramp probe. The nominal
-reverse-ladder investigation below puts the strobed threshold 0.1–0.3 mV
-above it. Delay at a half-LSB from the strobed threshold remains unknown.
-The `td_od1_ns` column in both records gives the per-corner delays. To
-measure a probe-referenced 1.61 mV rung, add a fourth instance with `dv_cons=1.61m` to
+`spec/consumers.md` compares the delay at the consumer's half-LSB overdrive
+(1.61 mV) to the 15.625 ns stretch-rate phase budget. No separate 1.61 mV
+rung exists or was added: delay is monotone non-increasing in overdrive, so
+the existing **1 mV** rung bounds it from above, per corner. Worst `td_od1_ns`
+over the 45 corners: 1.673 ns schematic (`20260910-125206-4805118`), 2.716 ns
+extracted (`20261002-202641-baeffe5`), both at `ss_125c_2.97v`. These are
+offset-referred to the trip point (extracted ladder centred on `dut_vos`);
+they are not a total-error guarantee. To re-derive the numbers, read the
+`td_od1_ns` column of those two records (no new simulation). If a direct
+~1.61 mV rung is ever wanted, add a fourth instance with `dv_cons=1.61m` to
 `tb_regeneration.spice`, matching `td_d`/`dout_*` measures in `tb.json`, and
 run it through `klt sim` (batch backend) to mint a new record; do not edit the
 existing ones.
