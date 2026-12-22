@@ -3,7 +3,7 @@
 This roadmap is generated from the repository's current GitHub label state.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-21T02:44:46Z (snapshot; compare against live labels)_
+_Generated: 2026-12-22T03:28:18Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -34,20 +34,19 @@ _None._
 
 `loom:issue` issues an open linked PR already holds — native admission would refuse them (`OPEN_PR`); listed with the PR and its stage, not counted above.
 
-- **#535**: Share grader selection between regrade preflight and report verification — open PR #536 (in review)
+_None._
 
 ## In Progress
 
 Issues currently being built (`loom:building`).
 
-- **#456**: Remove the unchecked fleet report parser from klt_record.py
+_None._
 
 ## PRs Awaiting Review
 
 PRs waiting on Judge (`loom:review-requested`).
 
-- **#531**: refactor(sim): remove unchecked collect() parser from klt_record
-- **#536**: refactor: share one grader resolver between preflight and verifier
+_None._
 
 ## Approved (Awaiting Merge)
 
@@ -79,9 +78,9 @@ _None._
 | Very important | 0 |
 | Important | 3 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
-| Held, no other bucket | 5 |
-| PRs awaiting review | 2 |
+| In Progress (`loom:building`) | 0 |
+| Held, no other bucket | 2 |
+| PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 3 |
 | Architect / Hermit proposals | 0 |

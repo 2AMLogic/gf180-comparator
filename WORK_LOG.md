@@ -11,6 +11,12 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 ### 2026-12-21
 
+- **PR #547**: docs: update bench summaries for 45-corner power and offset campaigns
+- **PR #545**: docs: refresh the roadmap to 2026-12-21
+- **Issue #546** (closed): docs: update bench summaries to reflect the 45-corner power and extracted-offset campaigns
+- **Issue #95** (closed): Auditor guard decision: keep unresolved-variable worktree writes flagged
+- **Issue #94** (closed): Auditor guard decision: keep stash-scope:create-redirect flagged
+- **Issue #83** (closed): Guard friction: gh api raw-field body literal at-path
 - **PR #536**: refactor: share one grader resolver between preflight and verifier
 - **PR #531**: refactor(sim): remove unchecked collect() parser from klt_record
 - **Issue #535** (closed): Share grader selection between regrade preflight and report verification
