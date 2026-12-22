@@ -439,8 +439,16 @@ as read at that commit:
 |---|---|---|
 | Clock rate **16 MHz** at the ratified 1 MS/s (32 MHz at the 2 MS/s stretch) | README `Clock` row: "16 × f_s → 16 MHz @ 1 MS/s"; stretch "32 MHz @ 2 MS/s"; `Rate` row; its DR-0003 (ratified) | **Yes** — same text as at `773f906` |
 | Evaluate phase **31.25 ns** at 50 % duty (15.625 ns at the stretch rate) | budget memo §6: 62.5 ns bit cycle, decide phase 31.25 ns at 50 % duty; 31.25 / 15.625 ns at the two rates | **Yes** — unchanged |
-| Input common mode **`dut_vcm = 1.65 V`** | README `V_CM` row: `V_cm = V_REF/2 = 1.65 V`; memo §0: constant at 1.65 V in differential mode, moves by `residue/2` in single-ended mode | **Yes** in differential mode — unchanged. The record the consumers row cited for it is superseded (its DR-0011 → DR-0014, bottom-plate sampling, there `proposed`); the value did not move |
+| Input common mode **`dut_vcm = 1.65 V`** | README `V_CM` row: `V_cm = V_REF/2 = 1.65 V`; memo §0: constant at 1.65 V in differential mode, moves by `residue/2` in single-ended mode. Its offset decision runs set `V_CM = V_REF/2` with `V_REF = 2.97 V` at `V_DD = 2.97 V`, so **1.485 V** there, and 1.65 V at 3.30 V and 3.63 V (`sim/adc-offset-mc/README.md` §6.3; `testbench/gen_pilot.py`, `decision_supplies`) | **Partly.** In differential mode it matches at the 3.30 V and 3.63 V supply points, where `V_REF = 3.3 V` — unchanged. It **does not match at the 2.97 V supply points**: Stimulus holds 1.65 V at every corner, and the consumer's common mode there is 1.485 V. The single-ended excursion is not part of this condition either. The record the consumers row cited for the value is superseded (its DR-0011 → DR-0014, bottom-plate sampling, there `proposed`); the stated 1.65 V did not move |
 | **One decision per cycle** as an upper bound on the consumer's duty | README `Latency` row: "4 sample + 10 bit-trial + 2 reset/output cycles" of 16; budget memo §7: "11 decisions/conversion" | **Yes** — 10 and 11 are both inside 16, so one decision per cycle still over-states the consumer's duty. The two consumer figures differ; why was not traced, and both are recorded as read. The Basis text above says 10. |
+
+The common-mode difference is recorded for the ceremony, not resolved here.
+Stimulus calls 1.65 V "equal to the consumer's constant `V_cm`"; as read at
+this commit that holds where `V_REF = 3.3 V` and not at the fifteen 2.97 V
+points, where the unscored records were taken 165 mV above the consumer's
+1.485 V. The worst `P_avg` those records report is at `ff_125c_3.63v`, a
+point where the common mode does match. Whether the 2.97 V points should be
+measured at 1.485 V is a question for the ratification reviewers.
 
 No number in Decision, Stimulus, Warm-up / window / quantities, or What
 stays unchanged is touched by this note, and the record stays `proposed`.

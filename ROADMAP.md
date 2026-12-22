@@ -154,7 +154,11 @@ In dependency order, each waiting on the gate named:
   decide phase ([`spec/consumers.md`](spec/consumers.md); dated note in the
   record). It replaces the `773f906` snapshot of 2026-09-22, and it is dated:
   for a ceremony held much later, the reviewers decide whether it is still the
-  live read the record asks for.
+  live read the record asks for. The same read found one element of the
+  proposed condition that matches only in part: the record holds the input
+  common mode at 1.65 V at every corner, and the consumer's is 1.485 V at its
+  2.97 V supply points. The dated note records that for the reviewers; it is
+  not resolved.
 - **DR-0005, DR-0007, DR-0008 and DR-0009** stay proposed. DR-0007 and DR-0009
   both wait on #112 for their post-cascode half.
 - **#323** needs a disposition: close as delivered (DR-0007's negative result
