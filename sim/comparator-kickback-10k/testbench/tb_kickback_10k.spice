@@ -1,0 +1,82 @@
+* tb_kickback_10k -- settled input error at each decision, and the largest
+* disturbance during a settled cycle, with 10 kohm sources and a repeating
+* 8 MHz strobe (issue #556).
+*
+* Netlist FRAGMENT. The harness supplies the models, the corner .lib
+* sections, .temp, the DUT netlist, the .control block and .end
+* (sim/harness/README.md). Parameters from the harness: vdd_val, vdd_nom,
+* temp_c, dut_ib, dut_vcm, dut_vos.
+*
+* WHY A SEPARATE BENCH. sim/comparator-kickback/ measures the ratified row: a
+* 1 kohm source and ONE decision edge. This bench answers a different
+* question, for inputs that are package pins: with a 10 kohm source and a
+* strobe that repeats every 125 ns, how far from its source is each input at
+* the moment of the next decision? The 1 kohm bench is unchanged.
+*
+* TWO INSTANCES, SAME STIMULUS, TWO PIN CAPACITANCES.
+*   A -- 100 fF per input, the loading the 1 kohm bench uses (RC = 1 ns).
+*   B -- 5 pF per input, a realistic pin (RC = 50 ns, 0.8 of the 62.5 ns
+*        half-period, so the error does NOT fully decay within one phase and
+*        accumulates over cycles). Source of the 5 pF: see tb.json.
+*
+* STIMULUS. Static differential input dv_in = 1 mV above the DUT's own trip
+* point (dut_vos: 0 for a schematic DUT, the probed value for an extracted
+* one), applied symmetrically about dut_vcm. The decision is therefore the
+* same every cycle and the waveform converges to a periodic steady state.
+*
+* CLOCK. 125 ns period, 50 % duty measured between the half-supply points:
+* 100 ps edges and a 62.4 ns flat top. Rising edge k starts at
+* t_k = 62.5 ns + k*125 ns.
+*
+* SAMPLES. The settled error is read 100 ps before rising edge k = 9, 10, 11.
+* The last two give the convergence residual. The cycle maximum is taken over
+* one whole settled period, from the k = 10 sample to the k = 11 sample, so it
+* contains one decision and one reset.
+*
+* EVERY PROBE IS REFERENCED TO ITS OWN SOURCE and sits near 0 V, so `.meas`
+* precision applies to the error and not to a 1.65 V node (the reasoning of
+* tb_kickback.spice).
+*
+* MISMATCH IS OFF (PDK default), as in the 1 kohm bench.
+
+.param rsrc=10k
+.param c_low=100f
+.param c_pin=5p
+.param dv_in=1m
+
+vsup vdd 0 dc {vdd_val}
+vcm  cm  0 dc {dut_vcm}
+vclk clk 0 pulse(0 {vdd_val} 62.5n 100p 100p 62.4n 125n)
+
+* ---- shared stimulus --------------------------------------------------
+vsd  sd  0 dc {dut_vos+dv_in}
+Esp  sp  cm sd 0 0.5
+Esn  sn  cm sd 0 -0.5
+
+* ---- A: 10 kohm, 100 fF -----------------------------------------------
+Rap  sp  apa {rsrc}
+Ran  sn  ana {rsrc}
+Cap  apa 0 {c_low}
+Can  ana 0 {c_low}
+iba  vdd ibna dc {dut_ib}
+Xa   apa ana clk ibna douta doutba vdd 0 comparator_dut
+
+* ---- B: 10 kohm, 5 pF -------------------------------------------------
+Rbp  sp  bpa {rsrc}
+Rbn  sn  bna {rsrc}
+Cbp  bpa 0 {c_pin}
+Cbn  bna 0 {c_pin}
+ibb  vdd ibnb dc {dut_ib}
+Xb   bpa bna clk ibnb doutb doutbb vdd 0 comparator_dut
+
+* ---- near-zero-referenced probes: input minus its own source ----------
+Bap  eap 0 v = 'v(apa)-v(sp)'
+Ban  ean 0 v = 'v(ana)-v(sn)'
+Bad  ead 0 v = '(v(apa)-v(sp))-(v(ana)-v(sn))'
+Bbp  ebp 0 v = 'v(bpa)-v(sp)'
+Bbn  ebn 0 v = 'v(bna)-v(sn)'
+Bbd  ebd 0 v = '(v(bpa)-v(sp))-(v(bna)-v(sn))'
+
+* ---- supply-normalized decision probes --------------------------------
+Bdan dan 0 v = 'v(douta)/v(vdd)'
+Bdbn dbn 0 v = 'v(doutb)/v(vdd)'

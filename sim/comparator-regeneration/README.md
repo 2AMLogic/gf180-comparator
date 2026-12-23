@@ -380,6 +380,23 @@ KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py comparator-regeneration
 python3 sim/tools/regen_reverse_control.py [--corner tt_27c_3.30v] [--dut <id>]
 ```
 
+### Away from 1.65 V (issue #556)
+
+`--vcm` runs the same ladder at another input common mode, in volts or as
+`vdd-<volts>`. For an extracted DUT the trip point is probed at that common mode too,
+so each rung is still an overdrive from the DUT's own trip point.
+
+```bash
+KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py comparator-regeneration --vcm 0.8
+KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py comparator-regeneration \
+    --vcm vdd-0.4 --dut comparator-dr0001-layout --pack-vos
+```
+
+The ratified decision-time row is unchanged and stays at 1.65 V.
+
+Results at each tested common mode, and the common modes not yet run, are in
+[`sim/package-pin-inputs.md`](../package-pin-inputs.md).
+
 ### Two placeholder-specific caveats on that record
 
 - `e_dec_fj` **carries no check and is not a figure.** The placeholder's

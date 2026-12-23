@@ -27,6 +27,8 @@ diagnostic on failure:
                                unknown. `--legacy-diagnostic` prints a
                                NON-CITABLE table instead; nothing is written.
     SOURCE_BUNDLE_UNSUPPORTED  unknown bundle schema/version
+    OVERRIDE_MISMATCH          a flag (--vcm, --stair-scale, avg-power
+                               overrides) contradicts the bundle
     BENCH_MISMATCH / DUT_SELECTION_MISMATCH
                                the bundle was generated for another bench /
                                DUT than the one named on the command line
@@ -171,6 +173,7 @@ LEGS = {
     "comparator-offset-mc": ["main"],
     "comparator-offset-tran": ["main"],
     "comparator-avg-power": ["main"],
+    "comparator-kickback-10k": ["main"],
 }
 
 #: Ratified TARGET / STRETCH bounds (README.md table, DR-0002). Read-only.
@@ -205,7 +208,7 @@ FLEET_OMITTED_MEASURES = {"comparator-avg-power": ("reset_margin_ns",)}
 #: violated floor is a named GUARD_FAILED problem and the corner is dropped
 #: (the derive_offset_tran mismatch-guard pattern), so a fleet record can
 #: only claim `complete` when every manifest check passed on every point.
-CHECK_GUARDED_BENCHES = ("comparator-avg-power",)
+CHECK_GUARDED_BENCHES = ("comparator-avg-power", mk.KICK_10K_BENCH)
 
 
 def corner_id(raw: str, vdd: float) -> tuple[str, str]:
@@ -431,6 +434,45 @@ def derive_offset_tran(tb, raw: dict, ids: list[str], problems: list[str]) -> di
                 continue
             res[cid] = d
     return res
+
+
+def drop_incomplete_populations(names: dict, reports: dict, requests: dict, legs: dict) -> tuple[dict, list[str]]:
+    """Remove every offset-tran PVT point that did not return all its draws.
+
+    A draw that trips beyond the staircase never crosses, so its `t_trip` is
+    missing and the unit fails. Those are the LARGEST offsets, so a sigma over
+    the draws that did return would be too small (issue #556). -> ({corner_id:
+    {requested, usable, trip_below_range, trip_above_range, other}}, problems)
+    for the removed points; the two range counts read the endpoint decisions."""
+    dropped: dict = {}
+    problems: list[str] = []
+    for n, (leg, v) in names.items():
+        got = legs[leg][0]
+        lost: dict = {}
+        for c in reports[n]["corners"]:
+            try:
+                cid, _sample = corner_id(c.get("corner_id"), v)
+            except ValueError:
+                continue  # already a MALFORMED_CORNER_ID issue
+            vals = {m.get("name"): m.get("value") for m in c.get("measurements") or []}
+            if c.get("status") == "pass" or _finite(vals.get("t_trip")):
+                continue
+            kind = ("trip_above_range" if _finite(vals.get("dn_end")) and vals["dn_end"] < 0.1 else
+                    "trip_below_range" if _finite(vals.get("dn_start")) and vals["dn_start"] > 0.9 else None)
+            if kind:
+                lost.setdefault(cid, {}).setdefault(kind, 0)
+                lost[cid][kind] += 1
+        for cid, want in expected_units(requests[n], v).items():
+            have = len(want & set(got.get(cid, {})))
+            if have == len(want):
+                continue
+            got.pop(cid, None)
+            below, above = (lost.get(cid, {}).get(k, 0) for k in ("trip_below_range", "trip_above_range"))
+            dropped[cid] = {"requested": len(want), "usable": have, "trip_below_range": below,
+                            "trip_above_range": above, "other": len(want) - have - below - above}
+            problems.append(f"INCOMPLETE_POPULATION: {cid} returned {have} of {len(want)} draws "
+                            f"({below} tripped below the staircase, {above} above); no sigma is derived from the rest")
+    return dropped, problems
 
 
 # ---------------------------------------------------------------------------
@@ -682,7 +724,7 @@ def derive(bench: str, tb, legs: dict[str, dict]) -> tuple[dict, list]:
         for cid in sorted(every - set(c)):
             problems.append(f"MISSING_LEG_CORNER: leg {leg} has no result for {cid}")
     res: dict = {}
-    if bench in ("comparator-kickback", "comparator-regeneration", "comparator-avg-power"):
+    if bench in ("comparator-kickback", "comparator-regeneration", "comparator-avg-power", mk.KICK_10K_BENCH):
         raw = legs["main"][0]
         omitted = FLEET_OMITTED_MEASURES.get(bench, ())
         guarded = bench in CHECK_GUARDED_BENCHES
@@ -863,6 +905,59 @@ def derive_probe_results(work: Path, b: dict, probe_names: dict) -> dict:
     return results
 
 
+def operating_point_args(a) -> list[str]:
+    """`--vcm` / `--stair-scale` for mk_klt_request.py (issue #556)."""
+    return ((["--vcm", a.vcm] if a.vcm is not None else [])
+            + (["--stair-scale", repr(float(a.stair_scale))] if a.stair_scale is not None else []))
+
+
+def verify_operating_point(work: Path, b: dict, a) -> dict:
+    """The bundle's `operating_point`, checked against the CLI flags and against
+    the `dut_vcm` every generated body simulates (issue #556). A bundle without
+    one must have simulated the DUT binding's own common mode."""
+    op = (b.get("parameters") or {}).get("operating_point") or {}
+    binding_vcm = b["dut"]["params"].get("dut_vcm")
+    if b["bench"] in mk.VCM_BENCHES:
+        rails = [float(v) for v in (b.get("parameters") or {}).get("supply_v") or []]
+        if a.vcm is not None or a.stair_scale is not None:
+            asked = mk.resolve_operating_point(b["bench"], binding_vcm, a.vcm, a.stair_scale, rails)
+            for key in ("dut_vcm_v", "stair_scale"):
+                if asked.get(key) != op.get(key):
+                    refuse("OVERRIDE_MISMATCH", f"{key}: the flags ask for {asked.get(key)!r}, the bundle was "
+                                                f"generated with {op.get(key)!r}; the bundle is the authority")
+        for n, r in sorted((b.get("requests") or {}).items()):
+            want = op["dut_vcm_v"][f"{float(r['vdd']):.2f}"] if "vcm" in op else binding_vcm
+            got = mk.body_vcm(staged_path(work, r["netlist"]).read_text())
+            if abs(got - want) > 1e-12:
+                refuse("SOURCE_BUNDLE_INCONSISTENT",
+                       f"request {n}: body simulates dut_vcm {got!r}, the bundle states {want!r}")
+    elif op:
+        refuse("SOURCE_BUNDLE_INCONSISTENT", f"bench {b['bench']!r} takes no operating_point override")
+    return op
+
+
+def operating_point_line(op: dict) -> str:
+    parts = []
+    if "vcm" in op:
+        parts.append(f"input common mode `{op['vcm']}` = "
+                     + ", ".join(f"{x:g} V at {v} V supply" for v, x in op["dut_vcm_v"].items())
+                     + f", NOT the binding's {op['binding_dut_vcm_v']:g} V")
+    if "stair_scale" in op:
+        parts.append(f"staircase widened {op['stair_scale']:g}x to +-{5.04 * op['stair_scale']:.4g} mV in "
+                     f"{0.16 * op['stair_scale']:.3g} mV steps")
+    return "- **Operating point** (issue #556): " + "; ".join(parts) + "."
+
+
+def dropped_point_lines(dropped: dict) -> list[str]:
+    if not dropped:
+        return []
+    return ["- **Points with no complete population** (issue #556): no sigma is reported and none of these passes any "
+            "bound. A trip beyond the staircase is at least that far from zero.", "",
+            "  | corner-id | requested | usable | below range | above range | other |", "  |---|---|---|---|---|---|",
+            *(f"  | `{c}` | {d['requested']} | {d['usable']} | {d['trip_below_range']} | {d['trip_above_range']} "
+              f"| {d['other']} |" for c, d in sorted(dropped.items())), ""]
+
+
 def run_two_phase(a, work: Path) -> None:
     """The extracted binding's two-phase driver (issue #374).
 
@@ -884,6 +979,7 @@ def run_two_phase(a, work: Path) -> None:
             mk_args += [f"--{key}", repr(float(val))]
     if a.corner_points:
         mk_args += ["--corner-points", *a.corner_points]
+    mk_args += operating_point_args(a)
     subprocess.check_call(mk_args + ["--emit", "probe"])
     b1 = load_bundle(work, a.bench)
     probe_names = names_from_bundle(b1, leg="probe")
@@ -896,7 +992,8 @@ def run_two_phase(a, work: Path) -> None:
           f"(vos {min(results['vos_by_corner'].values()):.6g} .. "
           f"{max(results['vos_by_corner'].values()):.6g} V)", flush=True)
     subprocess.check_call(mk_args + ["--emit", "main",
-                                     "--from-probe", str(work / mk.PROBE_RESULTS_NAME)])
+                                     "--from-probe", str(work / mk.PROBE_RESULTS_NAME)]
+                          + (["--pack-vos"] if a.pack_vos else []))
 
 
 def verify_probe_provenance(work: Path, b: dict, names: dict, requests: dict,
@@ -931,6 +1028,20 @@ def verify_probe_provenance(work: Path, b: dict, names: dict, requests: dict,
         elif abs(vos[cid] - float(want)) > 1e-12:
             problems.append(f"PROBE_VOS_MISMATCH: {cid} probe reports give {vos[cid]!r}, "
                             f"the bundle's baked vos is {want!r}")
+    # `--pack-vos` requests (issue #556): the body only declares a default, so
+    # what each point ran with is the params value its report echoes.
+    for n, (leg, v) in names.items():
+        if leg == "probe" or mk.VOS_PARAM not in (requests[n]["corners"].get("params") or {}):
+            continue
+        for c in reports[n]["corners"]:
+            try:
+                cid, _ = corner_id(c.get("corner_id"), v)
+            except ValueError:
+                continue  # collect_checked names it
+            ran = (c.get("params") or {}).get(mk.VOS_PARAM)
+            if not _finite(ran) or cid not in vos or abs(ran - vos[cid]) > 1e-12:
+                problems.append(f"PROBE_VOS_MISMATCH: {cid} ran with dut_vos {ran!r}, "
+                                f"probe reports give {vos.get(cid)!r}")
     for n, want in sorted((sec.get("probe_reports") or {}).items()):
         f = work / f"report-{n}.json"
         got = mk.sha256_file(f) if f.is_file() else None
@@ -975,6 +1086,8 @@ def probe_referral_lines(sec: dict, derived: dict, tb, names: dict,
             f"per {float(t_per) * 1e9:.4g} ns ({period_source}), so the trip point is resolved to "
             f"about {slope * float(t_per) * 1e6:.4g} uV -- against the "
             f"{float(v_od) * 1e3:.4g} mV overdrive it refers.")
+    if tb.name != mk.AVG_POWER_BENCH:
+        return out
     out.append(
         "- **NOT comparable with the schematic records, and no cross-run band was applied**: "
         "extracted and schematic are different DUTs whose same-named quantities legitimately "
@@ -1138,6 +1251,10 @@ def reproduce_line(bench: str, b: dict, r: dict, tb) -> str:
                 args += f" --{key.replace('_', '-')} {params['overrides'][key]!r}"
         if params.get("corner_points"):
             args += " --corner-points " + " ".join(params["corner_points"])
+    op = params.get("operating_point") or {}
+    args += (f" --vcm {op['vcm']}" if "vcm" in op else "") + (
+        f" --stair-scale {op['stair_scale']!r}" if "stair_scale" in op else "")
+    args += " --pack-vos" if (b.get("probe") or {}).get("pack_vos") else ""
     cmd = f"KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py {args}"
     bundled = {k: params.get(k) for k in ("corners", "temperatures_c", "supply_tolerance")}
     bundled["temperatures_c"] = [float(t) for t in bundled["temperatures_c"] or []]
@@ -1383,8 +1500,20 @@ def main() -> int:
     ap.add_argument("--corner-points", nargs="*", default=None, metavar="CORNER_ID",
                     help="comparator-avg-power only (issue #452): an explicit non-cartesian PVT-point "
                          "subset as ratified corner ids, e.g. tt_27c_3.30v ff_125c_3.63v ss_125c_2.97v")
+    ap.add_argument("--vcm", default=None, metavar="V|vdd-V",
+                    help="offset-tran and regeneration only (issue #556): input common mode instead of the DUT "
+                         "binding's, in volts or as `vdd-<volts>`; stamped into the bundle and the record")
+    ap.add_argument("--pack-vos", action="store_true",
+                    help="extracted DUT only (issue #556): run the main phase as one fleet job per supply "
+                         "(see mk_klt_request.py --pack-vos)")
+    ap.add_argument("--stair-scale", type=float, default=None,
+                    help="comparator-offset-tran only (issue #556): widen the input staircase by this factor")
     a = ap.parse_args()
 
+    if (a.vcm is not None and a.bench not in mk.VCM_BENCHES) or (
+            a.stair_scale is not None and a.bench != mk.STAIR_BENCH):
+        refuse("BAD_ARGUMENT", f"--vcm is defined for {', '.join(mk.VCM_BENCHES)} and --stair-scale for "
+                               f"{mk.STAIR_BENCH} (issue #556)")
     if a.compare_local and a.bench != "comparator-avg-power":
         refuse("BAD_ARGUMENT", "--compare-local is defined for comparator-avg-power only (issue #372)")
     sensitivity_cli = (a.v_od is not None or a.c_load is not None or a.t_per is not None
@@ -1438,7 +1567,7 @@ def main() -> int:
             run_two_phase(a, work)
             two_phase = True
         else:
-            subprocess.check_call([sys.executable, str(HERE / "mk_klt_request.py"), a.bench, str(work), "--mc-n", str(a.mc_n)] + (["--dut", a.dut] if a.dut else []) + sensitivity_flags)
+            subprocess.check_call([sys.executable, str(HERE / "mk_klt_request.py"), a.bench, str(work), "--mc-n", str(a.mc_n)] + (["--dut", a.dut] if a.dut else []) + sensitivity_flags + operating_point_args(a))
     elif a.legacy_diagnostic and not (work / mk.BUNDLE_NAME).is_file():
         return legacy_diagnostic(a.bench, work)
 
@@ -1477,6 +1606,11 @@ def main() -> int:
                      else {"sensitivity_only": True, "overrides": {}})
         if bundle_params.get("corner_points"):
             condition["corner_points"] = list(bundle_params["corner_points"])
+    if a.pack_vos and not (b.get("probe") or {}).get("pack_vos"):
+        refuse("BAD_ARGUMENT", "--pack-vos packs an extracted DUT's probed dut_vos values, and this request set has "
+                               "none packed (a schematic DUT has no probe phase)")
+    op = verify_operating_point(work, b, a)
+    tb.params = mk.stair_params(tb.params, op)
     vdds = _bundled_vdds(b, tb)
     if b.get("probe"):
         # Extracted two-phase bundle (issue #374): the request set covers both
@@ -1509,8 +1643,10 @@ def main() -> int:
         probe_vos, probe_problems = verify_probe_provenance(work, b, names, requests, reports)
     main_names = {n: nv for n, nv in names.items() if nv[0] in LEGS[a.bench]}
     legs_c, coverage, expected = _collect_checked_legs(a.bench, main_names, reports, requests)
+    dropped, population = (drop_incomplete_populations(main_names, reports, requests, legs_c)
+                           if a.bench == mk.STAIR_BENCH else ({}, []))
     derived, problems = derive(a.bench, tb, legs_c)
-    problems = coverage + probe_problems + problems
+    problems = coverage + probe_problems + population + problems
     if probe_vos:
         # The probed referral is a per-point provenance column of the record
         # (like the local harness's dut_vos_v stamp), not a graded row: it is
@@ -1568,10 +1704,19 @@ def main() -> int:
     if decisions is not None and decisions["status"] != "pass":
         claim += (" -- FUNCTIONAL DECISION CHECKS " + {"fail": "FAILED", "incomplete": "INCOMPLETE"}[decisions["status"]]
                   + " (`decision_correctness`, see Decision correctness): NOT functionally verified")
-    if spec is not None:
+    if spec is not None and "vcm" in op:
+        claim_line = (f"- **Claim**: {claim}. UNSCORED: this input common mode is not the ratified {label} row's "
+                      f"{op['binding_dut_vcm_v']:g} V operating point, and no bound is ratified here. The row's {tgt:g} "
+                      f"{unit} target and {stretch:g} {unit} stretch are used below for comparison only.")
+    elif spec is not None:
         claim_line = (f"- **Claim**: {claim} against the ratified {label} row "
                       f"(README.md#target-specification-ratified-via-dr-0002; target <= {tgt:g} {unit}, "
                       f"stretch <= {stretch:g} {unit}). Scored, not relaxed.")
+    elif a.bench == mk.KICK_10K_BENCH:
+        claim_line = (f"- **Claim**: {claim}. SUPPLEMENTAL AND UNSCORED: the ratified Kickback row is a 1 kohm source "
+                      "and one decision edge (`sim/comparator-kickback/`) and is not scored here. This record gives the "
+                      "settled input error before each decision, and the largest disturbance in a settled cycle, with "
+                      "10 kohm sources and an 8 MHz strobe.")
     else:
         claim_line = (f"- **Claim**: {claim}. SUPPLEMENTAL AND UNSCORED: this bench scores no row of README.md's "
                       "target specification -- spec/claim-registry.json registers no average-power row, DR-0006 "
@@ -1619,6 +1764,7 @@ def main() -> int:
         f"- **Topology label**: {a.label or d['dut_id']}",
         claim_line,
         *([condition_line] if condition else []),
+        *([operating_point_line(op)] if op else []),
         f"- **DUT**: `{d['dut_id']}` -- **{d['provenance']}** -- `{d['netlist']}` (sha256 `{d['netlist_sha256'][:16]}`), binding `{d['binding_config']}` entry `{d['key']}` (sha256 `{d['binding_entry_sha256'][:16]}`), params {json.dumps(d['params'], sort_keys=True)}",
         f"- **Testbench**: `{t['dir']}/{t['netlist']}` (sha256 `{t['netlist_sha256'][:16]}`), manifest sha256 `{t['manifest_sha256'][:16]}`",
         f"- **Commit**: `{sha}` (originating commit, from the source bundle `corners/{rid}/{mk.BUNDLE_NAME}` sha256 `{bundle_sha[:16]}`; sources staged at request generation and verified at ingest)"
@@ -1642,6 +1788,7 @@ def main() -> int:
         ]
     if problems:
         lines += ["- **INCOMPLETE / FAILED UNITS**:"] + [f"  - {p}" for p in problems[:60]]
+    lines += dropped_point_lines(dropped)
     cols = list(next(iter(derived.values())).keys())
     dcol = decisions is not None
     scored = spec is not None
@@ -1654,12 +1801,15 @@ def main() -> int:
                      + (f" {decisions['per_corner'][cid]['status'].upper()} |" if dcol else ""))
     lines += [""]
     if scored:
-        lines.append(f"- **Score vs ratified bounds** (`{key}`): within target {n_t}/{len(vals)}, within stretch {n_s}/{len(vals)}; min {vals[best_cid]:.6g} @ `{best_cid}`, max {vals[worst_cid]:.6g} @ `{worst_cid}` ({unit}).")
+        lines.append(f"- **{'Comparison with the ratified-row bounds' if 'vcm' in op else 'Score vs ratified bounds'}** (`{key}`): within target {n_t}/{len(vals)}, within stretch {n_s}/{len(vals)}; min {vals[best_cid]:.6g} @ `{best_cid}`, max {vals[worst_cid]:.6g} @ `{worst_cid}` ({unit})."
+                     + (f" {expected - len(vals)} of {expected} requested points have no scorable result and count as not passing."
+                        if len(vals) < expected else ""))
     if b.get("probe"):
         # Issue #374: the extracted record's referral provenance, then its
         # own worst corners -- stated separately from the schematic
         # campaign's numbers, never merged with them.
         lines += probe_referral_lines(b["probe"], derived, tb, names, condition)
+    if b.get("probe") and a.bench == mk.AVG_POWER_BENCH:
         pw = {cid: dd["p_avg_uw"] for cid, dd in derived.items()}
         qm = {cid: dd["q_half_mismatch_pct"] for cid, dd in derived.items()}
         lines.append(
@@ -1685,6 +1835,7 @@ def main() -> int:
             "comparator-offset-tran": "the +-50 mV common-mode dependence (`sig_dvos_*`), the in-run `sig_rpair_uv` null control (it stays in the DC bench's record) and per-draw `vbias_anchor_mv`; the fleet runner's `.meas` cards give the trip time and the end-of-reset preamp samples, and everything else is derived from them.",
             "comparator-kickback": "nothing (all `.meas` ingredients are requested; `.meas` precision is the executor's `measureprec=12`).",
             "comparator-regeneration": "nothing.",
+            mk.KICK_10K_BENCH: "nothing.",
             "comparator-avg-power": "`reset_margin_ns` (its `t_rst` `.meas` needs the `let i_rst_thr` threshold defined between the run and the measurements, and the fleet request schema has no position for a `let`; the pair is omitted from the request together). The checked backstop for reset completion, `dec_cycles_correct` = 16, IS requested and IS checked.",
         }[a.bench],
         reproduce_line(a.bench, b, r, tb),
@@ -1699,6 +1850,8 @@ def main() -> int:
         "reference": reference,
         "points": len(derived), "problems": problems,
         **({"condition": condition} if condition else {}),
+        **({"operating_point": op} if op else {}),
+        **({"dropped_points": dropped} if dropped else {}),
         **({"supplemental_reverse_polarity": rev} if (rev := reverse_polarity_summary(derived)) else {}),
         "derived": derived,
         **({"dut_vos_referral": {**b["probe"],

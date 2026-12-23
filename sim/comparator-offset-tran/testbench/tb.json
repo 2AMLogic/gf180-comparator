@@ -34,6 +34,7 @@
     "stair_step_mv": 0.16,
     "stair_levels": 64,
     "stair_lead_cycles": 2,
+    "stair_scale": 1.0,
     "rmis_a_r_um": 0.021,
     "rmis_w_um": 1.0,
     "rmis_l_um": 120.0,

@@ -81,6 +81,23 @@ minted no record (`mints_record: false`) and has a null ratified total-offset
 verdict (`ratified_total_offset_verdict: null`). The bench claims no signoff
 item.
 
+A supplemental, unscored bench,
+[`comparator-kickback-10k/`](comparator-kickback-10k/) (issue #556), measures how
+far each input still is from its source at the next decision, with 10 kΩ sources
+and a repeating 8 MHz strobe, at 100 fF and 5 pF per input. It is for integrators
+whose comparator inputs are package pins. The ratified kickback row (1 kΩ, one
+decision edge) stays with `comparator-kickback/`.
+
+Two benches can run away from the 1.65 V operating point (issue #556).
+`--vcm` sets the input common mode of `comparator-offset-tran` and
+`comparator-regeneration`, in volts or as `vdd-<volts>`. `--stair-scale` widens the
+offset bench's ±5.04 mV staircase, which clips when the preamplifier loses gain near
+a rail. Both are written into the record. `sim/dut.json` and the ratified 1.65 V rows
+do not change.
+
+[`package-pin-inputs.md`](package-pin-inputs.md) collects both sets of results for an
+integrator to cite.
+
 Metastability and kickback are first-class rows here, not appendices, per
 [`CLAUDE.md`](../CLAUDE.md).
 

@@ -88,8 +88,10 @@ vsd sd 0 pwl(0n -5.04m 13n -5.04m 14n -5.04m 37n -5.04m 38n -5.04m 61n -5.04m
 + 1502n 4.72m 1525n 4.72m 1526n 4.88m 1549n 4.88m 1550n 5.04m 1573n 5.04m
 + 1574n 5.04m 1597n 5.04m 1598n 5.04m
 + )
-Eap ap cm sd 0 0.5
-Ean an cm sd 0 -0.5
+* stair_scale (tb.json, nominal 1) widens every level about 0 V when a common
+* mode away from 1.65 V spreads the trip points beyond +-5.04 mV (issue #556).
+Eap ap cm sd 0 {0.5*stair_scale}
+Ean an cm sd 0 {-0.5*stair_scale}
 
 * ---- device under test: the WHOLE comparator --------------------------
 ib   vdd ibn dc {dut_ib}
