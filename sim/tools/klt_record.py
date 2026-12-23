@@ -1027,6 +1027,20 @@ def verify_probe_provenance(work: Path, b: dict, names: dict, requests: dict,
         elif abs(vos[cid] - float(want)) > 1e-12:
             problems.append(f"PROBE_VOS_MISMATCH: {cid} probe reports give {vos[cid]!r}, "
                             f"the bundle's baked vos is {want!r}")
+    # `--pack-vos` requests (issue #556): the body only declares a default, so
+    # what each point ran with is the params value its report echoes.
+    for n, (leg, v) in names.items():
+        if leg == "probe" or mk.VOS_PARAM not in (requests[n]["corners"].get("params") or {}):
+            continue
+        for c in reports[n]["corners"]:
+            try:
+                cid, _ = corner_id(c.get("corner_id"), v)
+            except ValueError:
+                continue  # collect_checked names it
+            ran = (c.get("params") or {}).get(mk.VOS_PARAM)
+            if not _finite(ran) or cid not in vos or abs(ran - vos[cid]) > 1e-12:
+                problems.append(f"PROBE_VOS_MISMATCH: {cid} ran with dut_vos {ran!r}, "
+                                f"probe reports give {vos.get(cid)!r}")
     for n, want in sorted((sec.get("probe_reports") or {}).items()):
         f = work / f"report-{n}.json"
         got = mk.sha256_file(f) if f.is_file() else None

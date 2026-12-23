@@ -115,6 +115,12 @@ MC_BENCHES = ("comparator-offset-mc", "comparator-offset-tran", "comparator-offs
 #: inside a `pulse(...)` source that ngspice evaluates at parse time, and a
 #: per-point body keeps the staged fragment byte-verbatim (issue #151's
 #: invariant at its strongest: the bytes simulated are the bytes hashed).
+#: `--pack-vos` (issue #556) carries the same values as one `corners.params`
+#: row per point instead (klt re-evaluates the deck with `alterparam` + `reset`,
+#: so the `pulse(...)`/`pwl(...)` levels do follow), one request per supply:
+#: 3 fleet jobs rather than 45. The body then declares `dut_vos` as a default
+#: that every row replaces; ingest checks the value each corner echoes back.
+VOS_PARAM = "dut_vos"
 PROBE_RESULTS_SCHEMA = "probe-results/1"
 PROBE_RESULTS_NAME = "probe-results.json"
 #: The ramp inversion the probe results carry (vspan/tramp are parsed from the
@@ -1133,14 +1139,15 @@ def _resolve_phase(dut, tb, emit: str | None, from_probe: str | None) -> str:
     return emit
 
 
-def _probe_section_base(tb, probe_deck: Path, phase: str) -> dict:
+def _probe_section_base(tb, probe_deck: Path, phase: str, pack_vos: bool = False) -> dict:
     vspan, tramp, _, _ = probe_deck_spans(probe_deck.read_text())
     if phase == "probe":
         mechanism = ("these phase-1 requests measure each point's trip time t_flip; "
                      "the phase-2 main bodies then bake each point's dut_vos = ")
     else:
         mechanism = ("the phase-1 requests request-probe-*.json measured each point's trip time t_flip; "
-                     "these phase-2 bodies bake each point's dut_vos = ")
+                     + ("these phase-2 requests set each point's corners.params dut_vos = " if pack_vos
+                        else "these phase-2 bodies bake each point's dut_vos = "))
     return {
         "mechanism": "two-phase dut_vos referral (issue #374): " + mechanism + PROBE_VOS_FORMULA,
         "probe_deck": tb.offset_probe["netlist"],
@@ -1172,10 +1179,24 @@ def _carry_phase1_requests(out: Path) -> dict[str, dict]:
     return carried
 
 
-def _request_groups(grid_by_vdd, phase: str, vos_by_corner: dict[str, float] | None):
+def packed_vos_axis(corners: list, temps: list[float], vdd: float, vos_by_corner: dict[str, float]) -> dict:
+    """Request fields giving each process x temperature point its own dut_vos.
+
+    klt crosses `params` rows with the grid, so every (point, foreign value)
+    pair is excluded; what is left is exactly one row per point. Points that
+    probed the identical value share a row (klt refuses duplicate rows)."""
+    points = {(c.name, float(t)): vos_by_corner[hc.corner_id(c.name, float(t), vdd)]
+              for c in corners for t in temps}
+    values = sorted(set(points.values()))
+    return {"corners": {"params": {VOS_PARAM: values}},
+            "exclude": [{"process": proc, "temperature_c": temp, "params": {VOS_PARAM: v}}
+                        for (proc, temp), own in points.items() for v in values if v != own]}
+
+
+def _request_groups(grid_by_vdd, phase: str, vos_by_corner: dict[str, float] | None, pack_vos: bool = False):
     """Group by rail unless the deck needs a different dut_vos literal at each PVT point."""
     for vdd, corners, temps in grid_by_vdd:
-        if vos_by_corner is None:
+        if vos_by_corner is None or pack_vos:
             # A probe drives a free-running ramp. A schematic DUT is offset-free.
             yield f"v{vdd:.2f}", vdd, corners, temps, None if phase == "probe" else 0.0
         else:
@@ -1186,7 +1207,7 @@ def _request_groups(grid_by_vdd, phase: str, vos_by_corner: dict[str, float] | N
 
 
 def _emit_body_and_legs(out: Path, bench: str, tag: str, vdd: float, corners: list[hc.Corner], temps: list[float],
-                        body: list[str], legs: dict[str, dict]) -> dict[str, dict]:
+                        body: list[str], legs: dict[str, dict], axis: dict | None = None) -> dict[str, dict]:
     """Write the shared body and each leg's request, returning their bundle entries."""
     netlist = out / f"body-{tag}.spice"
     netlist.write_text("\n".join(body))
@@ -1200,10 +1221,10 @@ def _emit_body_and_legs(out: Path, bench: str, tag: str, vdd: float, corners: li
             "netlist": netlist.name,
             "engine": "ngspice",
             "models": {"pdk": PDK_VARIANT, "lib": "libs.tech/ngspice/sm141064.ngspice"},
-            "corners": {"process": process, "temperature_c": temps},
+            "corners": {"process": process, "temperature_c": temps, **(axis or {}).get("corners", {})},
             # Require a compatible runner before spending fleet time on expr measurements.
             "batch": {"runner_version_check":
-                      "enforce" if bench in (CM_WINDOW_BENCH,) + EXPR_MEASUREMENT_BENCHES else "warn",
+                      "enforce" if axis or bench in (CM_WINDOW_BENCH,) + EXPR_MEASUREMENT_BENCHES else "warn",
                       "capacity_wait_s": BATCH_CAPACITY_WAIT_S},
             "analysis": spec["analysis"],
             "measurements": spec["measurements"],
@@ -1211,6 +1232,8 @@ def _emit_body_and_legs(out: Path, bench: str, tag: str, vdd: float, corners: li
         }
         if "monte_carlo" in spec:
             req["monte_carlo"] = spec["monte_carlo"]
+        if axis:
+            req["exclude"] = axis["exclude"]
         path.write_text(json.dumps(req, indent=2) + "\n")
         requests[name] = {
             "leg": leg, "vdd": vdd,
@@ -1244,6 +1267,9 @@ def main() -> int:
     ap.add_argument("--from-probe", default=None, metavar="PROBE_RESULTS_JSON",
                     help="phase-2 input: the probe-results file sim/tools/klt_record.py writes "
                          "after dispatching the phase-1 probe requests")
+    ap.add_argument("--pack-vos", action="store_true",
+                    help="phase 2 only (issue #556): one request per supply, each point's probed dut_vos on "
+                         "a klt `corners.params` row, instead of one request and body per PVT point")
     ap.add_argument("--v-od", type=float, default=None,
                     help=f"{AVG_POWER_BENCH} only (issue #452): override tb.json's nominal "
                          "v_od for a DR-0006 item-4 sensitivity record")
@@ -1294,6 +1320,9 @@ def main() -> int:
     check_dut_fragment_compatibility(dut, tb)
 
     phase = _resolve_phase(dut, tb, a.emit, a.from_probe)
+    if a.pack_vos and not a.from_probe:
+        raise SystemExit("--pack-vos packs PROBED dut_vos values: it is a phase-2 "
+                         "(--emit main --from-probe) flag")
 
     out = Path(a.outdir).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -1377,7 +1406,7 @@ def main() -> int:
     probe_section = None
     vos_by_corner = None
     if dut.provenance == "extracted":
-        probe_section = _probe_section_base(tb, out / staged["probe_netlist"], phase)
+        probe_section = _probe_section_base(tb, out / staged["probe_netlist"], phase, a.pack_vos)
         if phase == "main":
             requests = _carry_phase1_requests(out)
             wanted = {hc.corner_id(c.name, float(t), vdd)
@@ -1390,8 +1419,10 @@ def main() -> int:
                 probe_section["probe_reports"] = results["probe_reports"]
 
     legs = probe_legs(tb) if is_probe else legs_for(a.bench, legs_tb, a.mc_n)
-    for tag, vdd, corners, leg_temps, vos in _request_groups(grid_by_vdd, phase, vos_by_corner):
-        requests.update(_emit_body_and_legs(out, a.bench, tag, vdd, corners, leg_temps, body_for(vdd, vos), legs))
+    for tag, vdd, corners, leg_temps, vos in _request_groups(grid_by_vdd, phase, vos_by_corner, a.pack_vos):
+        axis = packed_vos_axis(corners, leg_temps, vdd, vos_by_corner) if a.pack_vos else None
+        requests.update(_emit_body_and_legs(out, a.bench, tag, vdd, corners, leg_temps,
+                                            body_for(vdd, 0.0 if axis else vos), legs, axis))
 
     write_bundle(out, a.bench, tb, dut, binding, a.dut, staged, commit, dirty_paths, checked, {
         "corners": [c.name for c in corner_list], "temperatures_c": temps,
