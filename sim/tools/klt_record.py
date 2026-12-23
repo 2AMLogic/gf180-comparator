@@ -992,7 +992,8 @@ def run_two_phase(a, work: Path) -> None:
           f"(vos {min(results['vos_by_corner'].values()):.6g} .. "
           f"{max(results['vos_by_corner'].values()):.6g} V)", flush=True)
     subprocess.check_call(mk_args + ["--emit", "main",
-                                     "--from-probe", str(work / mk.PROBE_RESULTS_NAME)])
+                                     "--from-probe", str(work / mk.PROBE_RESULTS_NAME)]
+                          + (["--pack-vos"] if a.pack_vos else []))
 
 
 def verify_probe_provenance(work: Path, b: dict, names: dict, requests: dict,
@@ -1253,6 +1254,7 @@ def reproduce_line(bench: str, b: dict, r: dict, tb) -> str:
     op = params.get("operating_point") or {}
     args += (f" --vcm {op['vcm']}" if "vcm" in op else "") + (
         f" --stair-scale {op['stair_scale']!r}" if "stair_scale" in op else "")
+    args += " --pack-vos" if (b.get("probe") or {}).get("pack_vos") else ""
     cmd = f"KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py {args}"
     bundled = {k: params.get(k) for k in ("corners", "temperatures_c", "supply_tolerance")}
     bundled["temperatures_c"] = [float(t) for t in bundled["temperatures_c"] or []]
@@ -1501,6 +1503,9 @@ def main() -> int:
     ap.add_argument("--vcm", default=None, metavar="V|vdd-V",
                     help="offset-tran and regeneration only (issue #556): input common mode instead of the DUT "
                          "binding's, in volts or as `vdd-<volts>`; stamped into the bundle and the record")
+    ap.add_argument("--pack-vos", action="store_true",
+                    help="extracted DUT only (issue #556): run the main phase as one fleet job per supply "
+                         "(see mk_klt_request.py --pack-vos)")
     ap.add_argument("--stair-scale", type=float, default=None,
                     help="comparator-offset-tran only (issue #556): widen the input staircase by this factor")
     a = ap.parse_args()

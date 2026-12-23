@@ -1414,7 +1414,8 @@ def main() -> int:
             probe_path = Path(a.from_probe)
             results = load_probe_results(probe_path, a.bench, probe_section["vspan_v"], wanted)
             vos_by_corner = {cid: float(results["vos_by_corner"][cid]) for cid in sorted(wanted)}
-            probe_section.update(vos_by_corner=vos_by_corner, probe_results_sha256=sha256_file(probe_path))
+            probe_section.update(vos_by_corner=vos_by_corner, probe_results_sha256=sha256_file(probe_path),
+                                 **({"pack_vos": True} if a.pack_vos else {}))
             if isinstance(results.get("probe_reports"), dict):
                 probe_section["probe_reports"] = results["probe_reports"]
 

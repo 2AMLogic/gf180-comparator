@@ -3663,6 +3663,8 @@ class AvgPowerExtractedProbe(unittest.TestCase):
                 rc, rec, out = _ingest(td, work, bench=AVG_POWER)
                 self.assertEqual((rc, rec["complete"], rec["points"]), (int(tamper), not tamper, 45), out)
                 self.assertEqual(any("ran with dut_vos 0.0" in p for p in rec["problems"]), tamper)
+                md = next((td / "evidence" / AVG_POWER / "records").glob("*.md")).read_text()
+                self.assertIn("--pack-vos", md.split("**Reproduce**")[1].split("\n")[0])
 
     def test_pack_vos_is_a_phase2_flag(self):
         with tempfile.TemporaryDirectory() as td:
