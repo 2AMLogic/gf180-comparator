@@ -1701,7 +1701,11 @@ def main() -> int:
     if decisions is not None and decisions["status"] != "pass":
         claim += (" -- FUNCTIONAL DECISION CHECKS " + {"fail": "FAILED", "incomplete": "INCOMPLETE"}[decisions["status"]]
                   + " (`decision_correctness`, see Decision correctness): NOT functionally verified")
-    if spec is not None:
+    if spec is not None and "vcm" in op:
+        claim_line = (f"- **Claim**: {claim}. UNSCORED: this input common mode is not the ratified {label} row's "
+                      f"{op['binding_dut_vcm_v']:g} V operating point, and no bound is ratified here. The row's {tgt:g} "
+                      f"{unit} target and {stretch:g} {unit} stretch are used below for comparison only.")
+    elif spec is not None:
         claim_line = (f"- **Claim**: {claim} against the ratified {label} row "
                       f"(README.md#target-specification-ratified-via-dr-0002; target <= {tgt:g} {unit}, "
                       f"stretch <= {stretch:g} {unit}). Scored, not relaxed.")
@@ -1794,7 +1798,7 @@ def main() -> int:
                      + (f" {decisions['per_corner'][cid]['status'].upper()} |" if dcol else ""))
     lines += [""]
     if scored:
-        lines.append(f"- **Score vs ratified bounds** (`{key}`): within target {n_t}/{len(vals)}, within stretch {n_s}/{len(vals)}; min {vals[best_cid]:.6g} @ `{best_cid}`, max {vals[worst_cid]:.6g} @ `{worst_cid}` ({unit})."
+        lines.append(f"- **{'Comparison with the ratified-row bounds' if 'vcm' in op else 'Score vs ratified bounds'}** (`{key}`): within target {n_t}/{len(vals)}, within stretch {n_s}/{len(vals)}; min {vals[best_cid]:.6g} @ `{best_cid}`, max {vals[worst_cid]:.6g} @ `{worst_cid}` ({unit})."
                      + (f" {expected - len(vals)} of {expected} requested points have no scorable result and count as not passing."
                         if len(vals) < expected else ""))
     if b.get("probe"):

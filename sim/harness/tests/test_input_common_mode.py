@@ -125,6 +125,8 @@ class OverrideIngest(unittest.TestCase):
             md = next((Path(td) / "evidence" / TRAN / "records").glob("*.md")).read_text()
             self.assertIn("NOT the binding's 1.65 V", md)
             self.assertIn("--vcm 0.8 --stair-scale 5.0", md)
+            self.assertIn("UNSCORED: this input common mode is not the ratified", md)
+            self.assertNotIn("Score vs ratified bounds", md)
 
     def test_a_draw_beyond_the_staircase_leaves_no_sigma(self):
         """The surviving draws would give a passing 3-sigma; the point must not."""
