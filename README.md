@@ -55,13 +55,15 @@ publishes what this block takes and exposes (consumer requirement rows:
 ## Verification harness
 
 Every row of the table below has a testbench, a committed PVT corner matrix,
-and a documented way to reproduce it — see [`sim/`](sim/). `sim/` holds nine bench directories: four corner-grid benches
+and a documented way to reproduce it — see [`sim/`](sim/). `sim/` holds ten bench directories: four corner-grid benches
 (`comparator-offset-mc`, `comparator-preamp-noise`, `comparator-regeneration`,
 `comparator-kickback`) that `characterize.sh` runs, the fleet-only
 `comparator-offset-tran` (whole-comparator offset evidence), the
 supplemental, unscored `comparator-offset-cm-window` (no record yet) and its
 monotonic-index variant `comparator-offset-cm-index` (unscored; complete
 45-point record, verdict Unknown),
+`comparator-kickback-10k` (supplemental, unscored; settled input error with
+10 kΩ sources and an 8 MHz strobe),
 `comparator-offset-tran-extracted-feasibility` (bounded, unscored,
 fleet-only; its two-point feasibility probe and two later experimental
 45-point, N = 200 campaigns mint no record), and `comparator-avg-power`

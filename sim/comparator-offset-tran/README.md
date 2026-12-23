@@ -139,6 +139,34 @@ Before the fleet run, the bench was smoke-checked with single local units
 not evidence: every `.meas` ingredient came back finite, the output stepped
 cleanly 0 -> 1, and the threaded and single-thread runs gave identical values.
 
+## Away from 1.65 V (issue #556)
+
+The ratified offset row and every record above are at a 1.65 V input common mode.
+`--vcm` runs the same bench at another one, in volts or as `vdd-<volts>` to follow
+the supply:
+
+```bash
+KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py comparator-offset-tran \
+    --vcm 0.8 --stair-scale 5
+KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py comparator-offset-tran \
+    --vcm vdd-0.4 --stair-scale 5
+```
+
+- **Why the staircase must widen.** The preamplifier's gain divides the latch's own
+  offset. Near either rail the gain collapses, the spread grows, and draws trip
+  outside ±5.04 mV. `--stair-scale 5` covers ±25.2 mV in 0.8 mV steps. The step's
+  quantisation is still removed in quadrature, from a sigma it now affects more, so
+  compare a scaled run at 1.65 V with the record above before relying on it.
+- **A clipped or incomplete population gives no sigma.** If any of a point's N draws
+  is missing, or trips outside the staircase, that point is dropped with a named
+  `INCOMPLETE_POPULATION` problem and the record is not complete. The surviving draws
+  are never scored on their own.
+- **What a result away from 1.65 V means.** No bound is ratified there. The record
+  prints the 15 mV comparison and states the common mode it used.
+
+Results at each tested common mode, and the common modes not yet run, are in
+[`sim/package-pin-inputs.md`](../package-pin-inputs.md).
+
 ## Cold-start invocation
 
 Fleet only. A transient Monte Carlo is a grid (here 45 PVT points x 200
