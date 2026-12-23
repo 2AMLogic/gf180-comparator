@@ -1,0 +1,117 @@
+{
+  "name": "comparator-kickback-10k",
+  "description": "Settled input error just before each decision, and the largest disturbance during a settled cycle, with 10 kohm sources and a repeating 8 MHz strobe, at 100 fF and 5 pF per input (issue #556).",
+  "claim": "SUPPLEMENTAL AND UNSCORED. The ratified Kickback row is a 1 kohm source and a single decision edge (sim/comparator-kickback/); it is unchanged and this bench does not score it. This bench characterises inputs that are package pins, for a prospective microcontroller integrator. The checks are convergence, decision and sanity guards, not spec bounds.",
+  "netlist": "tb_kickback_10k.spice",
+  "nominal_supply_v": 3.3,
+  "supply_tolerance": 0.1,
+  "temperatures_c": [
+    -40,
+    27,
+    125
+  ],
+  "corners": [
+    "mos"
+  ],
+  "analyses": [
+    "tran 50p 1440n 0 50p",
+    "meas tran eap_10 find v(eap) at=1312.4n",
+    "meas tran eap_11 find v(eap) at=1437.4n",
+    "meas tran eap_mx max v(eap) from=1312.4n to=1437.4n",
+    "meas tran eap_mn min v(eap) from=1312.4n to=1437.4n",
+    "meas tran ean_10 find v(ean) at=1312.4n",
+    "meas tran ean_11 find v(ean) at=1437.4n",
+    "meas tran ean_mx max v(ean) from=1312.4n to=1437.4n",
+    "meas tran ean_mn min v(ean) from=1312.4n to=1437.4n",
+    "meas tran ead_10 find v(ead) at=1312.4n",
+    "meas tran ead_11 find v(ead) at=1437.4n",
+    "meas tran ead_mx max v(ead) from=1312.4n to=1437.4n",
+    "meas tran ead_mn min v(ead) from=1312.4n to=1437.4n",
+    "meas tran ebp_10 find v(ebp) at=1312.4n",
+    "meas tran ebp_11 find v(ebp) at=1437.4n",
+    "meas tran ebp_mx max v(ebp) from=1312.4n to=1437.4n",
+    "meas tran ebp_mn min v(ebp) from=1312.4n to=1437.4n",
+    "meas tran ebn_10 find v(ebn) at=1312.4n",
+    "meas tran ebn_11 find v(ebn) at=1437.4n",
+    "meas tran ebn_mx max v(ebn) from=1312.4n to=1437.4n",
+    "meas tran ebn_mn min v(ebn) from=1312.4n to=1437.4n",
+    "meas tran ebd_10 find v(ebd) at=1312.4n",
+    "meas tran ebd_11 find v(ebd) at=1437.4n",
+    "meas tran ebd_mx max v(ebd) from=1312.4n to=1437.4n",
+    "meas tran ebd_mn min v(ebd) from=1312.4n to=1437.4n",
+    "meas tran dna_end find v(dan) at=1370n",
+    "meas tran dnb_end find v(dbn) at=1370n"
+  ],
+  "measure": {
+    "err_p_100f_nv": "eap_11*1e9",
+    "err_n_100f_nv": "ean_11*1e9",
+    "err_d_100f_nv": "ead_11*1e9",
+    "pk_p_100f_mv": "max(abs(eap_mx),abs(eap_mn))*1e3",
+    "pk_n_100f_mv": "max(abs(ean_mx),abs(ean_mn))*1e3",
+    "pk_d_100f_mv": "max(abs(ead_mx),abs(ead_mn))*1e3",
+    "conv_100f_nv": "max(max(abs(eap_11-eap_10),abs(ean_11-ean_10)),abs(ead_11-ead_10))*1e9",
+    "dout_100f_end": "dna_end",
+    "err_p_5p_nv": "ebp_11*1e9",
+    "err_n_5p_nv": "ebn_11*1e9",
+    "err_d_5p_nv": "ebd_11*1e9",
+    "pk_p_5p_mv": "max(abs(ebp_mx),abs(ebp_mn))*1e3",
+    "pk_n_5p_mv": "max(abs(ebn_mx),abs(ebn_mn))*1e3",
+    "pk_d_5p_mv": "max(abs(ebd_mx),abs(ebd_mn))*1e3",
+    "conv_5p_nv": "max(max(abs(ebp_11-ebp_10),abs(ebn_11-ebn_10)),abs(ebd_11-ebd_10))*1e9",
+    "dout_5p_end": "dnb_end"
+  },
+  "checks": {
+    "conv_100f_nv": {
+      "max": 20.0,
+      "description": "CONVERGENCE GUARD. Largest change in the pre-decision error (either input, or the differential) between the last two cycles. Two successive cycles must agree within 20 nV before the last one is reported as settled. sim/tools/klt_record.py drops a corner that fails this."
+    },
+    "dout_100f_end": {
+      "min": 0.9,
+      "description": "The instance must still decide correctly (HIGH for +1 mV above the trip point) in the settled cycle whose disturbance is reported."
+    },
+    "pk_d_100f_mv": {
+      "min": 1e-06,
+      "max": 500.0,
+      "description": "Sanity envelope only: zero would mean a disconnected probe. No bound is ratified for a 10 kohm source."
+    },
+    "conv_5p_nv": {
+      "max": 20.0,
+      "description": "CONVERGENCE GUARD. Largest change in the pre-decision error (either input, or the differential) between the last two cycles. Two successive cycles must agree within 20 nV before the last one is reported as settled. sim/tools/klt_record.py drops a corner that fails this."
+    },
+    "dout_5p_end": {
+      "min": 0.9,
+      "description": "The instance must still decide correctly (HIGH for +1 mV above the trip point) in the settled cycle whose disturbance is reported."
+    },
+    "pk_d_5p_mv": {
+      "min": 1e-06,
+      "max": 500.0,
+      "description": "Sanity envelope only: zero would mean a disconnected probe. No bound is ratified for a 10 kohm source."
+    }
+  },
+  "evidence": {
+    "record_kind": "corner-matrix",
+    "notes": [
+      "PIN CAPACITANCE. 100 fF matches sim/comparator-kickback/ so the two benches can be compared. 5 pF is the realistic pin: the gf180-io-ring target of at most 3 pF added by the pad in input mode (2AMLogic/gf180-io-ring README.md at 8abeb9a) plus a 2 pF allowance for package and board. The 2 pF is an assumption: no package figure was found.",
+      "WHY THE LARGER CAPACITANCE HAS THE LARGER SETTLED ERROR. 10 kohm x 5 pF = 50 ns against a 62.5 ns half-period, so the charge moved at each clock edge has not fully decayed at the next decision. At 100 fF the time constant is 1 ns and the error decays to the solver noise floor (a few nV). The larger capacitance has the smaller peak, because it absorbs the same charge.",
+      "STATIC INPUT. The input is held 1 mV above the trip point, so every cycle makes the same decision. An input that moves between decisions adds its own RC settling error, which depends on the source and is not a property of this comparator.",
+      "MISMATCH IS OFF (PDK default sw_stat_mismatch = 0), as in the 1 kohm bench."
+    ]
+  },
+  "options": [
+    "reltol=1e-4",
+    "vntol=1e-9",
+    "abstol=1e-15",
+    "chgtol=1e-16"
+  ],
+  "offset_probe": {
+    "netlist": "tb_vosprobe.spice",
+    "analyses": [
+      "tran 100n 80u 0 100n",
+      "meas tran t_flip when v(dn)=0.5 rise=1 td=8u",
+      "meas tran vos_v find v(rmp) at=t_flip"
+    ],
+    "measure": {
+      "dut_vos": "vos_v"
+    }
+  }
+}

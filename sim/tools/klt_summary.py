@@ -279,6 +279,7 @@ DECISION_CHECKS = {
                                 "dout_od50_end", "dout_od1_end", "dout_od01_end"),
     # tb.json: every instance must still decide correctly while kicked.
     "comparator-kickback": ("dout_1k_end", "dout_float_small_end", "dout_float_big_end"),
+    "comparator-kickback-10k": ("dout_100f_end", "dout_5p_end"),
 }
 DECISION_SCHEMA = "decision-correctness/1"
 
@@ -366,7 +367,8 @@ def decision_lines(dc: dict, bench: str) -> list[str]:
     """Markdown for `decision_correctness`, rendered ONLY from that structure
     (so the record's JSON and Markdown cannot disagree)."""
     title = {"comparator-regeneration": "Decision correctness (first strobe negative, second strobe positive)",
-             "comparator-kickback": "Decision correctness while kicked"}.get(bench, "Decision correctness")
+             "comparator-kickback": "Decision correctness while kicked",
+             "comparator-kickback-10k": "Decision correctness in the settled cycle"}.get(bench, "Decision correctness")
     rule = "; ".join(f"`{n}` {_bound_text(c)}" for n, c in dc["checks"].items())
     out = [f"- **{title}** (`decision_correctness.status` = `{dc['status']}`; bounds from the generation-time manifest: "
            f"{rule}): {dc['corners_pass']}/{dc['corners_expected']} expected corners pass, "

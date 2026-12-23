@@ -34,6 +34,7 @@ are the raw ingredients.
 
     python3 sim/tools/mk_klt_request.py BENCH OUTDIR [--corners ...]
         [--temps ...] [--supply-tolerance F] [--mc-n N] [--dut ID|BINDING.json]
+        [--vcm V|vdd-V] [--stair-scale K]
 
 `--dut` selects a `sim/dut.json` entry by id (default: the `active`, ratified
 binding) or loads a binding json by path -- e.g. `--dut
@@ -184,6 +185,15 @@ AVG_POWER_OVERRIDE_PARAMS = ("v_od", "c_load", "t_per")
 AVG_POWER_READ_MARGIN_S = 250e-12
 AVG_POWER_IQ_WIDTH_S = 3e-9
 
+#: Settled kickback into 10 kohm at a repeating 8 MHz strobe (issue #556).
+KICK_10K_BENCH = "comparator-kickback-10k"
+#: Benches whose input common mode `--vcm` may move away from the DUT
+#: binding's `dut_vcm` (issue #556). sim/dut.json is never edited: the value
+#: goes into the generated body, the bundle and the record.
+VCM_BENCHES = ("comparator-offset-tran", "comparator-regeneration")
+#: The bench whose staircase `--stair-scale` widens (issue #556).
+STAIR_BENCH = "comparator-offset-tran"
+
 #: Monotonic-index variant of the consumer-window bench (issue #218). A SEPARATE
 #: bench: the nested-sweep bench above keeps its refused/expr contract, and
 #: historical sources are not rewritten. ONE source `vidx` is swept 0..5 in
@@ -316,7 +326,7 @@ def noise_legs(tb) -> dict[str, dict]:
 #: and the body is `.include`d ahead of klt's own `.control ... tran`, so the
 #: `set` lands before CKTsetup reads `num_threads`. It is not a circuit element
 #: and does not change what is simulated, only how many threads simulate it.
-SINGLE_THREAD_BENCHES = ("comparator-offset-tran",)
+SINGLE_THREAD_BENCHES = ("comparator-offset-tran", KICK_10K_BENCH)
 SINGLE_THREAD_CONTROL = [".control", "set num_threads=1", ".endc"]
 
 #: Solver-tolerance profiles for the bounded convergence probe (issue #240),
@@ -572,6 +582,59 @@ def is_finite_number(value: object) -> bool:
         return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
     except OverflowError:  # An arbitrarily large JSON integer can overflow a float.
         return False
+
+
+# --- input common mode and staircase width (issue #556) --------------------- #
+
+def vcm_at(spec: str, vdd: float) -> float:
+    """`--vcm` at one supply: `0.8` is absolute, `vdd-0.4` follows the rail."""
+    m = re.fullmatch(r"(vdd-)?([0-9]+(?:\.[0-9]+)?)", str(spec))
+    if not m:
+        raise SystemExit(f"--vcm {spec!r}: expected volts (`0.8`) or a distance below the supply (`vdd-0.4`)")
+    v = round(vdd - float(m.group(2)), 9) if m.group(1) else float(m.group(2))
+    if not 0.0 <= v <= vdd:
+        raise SystemExit(f"--vcm {spec!r} is {v:g} V at the {vdd:g} V supply, outside 0..VDD")
+    return v
+
+
+def resolve_operating_point(bench: str, binding_vcm: float, vcm: str | None, stair_scale: float | None,
+                            vdds: list[float]) -> dict:
+    """The applied, non-nominal `--vcm` / `--stair-scale` values -> the bundle's
+    `operating_point` ({} when both are absent or numerically nominal)."""
+    op: dict = {}
+    if vcm is not None:
+        if bench not in VCM_BENCHES:
+            raise SystemExit(f"--vcm is defined for {', '.join(VCM_BENCHES)} only (issue #556)")
+        by_supply = {f"{v:.2f}": vcm_at(vcm, v) for v in vdds}
+        if any(abs(x - binding_vcm) > 1e-12 for x in by_supply.values()):
+            op.update(vcm=str(vcm), dut_vcm_v=by_supply, binding_dut_vcm_v=binding_vcm)
+    if stair_scale is not None:
+        if bench != STAIR_BENCH:
+            raise SystemExit(f"--stair-scale is defined for {STAIR_BENCH} only (issue #556)")
+        if not is_finite_number(stair_scale) or stair_scale < 1:
+            raise SystemExit(f"--stair-scale {stair_scale!r}: expected a finite number >= 1")
+        if float(stair_scale) != 1.0:
+            op["stair_scale"] = float(stair_scale)
+    return op
+
+
+def stair_params(params: dict, op: dict) -> dict:
+    """tb.json `params` with the staircase levels at `op`'s scale. The fragment
+    scales its input drive by `stair_scale`; the first level and the step are
+    what klt_record.py turns a flip time into a trip voltage with."""
+    k = op.get("stair_scale")
+    if k is None:
+        return dict(params)
+    return {**params, "stair_scale": k, "stair_v0_mv": params["stair_v0_mv"] * k,
+            "stair_step_mv": params["stair_step_mv"] * k}
+
+
+def body_vcm(body_text: str) -> float:
+    """The one `.param dut_vcm=` value a generated body simulates."""
+    got = re.findall(r"^\.param dut_vcm=(\S+)$", body_text, re.MULTILINE)
+    if len(got) != 1:
+        raise SystemExit(f"SOURCE_BUNDLE_INCONSISTENT: body declares dut_vcm {len(got)} times")
+    return float(got[0])
 
 
 # --- avg-power sensitivity overrides (issue #452) --------------------------- #
@@ -981,7 +1044,7 @@ def _tran_main_leg(tb, *, drop_let_pairs: bool = False, mc_n: int | None = None)
 
 def legs_for(bench: str, tb, mc_n: int) -> dict[str, dict]:
     """leg name -> {analysis, measurements, monte_carlo?}."""
-    if bench in ("comparator-kickback", "comparator-regeneration"):
+    if bench in ("comparator-kickback", "comparator-regeneration", KICK_10K_BENCH):
         return {"main": _tran_main_leg(tb)}
     if bench == AVG_POWER_BENCH:
         # DR-0006 pre-ratification bring-up bench (issue #372): a plain tran
@@ -1196,6 +1259,11 @@ def main() -> int:
                          "PVT-point subset as ratified corner ids (<process>_<temp>c_<supply>v), "
                          "e.g. tt_27c_3.30v ff_125c_3.63v ss_125c_2.97v; one request per supply "
                          "point, exactly the declared points -- never their cartesian product")
+    ap.add_argument("--vcm", default=None, metavar="V|vdd-V",
+                    help=f"{', '.join(VCM_BENCHES)} only (issue #556): input common mode in volts, or "
+                         "`vdd-<volts>` to follow the supply, instead of the DUT binding's dut_vcm")
+    ap.add_argument("--stair-scale", type=float, default=None,
+                    help=f"{STAIR_BENCH} only (issue #556): widen the +-5.04 mV input staircase by this factor (>= 1)")
     a = ap.parse_args()
 
     if a.tolerance_profile and a.bench != CM_INDEX_BENCH:
@@ -1256,6 +1324,8 @@ def main() -> int:
         eff_params, sched_cards, _uw_scale, overrides = avg_power_schedule(tb, overrides_cli)
     else:
         eff_params, overrides = dict(tb.params), {}
+    op = resolve_operating_point(a.bench, dut.params.get("dut_vcm"), a.vcm, a.stair_scale, vdds)
+    eff_params = stair_params(eff_params, op)
     legs_tb = tb
     if overrides and "t_per" in overrides:
         legs_tb = dataclasses.replace(tb, analyses=tuple(sched_cards))
@@ -1275,6 +1345,8 @@ def main() -> int:
     include_netlist = staged["probe_netlist" if is_probe else "testbench_netlist"]
 
     def body_for(vdd: float, dut_vos: float | None) -> list[str]:
+        at_vdd = dut if "vcm" not in op else dataclasses.replace(
+            dut, params={**dut.params, "dut_vcm": op["dut_vcm_v"][f"{vdd:.2f}"]})
         return [
             f"* {tb.name} -- GENERATED by sim/tools/mk_klt_request.py, do not edit",
             f"* dut={dut.dut_id} ({dut.provenance}) sha256={dut.netlist_sha256[:16]}",
@@ -1283,7 +1355,7 @@ def main() -> int:
             # Each rail needs a body because ngspice alter cannot sweep the clock's pulse amplitude.
             f".param vdd_val={vdd!r}",
             ".param temp_c=27.0",
-            *dut.param_lines(),
+            *at_vdd.param_lines(),
             *([f".param dut_vos={dut_vos!r}"] if dut_vos is not None else []),
             # High-Z differential probe for runners that cannot evaluate v(a)-v(b) in .meas.
             *(["Eddprobe dd 0 aop aon 1"] if a.bench == "comparator-offset-mc" else []),
@@ -1335,6 +1407,8 @@ def main() -> int:
         # period-coupled quantities (mk.apply_avg_power_overrides).
         **({"overrides": overrides} if overrides else {}),
         **({"corner_points": list(a.corner_points)} if a.corner_points else {}),
+        # Issue #556: the applied common mode per supply and staircase scale.
+        **({"operating_point": op} if op else {}),
     }, requests, phase=phase, probe_section=probe_section, pinned_sources=pinned)
     print(f"wrote {out}/{BUNDLE_NAME} (commit {commit[:7]}"
           + (f", DIRTY: {', '.join(dirty_paths)}" if dirty_paths else ", clean")
