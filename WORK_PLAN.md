@@ -3,7 +3,7 @@
 This roadmap is generated from the repository's current GitHub label state.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-22T16:04:20Z (snapshot; compare against live labels)_
+_Generated: 2026-12-23T06:34:52Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -42,6 +42,7 @@ _None._
 Issues currently being built (`loom:building`).
 
 - **#552**: Re-read consumer requirements from gf180-sar-adc before the DR-0006 ratification
+- **#556**: Characterize offset across input voltage, and kickback into 10 kΩ, for gf180-tiny10-mcu
 
 ## PRs Awaiting Review
 
@@ -64,6 +65,7 @@ Issues carrying `loom:curated`.
 - **#125**: Define and measure the missing average-power operating condition for T1 *(curated)* *(held)*
 - **#323**: Propose a design change that closes the 7 post-layout decision-time misses (T1 item 7) *(curated)* *(held)*
 - **#552**: Re-read consumer requirements from gf180-sar-adc before the DR-0006 ratification *(curated)*
+- **#556**: Characterize offset across input voltage, and kickback into 10 kΩ, for gf180-tiny10-mcu *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -81,11 +83,11 @@ _None._
 | Very important | 0 |
 | Important | 3 |
 | Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
-| In Progress (`loom:building`) | 1 |
+| In Progress (`loom:building`) | 2 |
 | Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 2 |
-| Curated | 4 |
+| Curated | 5 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
