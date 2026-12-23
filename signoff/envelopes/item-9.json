@@ -3,21 +3,21 @@
   "kind": "generic",
   "status": "pass",
   "t1_item": 9,
-  "summary": "T1 item 9 (Testbenches shipped): 80/80 attestation checks passed (klt signoff --attest)",
+  "summary": "T1 item 9 (Testbenches shipped): 85/85 attestation checks passed (klt signoff --attest)",
   "source": "signoff/inventory/item-9.json",
   "attestation": {
     "producer": "klt signoff --attest",
     "inventory_schema_version": 1,
     "hash_algorithm": "sha256-raw-bytes",
-    "check_count": 80,
-    "passed_count": 80,
+    "check_count": 85,
+    "passed_count": 85,
     "checks": [
       {
         "check": "present",
         "role": "testbench",
         "path": "sim/README.md",
         "passed": true,
-        "content_hash": "sha256:29c07eead21622257f7311028b4ca8a78b235315335cd879dc90c109d5841571"
+        "content_hash": "sha256:8be0da90c68e554dba222beece4a6d978fe0aebabb89b80e19f7fe0567b7f139"
       },
       {
         "check": "present",
@@ -53,6 +53,34 @@
         "path": "sim/comparator-avg-power/testbench/tb_vosprobe.spice",
         "passed": true,
         "content_hash": "sha256:35c7012038e6ffadf3db48e3b34982d93157f36e493d2e526a710c4fe5bc144f"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "sim/comparator-kickback-10k/README.md",
+        "passed": true,
+        "content_hash": "sha256:76a6acc2e55d921d73491a1e26bafd49dec5774ce9769101b976d1af85653e5f"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "sim/comparator-kickback-10k/testbench/tb.json",
+        "passed": true,
+        "content_hash": "sha256:0e049b8bedcd409363bdec3cdd9f4c4f4f6d270d108dff13574e5c4d0bb35e1b"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "sim/comparator-kickback-10k/testbench/tb_kickback_10k.spice",
+        "passed": true,
+        "content_hash": "sha256:215c2090ccb7465a9ce87649aa19fbcc9fb85911aecdbd481e4b99c910c9667d"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
+        "path": "sim/comparator-kickback-10k/testbench/tb_vosprobe.spice",
+        "passed": true,
+        "content_hash": "sha256:e09b75e642805682c32b3135494d2ffbee316c95822d8d0632d7bb18886be7ba"
       },
       {
         "check": "present",
@@ -185,21 +213,21 @@
         "role": "testbench",
         "path": "sim/comparator-offset-tran/README.md",
         "passed": true,
-        "content_hash": "sha256:ebcbf37bfa891147cd7fdba2d915b159b7b47ab157a3e2e40745a264d12b242b"
+        "content_hash": "sha256:28a4d10849717728a4703c51fd490f0b38f674f3a29af050a1a85f6c1c445652"
       },
       {
         "check": "present",
         "role": "testbench",
         "path": "sim/comparator-offset-tran/testbench/tb.json",
         "passed": true,
-        "content_hash": "sha256:6eb62f241f3476dafc32b2965ddb0ccc2cce650de69d610754de0bc6038b5aaf"
+        "content_hash": "sha256:23c8438924697d63ab0d29e79d3ce118dc8968cc5ca42268fbe5dc789b3257d9"
       },
       {
         "check": "present",
         "role": "testbench",
         "path": "sim/comparator-offset-tran/testbench/tb_offset_tran.spice",
         "passed": true,
-        "content_hash": "sha256:1adfed227742098be0c5db0244f2ca248bb9420e8d8b3d5f13b4c2edc7d518fa"
+        "content_hash": "sha256:6d23afaf84b3e8da55fad7cce2518a12bd8ffd63712b0f8c256cd61e2f351f23"
       },
       {
         "check": "present",
@@ -227,7 +255,7 @@
         "role": "testbench",
         "path": "sim/comparator-regeneration/README.md",
         "passed": true,
-        "content_hash": "sha256:acb1f7f72e0fdb982d57d9111e5e5880bfd2112339a417fd0dcdf88252a1520c"
+        "content_hash": "sha256:09f8b0bab5aaf81b0aaeea30cce37ddde755fe045fb3aa821055d1674c220a0d"
       },
       {
         "check": "present",
@@ -421,9 +449,16 @@
       {
         "check": "present",
         "role": "testbench",
+        "path": "sim/harness/tests/test_input_common_mode.py",
+        "passed": true,
+        "content_hash": "sha256:16a3b37f4189168171300d83cfe38915b71c5ace0ab702daa818c00aa1c3eeb2"
+      },
+      {
+        "check": "present",
+        "role": "testbench",
         "path": "sim/harness/tests/test_klt_record.py",
         "passed": true,
-        "content_hash": "sha256:1350fefa97af241dae6e44f7acc76229735e46e1c33bbc351ee7b79a320e5bac"
+        "content_hash": "sha256:2ac14fdffc05037d6813a8cf1209c7ff1aacbb3ddabd0a837547865b282f3239"
       },
       {
         "check": "present",
@@ -593,7 +628,7 @@
         "path": "signoff/inventory/item-9.json",
         "scope": "repo"
       },
-      "content_hash": "sha256:47ae1a0ddbc7ab34b1d93805ada64133530a4d86e69d5962b11ad2e2ed9b3aba"
+      "content_hash": "sha256:5211930ffa0e7c0cec05d78cd4c5a7c4aebb9eee3e6f8216bc692a8481af1487"
     }
   }
 }
