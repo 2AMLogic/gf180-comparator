@@ -147,6 +147,12 @@ class OverrideIngest(unittest.TestCase):
             md = next((Path(td) / "evidence" / TRAN / "records").glob("*.md")).read_text()
             self.assertIn("1 of 2 requested points have no scorable result and count as not passing", md)
 
+    def test_pack_vos_is_refused_for_a_request_set_without_it(self):
+        with tempfile.TemporaryDirectory() as td:
+            rc, rec, _ = self._run(td, [-1.0, 1.0], "--pack-vos")
+            self.assertIn("BAD_ARGUMENT: --pack-vos", str(rc))
+            self.assertIsNone(rec)
+
     def test_flags_that_contradict_the_bundle_are_refused(self):
         with tempfile.TemporaryDirectory() as td:
             rc, rec, _ = self._run(td, [-1.0, 1.0], "--vcm", "0.9")

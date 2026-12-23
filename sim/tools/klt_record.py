@@ -1606,6 +1606,9 @@ def main() -> int:
                      else {"sensitivity_only": True, "overrides": {}})
         if bundle_params.get("corner_points"):
             condition["corner_points"] = list(bundle_params["corner_points"])
+    if a.pack_vos and not (b.get("probe") or {}).get("pack_vos"):
+        refuse("BAD_ARGUMENT", "--pack-vos packs an extracted DUT's probed dut_vos values, and this request set has "
+                               "none packed (a schematic DUT has no probe phase)")
     op = verify_operating_point(work, b, a)
     tb.params = mk.stair_params(tb.params, op)
     vdds = _bundled_vdds(b, tb)
