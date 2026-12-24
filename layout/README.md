@@ -72,12 +72,17 @@ have 0.84 µm of clear Metal2 centered on their approach lines. Use the
 LEF rectangles when placing vias on Metal3 and keep the via enclosure inside
 the stripe. [Socket descriptor](comparator.socket.json)
 
-Regenerate from the repository root with `klt` 0.10.9 on `PATH`, the
-matching Python environment (KLayout 0.30.14), and the `gf180mcuC` PDK
-with its `gf180mcu_fd_sc_mcu7t5v0` tech LEF.
+Regenerate from the repository root with the pinned `klt` 0.10.9 and its
+matching Python environment (KLayout 0.30.14). Do not assume the pinned
+release is on `PATH`: a worker host may provision a development build, and
+the generator calls a bare `klt`. `uvx` puts the pinned release and the
+`klayout` module in one throwaway environment, which is the way to check
+against a pinned release on such a host. The `gf180mcuC` PDK with its
+`gf180mcu_fd_sc_mcu7t5v0` tech LEF must still be resolvable (`klt pdk find
+--pdk gf180mcuC`).
 
 ```bash
-python3 layout/gen_abstract.py
+uvx --from "klayout-tools==0.10.9" --with klayout==0.30.14 python layout/gen_abstract.py
 python3 manifests/verify-integrator.py
 ```
 
@@ -85,8 +90,12 @@ The generator runs `klt socket-check` and `klt stats` on the committed GDS.
 It splits the rectilinear pin metal into rectangles in a temporary copy
 before calling `klt lef-abstract`. This keeps each port inside the drawn
 conductor where a narrow trunk widens at a via. The resulting LEF and its
-source GDS are identified by hash in the outline evidence. Refresh these
-artifacts and the manifest outline after a layout redraw.
+source GDS are identified by hash in the outline evidence, which also
+records the `klt` and KLayout versions that produced the LEF, copied from
+`klt lef-abstract`'s own `provenance`. `manifests/verify-integrator.py`
+requires that stamp and reports the recorded versions when the LEF digest
+drifts. Refresh these artifacts and the manifest outline after a layout
+redraw.
 [Outline evidence](comparator.abstract.json) · [Upstream pin geometry issue](https://github.com/2AMLogic/klayout-tools/issues/10897)
 
 ## Methodology: `klt gen` + `klt gen-compose` + a channel router, not hand layout
@@ -1149,6 +1158,9 @@ this file asserts on its own.
   `content_hash` and both netlists' `sha256` directly (each tool's own
   provenance fields, not hand-added) -- those hashes, not a `klt` version
   string, are what actually pin signoff reproducibility.
+- `klt` `0.10.9` and `klayout` `0.30.14` for the LEF abstract, recorded by
+  `comparator.abstract.json`'s own `toolchain` block (copied from `klt
+  lef-abstract`'s `provenance`, not hand-typed).
 - PDK: `gf180mcuC` (`klt pdk find --pdk gf180mcuC` -- `open_pdks
   f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7`), the 3.3 V variant, per
   `CLAUDE.md`'s rail discipline and DR-0001's own device flavor choice

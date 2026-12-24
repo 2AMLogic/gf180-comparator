@@ -19,10 +19,11 @@ to (325.85, 75.87). The existing `area` field measures the device placement
 envelope (325.68 × 63.24 µm). Metal routing extends above and below it.
 
 `layout.lef` is the hard-macro abstract. `layout.abstract_evidence` records
-the `klt stats` bounding box and SHA-256 digests of the source GDS and the
-published LEF. Regenerate both the LEF and evidence from the repository root
-with `python3 layout/gen_abstract.py`. The layout guide gives the tool versions,
-pin approaches and supported orientation. [Layout integration guide](../layout/README.md#floorplan-and-pin-access)
+the `klt stats` bounding box, SHA-256 digests of the source GDS and the
+published LEF, and the `klt` and KLayout versions that produced it.
+Regenerate both the LEF and evidence from the repository root with
+`layout/gen_abstract.py`. The layout guide gives the pinned-toolchain
+command, pin approaches and supported orientation. [Layout integration guide](../layout/README.md#floorplan-and-pin-access)
 
 ## Where the maturity rung lives, and why it is not duplicated here
 
@@ -102,7 +103,7 @@ checked and need not be regenerated on every commit.
 | `ports[].name` (order, uniqueness) | the harness interface contract (`REQUIRED_SUBCKTS`, documented in `sim/dut/README.md`) **and** the `.subckt` pin list in `netlist.path`, parsed with the harness's parser |
 | `top_cell`, `layout.gds` | the placement envelope's `cell_name` and `gds_path` (no GDS parser: the envelope records both) |
 | `area.value_um2`, `area.value_mm2` | `(x1-x0)*(y1-y0)` of the placement envelope's `bbox_um` (finite coordinates, positive extents) |
-| `outline.bbox_um`, `width_um`, `height_um`, `area_um2` under `outline` | Routed bounding box in `layout.abstract_evidence`. The verifier also hashes the committed GDS and LEF and checks both digests. |
+| `outline.bbox_um`, `width_um`, `height_um`, `area_um2` under `outline` | Routed bounding box in `layout.abstract_evidence`. The verifier also hashes the committed GDS and LEF and checks both digests, requires the evidence's `toolchain.klt_version` and `toolchain.klayout_version`, and reports them when the LEF digest differs. |
 
 **Area rounding tolerance.** Both published area values must be finite,
 positive numbers. `value_um2` must lie within **0.5 um2** of the derived
@@ -114,8 +115,8 @@ against a derived 20596.0032 um2) are inside both. Failures name the
 field and the authoritative source. The contract is regression-tested by
 `test-verify-integrator.py` (scratch-sandbox fixtures for missing paths,
 wrong subckt, reordered/duplicated/missing ports, binding disagreement,
-non-finite/non-positive area, out-of-tolerance area, and the boundary
-pass cases).
+non-finite/non-positive area, out-of-tolerance area, missing or malformed
+toolchain stamp, and the boundary pass cases).
 
 ## Update discipline
 

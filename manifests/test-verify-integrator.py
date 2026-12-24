@@ -21,6 +21,11 @@ field and its authoritative source. Each sandbox carries copies of every
 committed file the verifier reads (``SANDBOX_FILES``), so no PDK or
 simulator is needed.
 
+Issue #562 extends it to the toolchain stamp the abstract evidence must
+carry (``toolchain.klt_version`` / ``klayout_version``, copied from ``klt
+lef-abstract``'s own ``provenance``): a missing or malformed stamp fails
+naming the field, and an LEF digest mismatch reports the recorded versions.
+
 Also asserts the real committed pair (``manifests/integrator.json`` vs
 ``signoff/signoff-report.json``) passes.
 
@@ -167,6 +172,32 @@ def set_bbox(**coords):
     def edit(envelope):
         envelope["bbox_um"].update(coords)
     return edit_json_file(ENVELOPE, edit)
+
+
+def drop_toolchain(abstract):
+    abstract.pop("toolchain", None)
+
+
+def set_toolchain(stamp):
+    def edit(abstract):
+        abstract["toolchain"] = stamp
+    return edit_json_file(ABSTRACT, edit)
+
+
+def set_toolchain_field(field, value):
+    def edit(abstract):
+        abstract.setdefault("toolchain", {})[field] = value
+    return edit_json_file(ABSTRACT, edit)
+
+
+def apply_both(first, second):
+    def fs(sandbox):
+        first(sandbox)
+        second(sandbox)
+    return fs
+
+
+STAMP = {"klt_version": "9.9.9", "klayout_version": "0.30.14"}
 
 
 def change_bytes(rel):
@@ -376,6 +407,30 @@ STRUCT_CASES = [
      ("layout.lef", "sha256", ABSTRACT)),
     ("malformed outline evidence", no_change, edit_json_file(ABSTRACT, lambda e: e.pop("bbox_um")), 1,
      ("bbox_um", ABSTRACT)),
+    ("abstract toolchain stamp missing", no_change, edit_json_file(ABSTRACT, drop_toolchain), 1,
+     ("toolchain", ABSTRACT)),
+    ("abstract toolchain stamp null", no_change, set_toolchain(None), 1,
+     ("toolchain", ABSTRACT)),
+    ("abstract toolchain stamp not an object", no_change, set_toolchain("klt 9.9.9"), 1,
+     ("toolchain", ABSTRACT)),
+    ("abstract toolchain klt_version empty", no_change, set_toolchain_field("klt_version", ""), 1,
+     ("toolchain.klt_version is ''", ABSTRACT)),
+    ("abstract toolchain klt_version null", no_change, set_toolchain_field("klt_version", None), 1,
+     ("toolchain.klt_version is null", ABSTRACT)),
+    ("abstract toolchain klayout_version missing", no_change, set_toolchain({"klt_version": "9.9.9"}), 1,
+     ("toolchain.klayout_version is null", ABSTRACT)),
+    ("abstract toolchain klayout_version not a string", no_change, set_toolchain_field("klayout_version", 0.30), 1,
+     ("toolchain.klayout_version is 0.3", ABSTRACT)),
+    ("abstract with only the required toolchain versions passes", no_change, set_toolchain(STAMP), 0, ()),
+    ("changed LEF names the recorded toolchain", no_change,
+     apply_both(set_toolchain(STAMP), change_bytes("layout/comparator.lef")), 1,
+     ("layout.lef", "sha256", ABSTRACT, "klt 9.9.9", "KLayout 0.30.14")),
+    ("changed LEF with no toolchain stamp reports it unrecorded", no_change,
+     apply_both(edit_json_file(ABSTRACT, drop_toolchain), change_bytes("layout/comparator.lef")), 1,
+     ("layout.lef", "sha256", "klt unrecorded", "KLayout unrecorded", "toolchain")),
+    ("changed GDS does not report the toolchain", no_change,
+     apply_both(set_toolchain(STAMP), change_bytes("layout/comparator.gds")), 1,
+     ("layout.gds", "sha256", ABSTRACT)),
 ]
 
 

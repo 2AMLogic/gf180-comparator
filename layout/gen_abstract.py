@@ -13,6 +13,7 @@ from route_nets import M1, M3
 
 LAYOUT = Path(__file__).resolve().parent
 SOCKET = "comparator.socket.json"
+TOOLCHAIN_FIELDS = ("klt_version", "klt_git_commit", "klayout_version", "klt_reinstall_spec")
 
 
 def klt(command, *args, gds=GDS):
@@ -59,12 +60,17 @@ def main():
         for pin in report["pins"]:
             if pin["geometry_source"] != "drawn":
                 raise SystemExit(f"{pin['name']} has no drawn LEF port at its socket position")
+        provenance = report.get("provenance") or {}
+        unreported = [field for field in TOOLCHAIN_FIELDS if not provenance.get(field)]
+        if unreported:
+            raise SystemExit(f"klt lef-abstract reported no {', '.join(unreported)} to stamp the toolchain")
         lef_bytes = lef.read_bytes()
 
     evidence = {
         "bbox_um": {edge: bbox[edge] for edge in ("left", "bottom", "right", "top")},
         "gds_sha256": hashlib.sha256(Path(GDS).read_bytes()).hexdigest(),
         "lef_sha256": hashlib.sha256(lef_bytes).hexdigest(),
+        "toolchain": {field: provenance[field] for field in TOOLCHAIN_FIELDS},
     }
     (LAYOUT / "comparator.lef").write_bytes(lef_bytes)
     (LAYOUT / "comparator.abstract.json").write_text(json.dumps(evidence, indent=2) + "\n")
