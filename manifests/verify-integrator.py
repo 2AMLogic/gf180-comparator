@@ -51,7 +51,13 @@ the ``provenance`` stamp -- are deliberately not checked):
   ``cell_name``, and ``layout.gds`` must be the GDS the envelope's
   ``gds_path`` names (no GDS parser: the envelope already records both);
 - **routed outline** -- bounds and dimensions from the committed abstract
-  evidence, whose digests must match the published GDS and LEF;
+  evidence, whose digests must match the published GDS and LEF; the
+  evidence must also carry the toolchain stamp of the ``klt`` that
+  generated the LEF (``toolchain.klt_version`` and
+  ``toolchain.klayout_version``, non-empty strings, issue #562), and an
+  LEF digest mismatch reports those recorded versions. The stamp is read
+  from committed bytes: this verifier never runs ``klt``, so it cannot say
+  which input moved;
 - **area** -- derived from the placement envelope's ``bbox_um``
   (``(x1-x0) * (y1-y0)``; every coordinate finite, both extents
   positive). ``area.value_um2`` and ``area.value_mm2`` must be finite,
@@ -155,6 +161,7 @@ AREA_MM2_TOL = 0.00005  # value_mm2 rounded to 4 decimals (or finer)
 #: boundary passes; far below either tolerance.
 AREA_FLOAT_SLACK = 1e-9
 UM2_PER_MM2 = 1e6
+TOOLCHAIN_REQUIRED = ("klt_version", "klayout_version")
 
 
 def fail(problems: list[str]) -> None:
@@ -479,6 +486,36 @@ def check_layout_and_area(integrator: dict) -> list[str]:
     return problems
 
 
+def check_toolchain(evidence: dict, source: Path) -> tuple[list[str], dict[str, str]]:
+    """Validate the abstract's toolchain stamp; return ``(problems, versions)``.
+
+    ``versions`` holds only the required fields carrying a usable string,
+    so a caller reporting them never echoes a malformed value.
+    """
+    stamp = evidence.get("toolchain")
+    if not isinstance(stamp, dict):
+        return (
+            [
+                f"{source} has no toolchain object -- regenerate the abstract with "
+                "layout/gen_abstract.py so it records the klt and KLayout versions "
+                "that produced the LEF"
+            ],
+            {},
+        )
+    problems = []
+    versions = {}
+    for field in TOOLCHAIN_REQUIRED:
+        value = stamp.get(field)
+        if isinstance(value, str) and value.strip():
+            versions[field] = value
+        else:
+            problems.append(
+                f"{source} toolchain.{field} is {describe(value)}, expected the "
+                "non-empty version string klt lef-abstract reports in its provenance"
+            )
+    return problems, versions
+
+
 def check_routed_outline(integrator: dict) -> list[str]:
     paths = {}
     for key in ("abstract_evidence", "gds", "lef"):
@@ -495,11 +532,21 @@ def check_routed_outline(integrator: dict) -> list[str]:
     if not isinstance(evidence, dict):
         return [f"{source} must be a JSON object"]
 
-    problems = []
+    problems, versions = check_toolchain(evidence, source)
+
     for key in ("gds", "lef"):
         digest = hashlib.sha256(paths[key].read_bytes()).hexdigest()
-        if digest != evidence.get(f"{key}_sha256"):
-            problems.append(f"layout.{key} sha256 differs from {source}; regenerate the abstract")
+        if digest == evidence.get(f"{key}_sha256"):
+            continue
+        detail = ""
+        if key == "lef":
+            detail = (
+                f" (LEF on record: klt {versions.get('klt_version', 'unrecorded')}, "
+                f"KLayout {versions.get('klayout_version', 'unrecorded')})"
+            )
+        problems.append(
+            f"layout.{key} sha256 differs from {source}; regenerate the abstract{detail}"
+        )
 
     bbox = evidence.get("bbox_um")
     edges = ("left", "bottom", "right", "top")
@@ -622,7 +669,7 @@ def main() -> None:
         "OK: top_cell and area agree with the placement envelope "
         f"(tolerance {AREA_UM2_TOL} um2 / {AREA_MM2_TOL} mm2)"
     )
-    print("OK: routed outline, GDS and LEF agree with the abstract evidence")
+    print("OK: routed outline, GDS and LEF agree with the abstract evidence, which carries its toolchain stamp")
 
 
 if __name__ == "__main__":
