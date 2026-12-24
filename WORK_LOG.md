@@ -11,6 +11,8 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 ### 2026-12-24
 
+- **PR #563**: feat: record the klt toolchain in the LEF abstract evidence
+- **Issue #562** (closed): layout/comparator.abstract.json pins the LEF to the GDS but not to the klt that generated it
 - **PR #561**: feat: publish the routed comparator outline and LEF abstract
 - **Issue #559** (closed): COMPARATOR needs 326.1 x 88.2 um, 40 % more than the published envelope; record the outline and a LEF abstract
 

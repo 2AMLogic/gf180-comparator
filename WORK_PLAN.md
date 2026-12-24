@@ -3,7 +3,7 @@
 This roadmap is generated from the repository's current GitHub label state.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-24T02:04:37Z (snapshot; compare against live labels)_
+_Generated: 2026-12-24T03:35:04Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -28,7 +28,7 @@ _None._
 
 Human-approved issues (`loom:issue`) ready for implementation — excluding held (`loom:blocked`/`loom:operator`/`loom:frozen`), `loom:building`, and issues with an open linked PR (native admission `OPEN_PR`; listed under Issues with Open PRs).
 
-- **#559**: COMPARATOR needs 326.1 x 88.2 um, 40 % more than the published envelope; record the outline and a LEF abstract
+_None._
 
 ## Issues with Open PRs (Not Dispatchable)
 
@@ -63,7 +63,6 @@ Issues carrying `loom:curated`.
 - **#323**: Propose a design change that closes the 7 post-layout decision-time misses (T1 item 7) *(curated)* *(held)*
 - **#552**: Re-read consumer requirements from gf180-sar-adc before the DR-0006 ratification *(curated)*
 - **#556**: Characterize offset across input voltage, and kickback into 10 kΩ, for gf180-tiny10-mcu *(curated)* *(held)*
-- **#559**: COMPARATOR needs 326.1 x 88.2 um, 40 % more than the published envelope; record the outline and a LEF abstract *(curated)*
 
 ## Proposed (Architect / Hermit)
 
@@ -80,12 +79,12 @@ _None._
 | Operator merge-risk holds | 0 |
 | Very important | 0 |
 | Important | 3 |
-| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 1 |
+| Ready (`loom:issue`, net of holds/building/open-linked-PRs) | 0 |
 | In Progress (`loom:building`) | 1 |
 | Held, no other bucket | 2 |
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
-| Curated | 6 |
+| Curated | 5 |
 | Architect / Hermit proposals | 0 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
