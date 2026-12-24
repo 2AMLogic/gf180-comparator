@@ -55,6 +55,7 @@ def run_verifier(sandbox: Path) -> subprocess.CompletedProcess[str]:
 
 
 ENVELOPE = "layout/comparator.gen-compose.json"
+ABSTRACT = "layout/comparator.abstract.json"
 
 #: Committed files the verifier reads besides the two JSONs: the harness
 #: DUT loader, the SPICE subckt-header reader it shares with layout/, the
@@ -68,6 +69,8 @@ SANDBOX_FILES = (
     "sim/dut/experiment_comparator_dr0004_cascode.spice",
     "design/comparator.spice",
     ENVELOPE,
+    ABSTRACT,
+    "layout/comparator.lef",
     "layout/comparator.gds",
     "signoff/block-manifest.json",
     "signoff/README.md",
@@ -164,6 +167,13 @@ def set_bbox(**coords):
     def edit(envelope):
         envelope["bbox_um"].update(coords)
     return edit_json_file(ENVELOPE, edit)
+
+
+def change_bytes(rel):
+    def fs(sandbox):
+        with (sandbox / rel).open("ab") as file:
+            file.write(b"\n")
+    return fs
 
 
 def activate_cascode(binding):
@@ -351,6 +361,21 @@ STRUCT_CASES = [
      ("bbox_um is degenerate", "positive")),
     ("envelope bbox grew, manifest area stale", no_change, set_bbox(x1=335.43), 1,
      ("area.value_um2", "area.value_mm2", "bbox_um")),
+    # -- routed GDS outline and abstract provenance
+    ("wrong GDS origin", set_field("outline.bbox_um.bottom", 0), None, 1,
+     ("outline.bbox_um.bottom", ABSTRACT)),
+    ("placement width published as reservation", set_field("outline.width_um", 325.68), None, 1,
+     ("outline.width_um", ABSTRACT)),
+    ("missing outline height", drop_field("outline.height_um"), None, 1,
+     ("outline.height_um", ABSTRACT)),
+    ("placement area published as reservation", set_field("outline.area_um2", AREA), None, 1,
+     ("outline.area_um2", ABSTRACT)),
+    ("stale abstract after GDS change", no_change, change_bytes("layout/comparator.gds"), 1,
+     ("layout.gds", "sha256", ABSTRACT)),
+    ("changed LEF after generation", no_change, change_bytes("layout/comparator.lef"), 1,
+     ("layout.lef", "sha256", ABSTRACT)),
+    ("malformed outline evidence", no_change, edit_json_file(ABSTRACT, lambda e: e.pop("bbox_um")), 1,
+     ("bbox_um", ABSTRACT)),
 ]
 
 

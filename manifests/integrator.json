@@ -17,6 +17,8 @@
   },
   "layout": {
     "gds": "layout/comparator.gds",
+    "lef": "layout/comparator.lef",
+    "abstract_evidence": "layout/comparator.abstract.json",
     "placement_evidence": "layout/comparator.gen-compose.json",
     "notes": "One flat COMPARATOR top cell (29 devices: 27 transistors + 2 ppolyf_u_1k load resistors), generator source layout/gen_comparator.py."
   },
@@ -37,6 +39,13 @@
     "derivation": "placed bbox from layout/comparator.gen-compose.json bbox_um: x0=-0.25, y0=-0.25, x1=325.43, y1=62.99 -> 325.68 um x 63.24 um = 20596.0 um2",
     "source": "layout/comparator.gen-compose.json (klt gen-compose placement evidence)"
   },
+  "outline": {
+    "bbox_um": {"left": -0.25, "bottom": -12.33, "right": 325.85, "top": 75.87},
+    "width_um": 326.1,
+    "height_um": 88.2,
+    "area_um2": 28762.02,
+    "floorplanning": "Reserve this routed GDS outline. The placement envelope in area covers the device placement before routing."
+  },
   "maturity": {
     "rung": null,
     "verdict_of_record": "signoff/signoff-report.json",
@@ -51,8 +60,8 @@
     "consumers": "spec/consumers.md"
   },
   "provenance": {
-    "as_of_commit": "2e0528e",
-    "generated_for": "issue #84",
-    "generated_on": "2026-10-08"
+    "as_of_commit": "b46c9569",
+    "generated_for": "issue #559",
+    "generated_on": "2026-12-24"
   }
 }
