@@ -177,11 +177,51 @@ Basis (consumer snapshot versus current requirement kept separate):
   - `Q_win = ∫[t0, t0+N·T] i_DD(t) dt` [C]
   - `E_dec = VDD · Q_win / N` [J per decision]
   - `P_avg = VDD · Q_win / (N · T)` = `E_dec / T` = `E_dec · f_clk` [W]
-  - `P_avg` is scored in µW as the **maximum over all 45 corners** against
+  - `P_avg` is scored in µW as the **maximum over all 45 corners of the
+    post-layout extracted binding** (see "Graded binding" below) against
     the unchanged **1 mW target** and **500 µW stretch**.
   Because `VDD` is constant within a corner, `v·i` integration reduces to the
   charge form above; an implementation that integrates `v(vdd)·i_DD`
   directly must agree with it (a check, not a second definition).
+
+### Graded binding
+
+Proposed 2026-12-25 (PR #554, EE-key finding F1; the operator's ruling there
+is to propose the extracted binding as the conservative one):
+
+- **Graded: the post-layout extracted netlist** of the layout being scored,
+  with each corner's overdrive referred to its own probed trip point
+  (Stimulus, "Differential input").
+- **The schematic binding is reported alongside and is not scored.** It
+  cannot stand in for a missing, invalid or out-of-date extracted result.
+- A layout change requires the extracted 45-corner figure to be measured
+  again before the row is scored.
+
+In the two records cited under "Feasibility status", extracted `P_avg` is the
+higher of the two at all 45 corners, by 14 % to 19 %; the maxima are
+207.376 µW extracted and 174.487 µW schematic, both at `ff_125c_3.63v`. That
+is an observation on the current layout, not a guarantee for a later one.
+
+### Why the clock duty is fixed at 50 % and not swept
+
+- **The duty is part of the consumer's timing, not a free choice here.**
+  Budget memo §6 at `7069e9d` gives a 62.5 ns bit cycle with a 31.25 ns
+  decide phase **at 50 % duty**
+  ([lines 773–776](https://github.com/2AMLogic/gf180-sar-adc/blob/7069e9ddaf6828aa8abb92df2fc8693d7852aafc/spec/comparator-budget-memo.md#L773-L776)).
+  A different consumer duty would supersede this record (see Consequences).
+- **The committed records suggest a weak dependence; no duty was swept.**
+  Static current during evaluate is not seen by the reset-phase
+  `i_static_ua` window. It can be bounded indirectly from the 16 MHz and
+  32 MHz records, both at 50 % duty: if energy per decision does not change
+  with rate, `2·P_avg(16 MHz) − P_avg(32 MHz)` is the rate-independent
+  power, averaged over the two phases. Over the three sampled corners it is
+  0.4–0.8 % below `V_DD × i_static_ua` on the schematic binding and
+  4.7–6.3 % (at most 6.4 µW) below it on the extracted binding. Read as a
+  difference between evaluate-phase and reset-phase current, the extracted
+  gap would make evaluate power up to about 13 µW **lower** than reset power,
+  or about 1.3 µW of `P_avg` per 10 percentage points of duty. This is an
+  inference from two rates at one duty (the 32 MHz run also halves the input
+  setup time), not a measurement of duty sensitivity.
 
 ### What stays unchanged
 
@@ -456,6 +496,7 @@ measured at 1.485 V is a question for the ratification reviewers.
 
 No number or condition in Decision, Stimulus, Warm-up / window / quantities,
 or What stays unchanged is changed by this re-read, and the record stays
-`proposed`.
+`proposed`. (The graded binding and the duty rationale in Decision were added
+separately on 2026-12-25; they are not results of the re-read.)
 The read is dated. If the ceremony is held well after 2026-12-22, it is the
 reviewers' call whether this is still the live read the Basis asks for.

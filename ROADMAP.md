@@ -49,8 +49,9 @@ from [`README.md`](README.md#target-specification-ratified-via-dr-0002)):
   7 of 45 post-layout corners (worst 2.034 ns against 1.5 ns).
 - **Kickback** misses the 5 mV target at every post-layout corner
   (8.49 to 14.58 mV).
-- **Supply / power**: static power meets target and stretch; the average-power
-  bound is unscored because the table's clock rate is still TBD.
+- **Supply / power**: the average-power bound is unscored because the table's
+  clock rate is still TBD; the recorded static current is partial evidence
+  only, not average power.
 
 Decision records: only DR-0002 is ratified. DR-0001 (topology), DR-0003 (claim
 policy for items 1, 9, 10), DR-0004 (input cascode), DR-0005 (metastability
