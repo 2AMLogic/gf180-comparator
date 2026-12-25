@@ -49,8 +49,9 @@ from [`README.md`](README.md#target-specification-ratified-via-dr-0002)):
   7 of 45 post-layout corners (worst 2.034 ns against 1.5 ns).
 - **Kickback** misses the 5 mV target at every post-layout corner
   (8.49 to 14.58 mV).
-- **Supply / power**: static power meets target and stretch; the average-power
-  bound is unscored because the table's clock rate is still TBD.
+- **Supply / power**: the average-power bound is unscored because the table's
+  clock rate is still TBD; the recorded static current is partial evidence
+  only, not average power.
 
 Decision records: only DR-0002 is ratified. DR-0001 (topology), DR-0003 (claim
 policy for items 1, 9, 10), DR-0004 (input cascode), DR-0005 (metastability
@@ -70,9 +71,9 @@ records rather than a grade change:
   schematic and on the extracted DUT (`20261115-075832478887-79abbcc`,
   `20261116-203811672880-81544ac`), worst `P_avg` 174.487 µW and 207.376 µW at
   `ff_125c_3.63v`, plus load, overdrive and clock-rate sensitivity records.
-  Nothing is scored until ratification, and the record still needs a live
-  re-read of the consumer's clock rate before its ceremony (see **Blocked and
-  waiting**).
+  Nothing is scored until ratification. The live re-read of the consumer's
+  clock rate that the record requires before its ceremony is committed as of
+  2026-12-22 (#552) and reads 16 MHz, unchanged (see **Blocked and waiting**).
 - **The extracted avg-power record is citable** (#398, closed), re-minted under
   the staged-source provenance check that proposed
   [DR-0008](spec/decision-records/DR-0008-staged-source-provenance.md) records
@@ -147,11 +148,18 @@ In dependency order, each waiting on the gate named:
   (operator triage of 2026-10-15 on #112: stay blocked until the record is
   ratified through the independent-key process).
 - **DR-0006 ratification** gates power scoring (#125). Its four feasibility
-  items are measured as of #452. Two things are still missing. The first is a
-  live re-read of the consumer's clock rate, which DR-0006 requires before
-  ratification: the 16 MHz proposal rests on a snapshot of `gf180-sar-adc` @
-  `773f906` read on 2026-09-22 ([`spec/consumers.md`](spec/consumers.md)), and
-  no later read is committed. The second is the two-key ceremony.
+  items are measured as of #452. One thing is still missing: the two-key
+  ceremony. The live re-read of the consumer's clock rate that DR-0006
+  requires before ratification is committed (#552): `gf180-sar-adc` @
+  `7069e9d`, read on 2026-12-22, still states 16 MHz @ 1 MS/s with a 31.25 ns
+  decide phase ([`spec/consumers.md`](spec/consumers.md); dated note in the
+  record). It replaces the `773f906` snapshot of 2026-09-22, and it is dated:
+  for a ceremony held much later, the reviewers decide whether it is still the
+  live read the record asks for. The same read found one element of the
+  proposed condition that matches only in part: the record holds the input
+  common mode at 1.65 V at every corner, and the consumer's is 1.485 V at its
+  2.97 V supply points. The dated note records that for the reviewers; it is
+  not resolved.
 - **DR-0005, DR-0007, DR-0008 and DR-0009** stay proposed. DR-0007 and DR-0009
   both wait on #112 for their post-cascode half.
 - **#323** needs a disposition: close as delivered (DR-0007's negative result
@@ -176,7 +184,7 @@ described in [`spec/README.md`](spec/README.md).
 ## Open direction questions
 
 1. Will DR-0004 (input cascode) be put through the two-key ratification ceremony, or should the block pursue a different kickback fix? Every remaining path to items 5 and 7 runs through #112.
-2. Will DR-0006 (16 MHz average-power condition) be ratified now that its four feasibility items are measured (#452), so #125 stage 2 can score the Supply / power row? The record requires a live re-read of the consumer's clock rate before the ceremony, and the committed snapshot dates from 2026-09-22.
+2. Will DR-0006 (16 MHz average-power condition) be ratified now that its four feasibility items are measured (#452), so #125 stage 2 can score the Supply / power row? The record requires a live re-read of the consumer's clock rate before the ceremony; that read is committed (#552: `7069e9d`, 2026-12-22, still 16 MHz).
 3. Should #323 be closed as delivered with DR-0007 and DR-0009, or re-scoped to a buildable increment?
 4. While both ratifications are pending, what should agents work on here: nothing (leave the repo idle), or a named ungated item from **Later** such as the grader re-pin? On the extracted-netlist offset the feasibility study has already run twice as an experiment (45 corners, N = 200, no record); what remains open there is whether to adopt the mismatch-capable extraction adapter for production.
 5. DR-0001 (the topology the whole block is built on), DR-0003, DR-0008 and DR-0009 are all still `proposed`. Are any of them meant to be ratified, or do they stand as working records?

@@ -93,17 +93,23 @@ Basis (consumer snapshot versus current requirement kept separate):
   1 MS/s** (the ratified rate; 16× clock, 16 MHz) and **15.625 ns at 2 MS/s**
   (stretch rate, 32 MHz). That is dated third-party data, not a requirement of
   this repo, and must be re-read live before ratification.
+- **Re-read** (2026-12-22, issue #552): `gf180-sar-adc` @
+  `7069e9ddaf6828aa8abb92df2fc8693d7852aafc` reads the same — 16 MHz at
+  1 MS/s, 32 MHz at the stretch rate, 31.25 ns decide phase. The dated
+  record is under "Ratification ceremony status".
 - Choosing the **ratified** 1 MS/s rate (16 MHz) rather than the 32 MHz
   stretch rate keeps the power row tied to the consumer's ratified, not
   aspirational, rate. The 32 MHz condition is not proposed as a scored
   condition here (see Alternatives).
 - Time margin in the evaluate phase, from committed evidence: worst
-  clock-to-output delay at the 1 mV rung is 1.673 ns schematic / 2.716 ns
+  clock-to-output delay (LOW→HIGH, the scored direction) at the 1 mV rung is 1.673 ns schematic / 2.716 ns
   extracted, and at the 0.1 mV rung 1.956 ns / 3.190 ns, all at
   `ss_125c_2.97v` (records `…4805118`, `…baeffe5`; see `spec/consumers.md`).
-  That is ≥ 9.8× inside the proposed 31.25 ns evaluate phase and ≥ 4.9×
-  inside even the 15.625 ns stretch-rate phase. This is evidence about
-  **evaluate**, not about reset.
+  With the regeneration deck’s fixed 1.65 V common mode and no explicit
+  external output load, the 31.25 ns and 15.625 ns evaluate phases are
+  about 9.8× and 4.9× the worst 0.1 mV delay, respectively. Receiver
+  capacitance changes the output crossing time. These measurements cover
+  evaluation with the extracted ladder centred on the slow-ramp probe.
 - The consumer needs 10 decisions per 16 clock cycles for a 10-bit
   conversion (per `consumers.md` rates). Charging a decision every cycle is
   therefore a **conservative upper bound** on its duty, not a claim about
@@ -113,10 +119,10 @@ Basis (consumer snapshot versus current requirement kept separate):
 
 | Item | Proposed definition |
 |---|---|
-| Input common mode | `dut_vcm = 1.65 V` held fixed at every corner (the DUT's `sim/dut.json` operating point; equal to the consumer's constant `V_cm`). |
+| Input common mode | `dut_vcm = 1.65 V` held fixed at every corner (the DUT's `sim/dut.json` operating point; equal to the consumer's differential-mode `V_cm` where `V_REF = 3.3 V`, **not** at the 2.97 V supply points, where the consumer's decision runs use 1.485 V — see the 2026-12-22 re-read under "Ratification ceremony status"). |
 | Differential input | Alternating sign each cycle: `+Vod` on even cycles, `−Vod` on odd cycles, **`Vod = 10 mV` above/below the DUT's own trip point** (schematic: trip point 0 V; extracted: the per-corner probed `dut_vos`, as the existing `tb_vosprobe.spice` flow does). Alternation forces a real flip of the SR latch on every cycle, i.e. the worst-case output toggling, not a repeat of the same answer. |
 | Input timing | The sign change is applied inside the reset (clk-low) phase, ≥ 20 ns before the next rising edge, matching the existing deck's settling argument (`tb.json`: ">10 time constants" for the front-end output pole), so every decision is on a settled overdrive. |
-| Overdrive rationale | 10 mV is large enough that every cycle completes a full decision (worst 1 mV-rung delay is 2.7 ns of a 31.25 ns phase), and small enough not to be an unrealistic rail-to-rail input. It is engineering judgment, not a derived value. Power sensitivity to `Vod` at 1 mV and 50 mV is to be reported alongside (informational, not scored). |
+| Overdrive rationale | 10 mV is large enough that every cycle completes a full decision (the worst measured 1 mV delay was 2.716 ns with no explicit external output load), and small enough not to be an unrealistic rail-to-rail input. It is engineering judgment, not a derived value. Power sensitivity to `Vod` at 1 mV and 50 mV is to be reported alongside (informational, not scored). |
 | Output loads | `dout` and `doutb` each loaded with **20 fF to `vss`**, the same on both. Engineering judgment for an adjacent SR-logic gate plus routing in this PDK; the existing regeneration deck has **no** explicit output load, and this repo does not know the consumer's real load. Sensitivity at 0 fF and 100 fF to be reported (informational). The scored figure uses 20 fF. |
 | Bias | `ibias` driven by the DUT's `dut_ib` current source (10 µA, `sim/dut.json`), drawn **from the DUT's own `vdd` rail** as in the existing deck's `iba vdda ibna`. |
 | Mismatch / noise | Mismatch-free (`sw_stat_mismatch` = 0) and noiseless; this is a PVT-corner row, not a distribution row. |
@@ -171,11 +177,51 @@ Basis (consumer snapshot versus current requirement kept separate):
   - `Q_win = ∫[t0, t0+N·T] i_DD(t) dt` [C]
   - `E_dec = VDD · Q_win / N` [J per decision]
   - `P_avg = VDD · Q_win / (N · T)` = `E_dec / T` = `E_dec · f_clk` [W]
-  - `P_avg` is scored in µW as the **maximum over all 45 corners** against
+  - `P_avg` is scored in µW as the **maximum over all 45 corners of the
+    post-layout extracted binding** (see "Graded binding" below) against
     the unchanged **1 mW target** and **500 µW stretch**.
   Because `VDD` is constant within a corner, `v·i` integration reduces to the
   charge form above; an implementation that integrates `v(vdd)·i_DD`
   directly must agree with it (a check, not a second definition).
+
+### Graded binding
+
+Proposed 2026-12-25 (PR #554, EE-key finding F1; the operator's ruling there
+is to propose the extracted binding as the conservative one):
+
+- **Graded: the post-layout extracted netlist** of the layout being scored,
+  with each corner's overdrive referred to its own probed trip point
+  (Stimulus, "Differential input").
+- **The schematic binding is reported alongside and is not scored.** It
+  cannot stand in for a missing, invalid or out-of-date extracted result.
+- A layout change requires the extracted 45-corner figure to be measured
+  again before the row is scored.
+
+In the two records cited under "Feasibility status", extracted `P_avg` is the
+higher of the two at all 45 corners, by 14 % to 19 %; the maxima are
+207.376 µW extracted and 174.487 µW schematic, both at `ff_125c_3.63v`. That
+is an observation on the current layout, not a guarantee for a later one.
+
+### Why the clock duty is fixed at 50 % and not swept
+
+- **The duty is part of the consumer's timing, not a free choice here.**
+  Budget memo §6 at `7069e9d` gives a 62.5 ns bit cycle with a 31.25 ns
+  decide phase **at 50 % duty**
+  ([lines 773–776](https://github.com/2AMLogic/gf180-sar-adc/blob/7069e9ddaf6828aa8abb92df2fc8693d7852aafc/spec/comparator-budget-memo.md#L773-L776)).
+  A different consumer duty would supersede this record (see Consequences).
+- **The committed records suggest a weak dependence; no duty was swept.**
+  Static current during evaluate is not seen by the reset-phase
+  `i_static_ua` window. It can be bounded indirectly from the 16 MHz and
+  32 MHz records, both at 50 % duty: if energy per decision does not change
+  with rate, `2·P_avg(16 MHz) − P_avg(32 MHz)` is the rate-independent
+  power, averaged over the two phases. Over the three sampled corners it is
+  0.4–0.8 % below `V_DD × i_static_ua` on the schematic binding and
+  5.2–5.8 % (at most 6.4 µW) below it on the extracted binding. Read as a
+  difference between evaluate-phase and reset-phase current, the extracted
+  gap would make evaluate power up to about 13 µW **lower** than reset power,
+  or about 1.3 µW of `P_avg` per 10 percentage points of duty. This is an
+  inference from two rates at one duty (the 32 MHz run also halves the input
+  setup time), not a measurement of duty sensitivity.
 
 ### What stays unchanged
 
@@ -340,7 +386,8 @@ make it pass.
 
 - **32 MHz (the consumer's 2 MS/s stretch rate).** Doubles the dynamic
   component, is the consumer's stretch not its ratified rate, and leaves only
-  a 15.625 ns phase with ≥ 4.9× delay margin. Not chosen as the scored
+  a 15.625 ns phase with about 4.9× delay margin on the regeneration deck
+  with no explicit external output load. Not chosen as the scored
   condition because tying the *target* to a stretch rate would silently
   tighten the ratified row. It is a natural informational sensitivity run.
 - **Keep the existing 30 ns / 10 ns-high regeneration clock (≈ 33 MHz).**
@@ -423,3 +470,33 @@ except that the direct reset margin of 30.484 ns is a single schematic
 TT/27 °C/3.30 V measurement; item 4's signed clock-pin charge is an
 informational diagnostic, its clock-driver cost and sensitivity sweep records
 open until they land).
+
+**Consumer re-read, 2026-12-22 (issue #552).** The read the paragraph above
+asks for is committed in [`spec/consumers.md`](../consumers.md): every
+consumer row was re-read from `gf180-sar-adc` `main` at
+`7069e9ddaf6828aa8abb92df2fc8693d7852aafc` on 2026-12-22, superseding the
+`773f906` snapshot cited under Basis. Each element of the proposed condition,
+as read at that commit:
+
+| This record's basis | Consumer at `7069e9d` | Still matches? |
+|---|---|---|
+| Clock rate **16 MHz** at the ratified 1 MS/s (32 MHz at the 2 MS/s stretch) | README `Clock` row: "16 × f_s → 16 MHz @ 1 MS/s"; stretch "32 MHz @ 2 MS/s"; `Rate` row; its DR-0003 (ratified) | **Yes** — same text as at `773f906` |
+| Evaluate phase **31.25 ns** at 50 % duty (15.625 ns at the stretch rate) | budget memo §6: 62.5 ns bit cycle, decide phase 31.25 ns at 50 % duty; 31.25 / 15.625 ns at the two rates | **Yes** — unchanged |
+| Input common mode **`dut_vcm = 1.65 V`** | README `V_CM` row: `V_cm = V_REF/2 = 1.65 V`; memo §0: constant at 1.65 V in differential mode, moves by `residue/2` in single-ended mode. Its offset decision runs set `V_CM = V_REF/2` with `V_REF = 2.97 V` at `V_DD = 2.97 V`, so **1.485 V** there, and 1.65 V at 3.30 V and 3.63 V (`sim/adc-offset-mc/README.md` §6.3; `testbench/gen_pilot.py`, `decision_supplies`) | **Partly.** In differential mode it matches at the 3.30 V and 3.63 V supply points, where `V_REF = 3.3 V` — unchanged. It **does not match at the 2.97 V supply points**: Stimulus holds 1.65 V at every corner, and the consumer's common mode there is 1.485 V. The single-ended excursion is not part of this condition either. The record the consumers row cited for the value is superseded (its DR-0011 → DR-0014, bottom-plate sampling, there `proposed`; already so at `773f906`, the memo's citation having caught up since); the stated 1.65 V did not move |
+| **One decision per cycle** as an upper bound on the consumer's duty | README `Latency` row: "4 sample + 10 bit-trial + 2 reset/output cycles" of 16; budget memo §7: "11 decisions/conversion" | **Yes** — 10 and 11 are both inside 16, so one decision per cycle still over-states the consumer's duty. The two consumer figures differ; why was not traced, and both are recorded as read. The Basis text above says 10. |
+
+The common-mode difference is recorded for the ceremony, not resolved here.
+Stimulus had called 1.65 V "equal to the consumer's constant `V_cm`". As read
+at this commit that holds where `V_REF = 3.3 V` and not at the fifteen 2.97 V
+points, where the unscored records were taken 165 mV above the consumer's
+1.485 V, so that parenthetical is now qualified; the voltage Stimulus holds is
+unchanged. The worst `P_avg` those records report is at `ff_125c_3.63v`, a
+point where the common mode does match. Whether the 2.97 V points should be
+measured at 1.485 V is a question for the ratification reviewers.
+
+No number or condition in Decision, Stimulus, Warm-up / window / quantities,
+or What stays unchanged is changed by this re-read, and the record stays
+`proposed`. (The graded binding and the duty rationale in Decision were added
+separately on 2026-12-25; they are not results of the re-read.)
+The read is dated. If the ceremony is held well after 2026-12-22, it is the
+reviewers' call whether this is still the live read the Basis asks for.

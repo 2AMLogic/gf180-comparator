@@ -176,9 +176,10 @@ noise: meets target and stretch at every corner; decision time: misses the
 target at 7 of 45 post-layout corners and the stretch at 44 of 45 (recorded
 miss, accepted as known at ratification); kickback: misses the target at every
 post-layout corner and the stretch everywhere in both records (recorded miss,
-accepted as known at ratification); supply/power: static power meets target and
-stretch at every corner, with the average-power bound at its still-TBD clock
-rate not fully scored. `spec/README.md` documents when a
+accepted as known at ratification); supply/power: the average-power bound is
+not fully scored, because the table's clock rate is still TBD. The recorded
+static current is partial evidence only; it is not average power and does not
+show that either the target or the stretch is met. `spec/README.md` documents when a
 DR is required (whenever this table is set, changed, or scoped) and how to
 write one. See
 [issue #3](https://github.com/2AMLogic/gf180-comparator/issues/3) for the
