@@ -159,7 +159,7 @@ PINNED_ARTIFACTS = {
         ("provenance", "input", "content_hash"),
     ),
     "3": (
-        REPO_ROOT / "layout" / "drc" / "comparator.drc.json",
+        REPO_ROOT / "layout" / "drc" / "comparator.2026-12-25.drc.json",
         REPO_ROOT / "layout" / "comparator.gds",
         ("provenance", "input", "content_hash"),
     ),

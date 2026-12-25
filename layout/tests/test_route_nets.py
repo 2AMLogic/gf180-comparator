@@ -5,7 +5,7 @@
 tests (`classify`, `assign_tracks`, `assign_links`) therefore import the
 production module with minimal `klayout`/`klayout.db` doubles installed in
 `sys.modules` only for the duration of the import, so they run with or
-without klayout. `check_spacing` geometry tests need the real `klayout.db`
+without klayout. Geometry and stream tests need the real `klayout.db`
 and are skipped only when it is absent.
 
     python3 layout/tests/test_route_nets.py
@@ -17,6 +17,7 @@ import importlib.util
 import sys
 import types
 import unittest
+from itertools import pairwise
 from pathlib import Path
 
 LAYOUT = Path(__file__).resolve().parents[1]
@@ -24,7 +25,7 @@ if str(LAYOUT) not in sys.path:
     sys.path.insert(0, str(LAYOUT))
 
 try:
-    import klayout.db as _real_db  # noqa: F401
+    import klayout.db as _real_db
     HAVE_KLAYOUT = True
 except ImportError:
     HAVE_KLAYOUT = False
@@ -55,6 +56,73 @@ def _load(name: str, stub_klayout: bool):
 
 
 rn = _load("route_nets_helpers_under_test", stub_klayout=True)
+
+
+class TapContact(unittest.TestCase):
+    def test_fixed_contact_size(self):
+        self.assertEqual(rn.TAP_CONTACT_UM, 0.22)  # CO.1, both min and max
+
+
+@unittest.skipUnless(HAVE_KLAYOUT, "real klayout.db not installed")
+class RoutedGeometry(unittest.TestCase):
+    """Read the stream, including ties supplied by the generator cells."""
+
+    def inspect_stream(self, path):
+        db = _real_db
+        layout = db.Layout()
+        layout.read(str(path))
+        cell = layout.top_cell()
+
+        def region(layer):
+            return db.Region(cell.begin_shapes_rec(layout.layer(*layer)))
+
+        contacts = region(rn.CONTACT)
+        self.assertFalse(contacts.is_empty())
+        size = round(0.22 / layout.dbu)
+        bad = [p.bbox() for p in contacts.each() if not p.is_box()
+               or p.bbox().width() != size or p.bbox().height() != size]
+
+        well = region(rn.NWELL)
+        ncomp = region(rn.COMP) & region(rn.NPLUS)
+        active = ncomp - well
+        substrate = (region(rn.COMP) & region(rn.PPLUS)) - well
+        self.assertFalse(active.is_empty())
+        # Cover every point of NCOMP, including the ends of long devices.
+        # Inscribe the polygon and allow one grid unit for vertex rounding.
+        radius = round(20 / layout.dbu) - 1
+        disk = db.Polygon.ellipse(db.Box(-radius, -radius, radius, radius), 64)
+        uncovered = active - substrate.minkowski_sum(disk)
+
+        # Follow only metal and cuts. A common substrate or well must not
+        # let a floating contact inherit a neighbour's supply connection.
+        nets = db.LayoutToNetlist(db.RecursiveShapeIterator(layout, cell, []))
+        stack = [nets.make_layer(layout.layer(*layer))
+                 for layer in (rn.CONTACT, rn.M1, rn.V1, rn.M2, rn.V2, rn.M3)]
+        for layer in stack:
+            nets.connect(layer)
+        for lower, upper in pairwise(stack):
+            nets.connect(lower, upper)
+        nets.connect(stack[-1], nets.make_text_layer(layout.layer(*rn.M3_LABEL)))
+        nets.extract_netlist()
+        for taps, rail in ((substrate, "vss"), (ncomp & well, "vdd")):
+            self.assertFalse(taps.is_empty())
+            self.assertTrue(taps.not_interacting(contacts).is_empty())
+            for cut in contacts.interacting(taps).each():
+                net = nets.probe_net(stack[0], cut.bbox().center())
+                self.assertEqual(net.name, rail, f"{path}: tap at {cut.bbox()}")
+        sizes = [(b.width() * layout.dbu, b.height() * layout.dbu) for b in bad]
+        return sizes, substrate.count(), uncovered
+
+    def test_candidate(self):
+        bad, _, uncovered = self.inspect_stream(LAYOUT / "candidate/comparator.gds")
+        self.assertEqual(bad, [])
+        self.assertTrue(uncovered.is_empty(), str(uncovered))
+
+    def test_delivered_negative_control(self):
+        bad, ties, uncovered = self.inspect_stream(LAYOUT / "comparator.gds")
+        self.assertEqual(bad, [(0.26, 0.26)] * 8)
+        self.assertEqual(ties, 2)
+        self.assertFalse(uncovered.is_empty())
 
 
 def _port(name, x, deg=0):
@@ -138,6 +206,12 @@ class AssignTracks(unittest.TestCase):
 
 
 class AssignLinks(unittest.TestCase):
+    def test_link_clears_via_pads(self):
+        # The first slot at 0.46 would clear a 0.32 wire but leave only
+        # 0.28 between 0.36 pads. The second slot at 1.08 clears both.
+        links = rn.assign_links(["a"], [(0.0, 2.0)], [-0.18])
+        self.assertAlmostEqual(links["a"], 1.08)
+
     def test_slots_clear_of_risers(self):
         # slots in (0,3): 0.46 1.08 1.70 2.32; riser at 1.40 kills 1.08, 1.70
         got = rn.assign_links(["a", "b"], [(0.0, 3.0)], [1.40])

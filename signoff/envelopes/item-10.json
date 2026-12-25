@@ -38,7 +38,7 @@
         "role": "hygiene",
         "path": "README.md",
         "passed": true,
-        "content_hash": "sha256:76a11aaacaba998341600ec51cdd747b066c3001a972eef10ebf4d1b8f18de56"
+        "content_hash": "sha256:12ae669b78e1369943200304576a3147f6368876f9d5d22d3febc6dc234668c7"
       },
       {
         "check": "present",
@@ -80,7 +80,7 @@
         "role": "hygiene",
         "path": "signoff/verify-report.py",
         "passed": true,
-        "content_hash": "sha256:be3af9805b27145552f2df8b732634c62380f0add486df721904fa906b23f81e"
+        "content_hash": "sha256:ab7a343f2256ceaeca0f74b41fb91806075aa59e53e4f70adbdc2f0237c89f79"
       },
       {
         "check": "command",

@@ -16,9 +16,20 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(HERE)
 GDS = os.path.join(HERE, "comparator.gds")
+CANDIDATE = os.path.join(HERE, "candidate")
+CANDIDATE_GDS = os.path.join(CANDIDATE, "comparator.gds")
 
 DECK = "gf180mcu"
 TOP = "COMPARATOR"
+
+
+def require_layout_tools() -> None:
+    """The candidate cells and the dated DRC evidence use one released deck."""
+    info = json.loads(subprocess.check_output(["klt", "version", "--format", "json"]))
+    if (info.get("package_version") != "0.10.10" or not info.get("is_release")
+            or info.get("klayout_version") != "0.30.14"):
+        raise SystemExit("requires klayout-tools==0.10.10 and klayout==0.30.14")
+
 
 #: `sim/dut/README.md`'s interface contract for `comparator_dut`, in its own
 #: declared ORDER. Passed to `klt extract --pins` so the extracted layout
@@ -122,8 +133,9 @@ def declared_subckts(text: str) -> dict[str, tuple[str, ...]]:
     return out
 
 
-def run_extract(netlist: str, report_path: str, parasitics: bool = False) -> dict:
-    """Run `klt extract` on `GDS`, write the netlist to `netlist` and the JSON
+def run_extract(netlist: str, report_path: str, parasitics: bool = False,
+                *, gds: str = GDS) -> dict:
+    """Run `klt extract` on `gds`, write the netlist to `netlist` and the JSON
     report to `report_path`, and return the report.
 
     Runs with cwd=REPO_ROOT and repo-relative paths so the committed report's
@@ -131,7 +143,7 @@ def run_extract(netlist: str, report_path: str, parasitics: bool = False) -> dic
     baked into the signoff evidence).
     """
     cmd = [
-        "klt", "extract", os.path.relpath(GDS, REPO_ROOT),
+        "klt", "extract", os.path.relpath(gds, REPO_ROOT),
         "--deck", DECK,
         "--top", TOP,
         "--pins", ",".join(INTERFACE_PINS),
@@ -148,6 +160,10 @@ def run_extract(netlist: str, report_path: str, parasitics: bool = False) -> dic
         what = "klt extract --parasitics" if parasitics else "klt extract"
         sys.exit(f"{what} failed (exit {proc.returncode})")
     report = json.loads(proc.stdout)
+    if gds == CANDIDATE_GDS:
+        # klt 0.10.10 includes host-dependent extraction runtimes.
+        # Keep every measurement and provenance field reproducible.
+        report.pop("timing", None)
     with open(report_path, "w") as f:
         json.dump(report, f, indent=2, sort_keys=True)
         f.write("\n")

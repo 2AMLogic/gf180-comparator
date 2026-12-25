@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate `layout/comparator.gds` -- the physical layout of DR-0001's
+"""Generate `layout/candidate/comparator.gds` -- the physical layout of DR-0001's
 comparator topology (`design/comparator_dut_analog.sch` +
 `design/comparator_dut_latch.sch`) -- via `klt gen` (2AMLogic/klayout-tools)
 device generators, `klt gen-compose` for placement, and `route_nets.py` for
@@ -33,15 +33,11 @@ WHAT THIS SCRIPT DOES
    metal -- see `build_request()` and `route_nets.py`'s docstring for why
    this design's net graph needs a two-layer channel router rather than
    gen-compose's own one-plane-per-net spanning-tree router.
-4. Writes the placed result to `layout/comparator.gds` plus its
-   `klt gen-compose` JSON response (`layout/comparator.gen-compose.json`,
-   committed as the placement/connectivity-declaration evidence).
-5. Runs `layout/route_nets.py` against that placed `comparator.gds`: draws
-   the well/substrate body ties the device generators do not report a port
-   for, then routes 100% of `NETS` as a Metal2/Metal3 channel route,
-   and re-runs `klt drc` against the result. Its own per-net report is
-   `layout/comparator.routing.json` (committed evidence; the source
-   `layout/routing_table.py` renders this README's routing table from).
+4. Writes the placed result under `layout/candidate/`, leaving the
+   delivered GDS and its evidence alone.
+5. Routes the devices and body ties with `route_nets.py`, and writes the
+   DRC report beside the candidate. Intermediate placement and routing
+   reports stay under `layout/_gen/`.
 
 WHAT IS NOT ATTEMPTED HERE (stated, not hidden -- see `layout/README.md`)
 --------------------------------------------------------------------------
@@ -61,6 +57,8 @@ import subprocess
 import sys
 
 import route_nets
+from layout_common import CANDIDATE, require_layout_tools
+from run_drc import write_report
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GENDIR = os.path.join(HERE, "_gen")
@@ -279,16 +277,7 @@ def build_request() -> dict:
         # layout/README.md's "Routing" section).
         "options": {
             "cell_name": "COMPARATOR",
-            # Relative, not `os.path.join(HERE, "comparator.gds")`: `klt
-            # gen-compose` echoes `options.output` back verbatim (resolved
-            # against its own process cwd, not the request file's directory)
-            # as the response's top-level `gds_path` -- an absolute path
-            # here would bake this checkout's host filesystem layout into
-            # `comparator.gen-compose.json`, which is committed as evidence
-            # (see #45). `gen_compose()` below runs this call with
-            # `cwd=HERE` so the relative name still resolves to the correct
-            # `layout/comparator.gds`, and the committed response stays
-            # portable across clones/worktrees.
+            # Resolved against gen-compose's cwd, the candidate directory.
             "output": "comparator.gds",
         },
     }
@@ -300,15 +289,17 @@ def gen_compose() -> dict:
     with open(req_path, "w", encoding="utf-8") as fh:
         json.dump(request, fh, indent=2)
         fh.write("\n")
-    out = run_klt("gen-compose", req_path, "--format", "json", cwd=HERE)
+    os.makedirs(CANDIDATE, exist_ok=True)
+    out = run_klt("gen-compose", req_path, "--format", "json", cwd=CANDIDATE)
     response = json.loads(out)
-    with open(os.path.join(HERE, "comparator.gen-compose.json"), "w", encoding="utf-8") as fh:
+    with open(os.path.join(GENDIR, "comparator.gen-compose.json"), "w", encoding="utf-8") as fh:
         json.dump(response, fh, indent=2)
         fh.write("\n")
     return response
 
 
 def main() -> None:
+    require_layout_tools()
     gen_blocks()
     response = gen_compose()
     n_mos = sum(len(devs) for bid, gp, devs in BLOCKS if gp[0] != "res_array")
@@ -321,7 +312,10 @@ def main() -> None:
     print("\nrouting every net (layout/route_nets.py)...")
     route_nets.route()
     drc = route_nets.run_drc()
+    write_report(drc, os.path.join(CANDIDATE, "comparator.drc.json"))
     print(f"klt drc: status={drc['status']} violations={drc['violation_count']}")
+    if drc["status"] != "clean":
+        raise SystemExit(3)
 
 
 if __name__ == "__main__":

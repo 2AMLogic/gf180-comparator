@@ -27,6 +27,13 @@ state. Integrator data is in [`manifests/integrator.json`](manifests/integrator.
 (status: proposed) would add an input cascode to close the kickback gap and
 is not yet ratified; the table below reflects the ratified spec only.
 
+**Layout DRC** — The delivered [GDS](layout/comparator.gds) was clean under
+the [klt 0.5.0 deck](layout/drc/comparator.drc.json). The
+[0.10.10 recheck](layout/drc/comparator.2026-12-25.drc.json) found 28 violations
+on the same bytes, so T1 item 3 is unmet. A [separate candidate](layout/README.md#drc-signoff)
+passes that deck and KLayout LVS. The LEF and post-layout measurements still
+describe the delivered layout.
+
 **Built agent-native.** Every specification, decision record, testbench, and
 line of documentation here is produced by AI agents working from a ratified
 spec and an append-only evidence trail — not human-authored work that agents

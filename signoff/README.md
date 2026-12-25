@@ -125,27 +125,17 @@ errors.
 
 ## Current verdict, and the claims behind each row
 
-Today the machine grades this block (see `signoff-report.json`, regenerated
-by `./signoff/regenerate.sh`):
+The pinned 0.8.0 grader reports **8 of 11 T1 items met** in
+[`signoff-report.json`](signoff-report.json). Items 1, 2, 4, 6, 8, 9, 10
+and 11 are met. Three checks returned `unmet` with reason `check_failed`.
 
-- **met — item 1 (Design sources; attested envelope — see the item-1
-  section), item 2 (Layout), item 3 (DRC clean), item 4 (LVS clean), item 6
-  (Monte Carlo; offset row only — see the item 5/6 section), item 8
-  (Characterization report; generic envelope — see the item-8 section), item
-  9 (Testbenches shipped; attested envelope — see the item-9 section), item
-  10 (Repo hygiene; attested envelope — see the item-10 section), item 11
-  (Power delivery, structural; see the item-11 section)**
-- **unmet, reason `check_failed` — items 5, 7** (item 5 cited; the cited corner matrix honestly fails the ratified kickback bound, and also records the average-power row as incomplete coverage (clock rate TBD), so it would grade `partial_coverage`, not `met`, even with kickback closed — see the item-5 section. Item 7 cited; the `klt pex` report honestly fails the ratified decision-time target at 7 of 675 delta rows — see the item-7 section)
+- Item 3 — the 0.10.10 deck found 28 violations in the delivered GDS.
+- Item 5 — kickback exceeds the ratified bound. The unspecified average-power
+  clock rate also leaves incomplete coverage even if kickback is fixed.
+- Item 7 — 7 of 675 post-layout delta rows miss the decision-time target.
 
-No item carries `no_evidence` any more: every T1 row now names a citation,
-and where a row is `unmet` it is because a cited check ran and honestly
-missed a ratified bound (`check_failed` — items 5, 7). That is **not** an
-assertion that the underlying work is weak — for both items the substance
-and its limits are disclosed below. The two-tier honesty rule from the
-tiers doc cuts both ways: **`met` rows are weaker than they look** (their
-coverage gaps are disclosed below) and **`unmet` rows may be stronger than
-they look** (the substance noted below) — the machine verdict is the
-starting point for each read, not the whole of it.
+Every item has evidence in the manifest. The sections below describe what
+each check covers and where its conclusions are limited.
 
 ### met — item 2 (Layout): `layout/lvs/comparator.extract.json`
 
@@ -153,8 +143,8 @@ The extraction report is the documented-provenance statement of the
 committed GDS: it pins `layout/comparator.gds` by content hash
 (`provenance.input.content_hash`, mirrored in the manifest pin), and records
 the extracted inventory — 29 devices (15 nfet, 12 pfet, 2 `ppolyf_u_1k`
-load resistors), 20 nets, 8 pins, top cell `COMPARATOR` — from the layout
-`layout/gen_comparator.py` generates. A present `klt extract` envelope is
+load resistors), 20 nets, 8 pins, top cell `COMPARATOR` — from the delivered
+layout. A present `klt extract` envelope is
 definitionally a successful extraction, so a passing citation here states:
 the committed GDS exists, parses, extracts, and its bytes are the exact ones
 the pinned hash names. Disclosure, since the citation itself cannot say it:
@@ -163,30 +153,56 @@ the extraction recorded **no parasitics** (`parasitics: null`, a plain
 pin set (`aon`, `aop`, `atail`, `ltail`, `mn`, `mp`, `na`, `nb`, `qn`, `qp`,
 `sn`, `sp` — klayout-tools#514). `unbiased_pmos_body_nets` is empty.
 
-### met — item 3 (DRC clean): `layout/drc/comparator.drc.json`
+### Unmet — item 3 (DRC clean)
 
-`status: clean`, 0 violations, deck `gf180mcu`, pinned to the same GDS hash
-as item 2. **Coverage disclosure (the part the grader does not grade —
-quoted from the cited envelope's own `coverage` block, not from memory):**
+The [rulebook](design-evidence-tiers.md) requires the latest DRC report.
+The manifest therefore cites the [2026-12-25 klt 0.10.10 run](../layout/drc/comparator.2026-12-25.drc.json)
+on the same `sha256:d668ccb5…` GDS as item 2. The grader records
+`drc__error__count = 28` in `detail.critical_metric_blockers` and emits a
+null report citation on that failure. The [0.5.0 clean report](../layout/drc/comparator.drc.json)
+remains historical evidence. The [candidate](../layout/README.md#drc-signoff)
+passes the 0.10.10 deck but has a different GDS hash and no post-layout
+campaign. It cannot establish the delivered layout's grade.
 
-- `layers_in_stream_without_rules` — 7 layers drawn in this stream the deck
-  has no rule for: `31/0`, `32/0`, `34/10`, `42/10`, `49/0`, `62/0`, `110/5`
-- `rules_skipped` — 21 rules the deck carries but this run did not evaluate:
-  `bjt.separation.comp.1`, `comp.space.mv.1`, `comp.width.mv.1`,
-  `metal3.enclosing.via3.1`, `metal4.enclosing.via3.1`,
-  `metal4.enclosing.via4.1`, `metal4.space.1`, `metal4.width.1`,
-  `metal5.enclosing.via4.1`, `metal5.space.1`, `metal5.width.1`,
-  `metaltop.space.1`, `metaltop.width.1`, `mim.enclosing.fusetop.1`,
-  `mim.enclosing.via4.1`, `mim.space.1`, `pad.enclosing.metal5.1`,
-  `via3.space.1`, `via3.width.1`, `via4.space.1`, `via4.width.1`
-- `deck_scope` — which DRM chapters the deck transcribes at all:
+Both 0.10.10 reports list the following coverage for the gf180mcu deck
+`sha256:7c0dac6079468624089ff27ed55de0b45b9718653d7798c26fff1833df1f848c`.
+
+- `layers_in_stream_without_rules` includes `34/10` and `42/10`.
+- `deck_scope` covers
   `10.4.2 MIM Option B`, `10.7 DRC_BJT Mark Layer`, `7.12 Contact`,
   `7.13 Metaln`, `7.14 Vian`, `7.15 MetalTop`, `7.4 Nwell`, `7.5 Comp`,
-  `7.7 Poly2`, `9.1 Bond Pad`
+  `7.7 Poly2`, `7.8 Nplus`, `7.9 Pplus`, `9.1 Bond Pad`, `EF`, `ESD`, `GR`,
+  `MDN`, `MDP`, `OFFGRID`, `SB`.
+- The 69 entries in `rules_skipped` are
+  `bjt.separation.comp.1`, `cap_mk.ongrid.1`, `comp.separation.guard_ring_mk.1`,
+  `comp.space.mv.1`, `comp.tap_distance.nwell.mv.1`,
+  `comp.tap_distance.psub.mv.1`, `comp.width.moscap.1`, `comp.width.mv.1`,
+  `diode_mk.ongrid.1`, `dnwell.ongrid.1`, `drc_bjt.ongrid.1`,
+  `dualgate.ongrid.1`, `dualgate.space.1`, `dualgate.width.1`,
+  `efuse_mk.enclosing.lvs_source.1`, `efuse_mk.ongrid.1`, `efuse_mk.space.1`,
+  `esd.area.1`, `esd.holes_area.1`, `esd.overlap.comp.1`,
+  `esd.separation.nplus.1`, `esd.separation.pplus.1`, `esd.space.1`,
+  `esd.width.1`, `fusetop.ongrid.1`, `ldmos_xtor.enclosing.mvpsd.1`,
+  `metal1.separation.guard_ring_mk.1`, `metal2.separation.guard_ring_mk.1`,
+  `metal3.enclosing.via3.1`, `metal3.separation.guard_ring_mk.1`,
+  `metal4.enclosing.via3.1`, `metal4.enclosing.via4.1`, `metal4.ongrid.1`,
+  `metal4.separation.guard_ring_mk.1`, `metal4.space.1`, `metal4.width.1`,
+  `metal5.enclosing.via4.1`, `metal5.ongrid.1`,
+  `metal5.separation.guard_ring_mk.1`, `metal5.space.1`, `metal5.width.1`,
+  `metaltop.ongrid.1`, `metaltop.separation.guard_ring_mk.1`,
+  `metaltop.space.1`, `metaltop.width.1`, `mim.enclosing.fusetop.1`,
+  `mim.enclosing.via4.1`, `mim.space.1`, `mim_l_mk.ongrid.1`, `mvpsd.ongrid.1`,
+  `mvsd.ongrid.1`, `mvsd.separation.dnwell.1`, `mvsd.width.1`,
+  `nwell.separation.guard_ring_mk.1`, `pad.enclosing.metal5.1`, `pad.ongrid.1`,
+  `plfuse.ongrid.1`, `plfuse.separation.comp.1`, `plfuse.separation.esd.1`,
+  `plfuse.separation.nplus.1`, `plfuse.separation.resistor.1`,
+  `plfuse.separation.sab.1`, `poly2.separation.guard_ring_mk.1`,
+  `via3.ongrid.1`, `via3.space.1`, `via3.width.1`, `via4.ongrid.1`,
+  `via4.space.1`, `via4.width.1`.
 
-"Clean" therefore means *clean within that scope* — a defect class outside
-it (for instance on a rule-free drawn layer, or in a skipped metal4/via3
-enclosure rule) is not excluded by this verdict.
+See the reports' `approximated_rules` for whole-polygon tap selection and
+voltage-domain limitations. The candidate regression also checks coverage
+of the entire NCOMP area and follows the metal at every tie.
 
 ### met — item 1 (Design sources): attested envelope
 
@@ -935,4 +951,6 @@ reflects the re-minted citable extracted record) drifted the committed
 envelope by design; and re-attested the same way for issue #435's edit of
 the inventoried `.github/workflows/signoff.yml` (the produce-and-upload
 steps above); 16/16 checks pass, the inventory is unchanged so the manifest
-pin is untouched, and the report was re-graded.
+pin is untouched, and the report was re-graded. The same local procedure
+refreshed the attestation for #568 after the README and item-3 verifier
+changed. All 16 checks passed.

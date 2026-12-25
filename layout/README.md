@@ -17,14 +17,15 @@ generator is the reviewable source", are reused here).
 
 | File | What it is |
 |---|---|
-| `gen_comparator.py` | The generator script — the reviewable source of the GDS, not the GDS itself (same rule `gf180-sar-adc/layout/adc-top/README.md` states for its own generated cells). Re-running it reproduces `comparator.gds` byte-for-byte at a fixed `klt` pin (it calls `klt gen` per block, `klt gen-compose` to place them, then `route_nets.py` to draw every net). |
-| `route_nets.py` | The router (issue #30) — draws the well/substrate body ties the device generators expose no port for, then routes 100% of `gen_comparator.py`'s `NETS` as a Metal2 (vertical) / Metal3 (horizontal) channel route. See "Routing" below for the full writeup; this module's own docstring documents the technique and why `klt gen-compose`'s own router cannot express it. |
-| `comparator.gds` | The composed, routed, DRC-clean layout: 27 transistors + 2 `ppolyf_u_1k` load resistors (29 devices total), one flat `COMPARATOR` top cell (genuinely flat — `route_nets.py` flattens `gen-compose`'s per-block cell hierarchy before drawing). |
+| `gen_comparator.py` | Regenerates the separate [candidate](#drc-signoff) with klt 0.10.10. The delivered stream and reports stay in place. |
+| `route_nets.py` | Connects the generated tap pads, draws additional ties and routes all 18 nets on Metal2 and Metal3. |
+| `comparator.gds` | Delivered flat `COMPARATOR` cell with 27 transistors and 2 `ppolyf_u_1k` resistors. DRC was clean under klt 0.5.0. The 0.10.10 deck finds 28 violations. |
+| `candidate/` | Corrected stream, DRC report and `lvs/` reports. Only the delivered layout has a LEF, ERC and post-layout simulation evidence. |
 | `comparator.gen-compose.json` | The full `klt gen-compose` JSON response. Since #30 the request is **declare-only** (no `routing` block), so this file is the **placement + connectivity-declaration** evidence: `blocks[].offset_um`/`bbox_um` (where every block landed) and `nets[].pins[]` (every pin gen-compose validated against the blocks' own reported ports). What got *drawn* is `comparator.routing.json`, below. |
 | `comparator.routing.json` | `route_nets.py`'s own per-net report — risers, trunks, channel links, drawn length, and the pin/tap totals. This is the routing **evidence**: read it before trusting any claim about what is wired in the GDS. |
 | `routing_table.py` | Emits this README's routing-status table mechanically from `comparator.routing.json` (cross-checked against `comparator.gen-compose.json`'s declared connectivity), so the prose cannot drift from the evidence. `--write` regenerates the table; `--check` exits 1 if the README is stale. |
-| `run_drc.py` | Regenerates `drc/comparator.drc.json` (issue #20's own signoff artifact) via `klt drc`. See "DRC signoff" below. |
-| `drc/comparator.drc.json` | The committed `klt drc` JSON envelope — `status`, `violation_count`, and the deck's own `provenance.deck.content_hash`. |
+| `run_drc.py` | Rechecks the delivered stream with klt 0.10.10 and writes [the dated item-3 report](drc/comparator.2026-12-25.drc.json). |
+| [`drc/comparator.drc.json`](drc/comparator.drc.json) | Original klt 0.5.0 report retained for comparison. |
 | `run_lvs.py` / `lvs/*.json` | The LVS signoff evidence (#22, #30) — `klt extract` + `klt lvs` against the reference `design/comparator.spice`, the two contract checks `klt lvs`'s own verdict cannot make (pin order, and drawn device geometry), and a `netgen`-engine cross-check (`lvs/comparator.netgen.json`) run through a second, independent comparator. See "LVS" below. |
 | `run_extract_sim.py` / `lvs/comparator.extract-rc.json` | The post-layout simulation binding (#23, T1 item 7) — `klt extract --parasitics` on the same GDS/deck/top/pins as `run_lvs.py`, adapted onto the PDK's ngspice simulation primitives and the `comparator_dut` interface that `sim/dut.json`'s `comparator-dr0001-layout` entry binds. See "Post-layout extraction for simulation" below. |
 | `erc-supply-spec.json` | The `klt erc` supply spec (issue #56, T1 item 11) — the declared stackup/vias/nets a `klt erc` run grades this block's *structural* power delivery from, with every field's justification in `erc-supply-spec.notes.md` (klt 0.6.0 rejects a `_comment` key). See "ERC" below. |
@@ -140,30 +141,34 @@ gen-compose` limitations hit here" for what was tried first.
    `connectivity[]` entry, and runs `klt gen-compose` **declare-only** — no
    `routing` block, so gen-compose places the blocks and validates every
    declared pin against their own reported ports without drawing metal.
-4. Writes `comparator.gds` and the full `gen-compose` JSON response, then
-   runs `route_nets.py` over the placed GDS to draw the body ties and route
-   every net (see "Routing" below).
+4. Writes `candidate/comparator.gds`, then runs `route_nets.py` to connect
+   body ties and route every net. Candidate placement and routing JSON go
+   to `_gen/` as scratch. The table below describes the delivered stream.
 
-### Reproducing it
+### Reproducing the candidate and the delivered DRC recheck
+
+Run from the repo root with the gf180mcuC PDK available. Install netgen
+1.5.133 as `netgen` on PATH for the cross-check. The example uses a pinned
+environment for both the CLI and the Python layout library.
 
 ```bash
-python3 layout/gen_comparator.py
-git status --short layout/          # should be empty: byte-reproducible
+uvx --from klayout-tools==0.10.10 --with klayout==0.30.14 python layout/gen_comparator.py
+uvx --from klayout-tools==0.10.10 --with klayout==0.30.14 python layout/run_lvs.py --candidate
+uvx --from klayout-tools==0.10.10 --with klayout==0.30.14 python layout/tests/test_route_nets.py
+git diff --exit-code -- layout/candidate
 ```
 
-That `git status` check is real, not aspirational: `route_nets.py` writes
-the stream with `SaveLayoutOptions.gds2_write_timestamps = False`, so the
-BGNLIB/BGNSTR clock readings (the only bytes that otherwise differ between
-two runs of an already-deterministic pipeline) are zeroed. It also holds
-across checkouts/worktrees, not just repeat runs in the same one:
-`gen_comparator.py` runs `klt gen-compose` with `cwd` set to `layout/` and
-`options.output` set to the relative name `"comparator.gds"`, so the
-response's own `gds_path` field (which `klt gen-compose` otherwise echoes
-back resolved against its process cwd) is committed as `"comparator.gds"`
-rather than baking in one checkout's absolute host path (#45).
+For byte reproducibility the router disables GDS timestamps and the candidate
+extraction report omits `timing` (per-stage wall-clock seconds). The candidate
+commands leave the delivered stream, placement, routing and LVS evidence alone.
+Omitting `--candidate` from `run_lvs.py` rewrites the delivered LVS reports.
 
-Requires `klt` on `PATH` and the `gf180mcuC` PDK variant resolvable (`klt
-pdk find --pdk gf180mcuC`) -- see "Toolchain" below for the exact pin.
+Run this command separately. It writes the dated report and **exits 3**
+because the delivered layout violates the newer rules.
+
+```bash
+uvx --from klayout-tools==0.10.10 --with klayout==0.30.14 python layout/run_drc.py
+```
 
 ## Devices: exact match, independently confirmed
 
@@ -240,17 +245,13 @@ single layer, two shapes closer than 0.30 µm must belong to the same net
 (`route_nets.check_spacing()`), and `klt drc` then re-checks it
 independently against the real deck.
 
-**Body ties are drawn here too.** Neither `mos_array` nor `diff_pair`
-reports a body/bulk port, and this PDK's extraction deck resolves an untied
-PMOS body to its own anonymous Nwell net (and every NMOS body to the deck's
-global `vsubs`) — against a reference netlist that ties them to `vdd`/`vss`
-that is a real LVS mismatch, not a naming nuance. `route_nets.plant_taps()`
-draws the missing ties: an Nwell tab extending each PMOS block's own well
-into the free channel beside it, carrying an `Nplus`-over-`Comp` tie up to
-a Metal1 pad, plus `Pplus`-over-`Comp` substrate ties in two inter-block
-gaps. Each tap pad then joins `vdd`/`vss` as an ordinary router pin — which
-is why those two rows of the table below carry more pins than the
-schematic declares.
+**Delivered body ties.** The original MOS generators provided no tap ports.
+The router extended each PMOS well into the channel beside it and connected
+an Nplus-over-Comp tie to `vdd`. It connected two Pplus-over-Comp substrate
+ties to `vss` in the first two gaps. These eight ties account for the extra
+pins in the table. A global substrate connection suffices for LVS, but two
+ties leave much of the device row outside the 20 µm reach. The candidate
+also connects each local cell tap, as described under [DRC signoff](#drc-signoff).
 
 **The table below is generated, not transcribed.** It is emitted by
 `layout/routing_table.py` straight from the committed
@@ -359,8 +360,7 @@ preamplifier output (which *lowers* measured noise) and at the comparator's
 true input node (`vinp`/`vinn`) — which *raises* measured kickback, already
 missing its target at nominal (7.60 mV vs. ≤ 5 mV,
 `sim/comparator-kickback/records/20260910-125341-4805118.md`). That
-asymmetry, not DRC/LVS cleanliness, is this layout's real risk, so it drove
-two concrete choices, both verifiable against the committed
+asymmetry drove two concrete choices, both verifiable against the committed
 `comparator.gen-compose.json` (placement) and `comparator.routing.json`
 (what was drawn where):
 
@@ -499,6 +499,9 @@ design's own device geometry (`rn_rp`'s DR-0001-mandated resistor length,
 therefore unchanged by issue #28 -- that section is its whole deliverable.
 
 ## LVS: `status: "match"`, `error_count: 0` (issue #40)
+
+This section describes the delivered stream with its original toolchain.
+See [candidate results](#candidate-results) for the 0.10.10 cross-check.
 
 `klt extract` + `klt lvs` (issues #22, #30 and #40, T1 checklist item 4) are
 run against the committed `comparator.gds` for real. Regenerate every step in
@@ -884,45 +887,69 @@ their overdrive ladders to it; see `sim/comparator-regeneration/`'s
 the measured kickback, in the direction `design/README.md`'s asymmetry
 note already predicted.
 
-## DRC signoff: `status: clean` (issue #20)
+## DRC signoff
 
-`python3 layout/run_drc.py` regenerates `layout/drc/comparator.drc.json`
-(committed evidence, `layout/lvs/`'s own sibling) by running
+Two runs on the **delivered** `comparator.gds` have the same input hash,
+`sha256:d668ccb543c4ec6482ee78fb00805a7472955944fce07022c505e78eeec6b8ed`.
+The [klt 0.5.0 report](drc/comparator.drc.json) recorded `clean` on deck
+`3c2f4e4b…`. The [2026-12-25 klt 0.10.10 report](drc/comparator.2026-12-25.drc.json)
+recorded **28 violations**. This latest result is the item-3 citation.
 
-```
-klt drc layout/comparator.gds --deck gf180mcu --top COMPARATOR --format json
-```
+| gf180mcu rule | Markers | Delivered geometry |
+|---|---:|---|
+| `comp.tap_distance.psub.lv.1` | 12 | Two substrate ties near x = 6.75 and 15.25 µm leave NCOMP more than 20 µm from a tie. |
+| `contact.width.1` | 8 | CO.1 fixes both dimensions at 0.22 µm. Each router tap used a 0.26 µm square. |
+| `poly2.enclosing.sab.1` | 4 | Both resistors have SAB flush with Poly2 along the long edges. SB.9 requires a 0.22 µm extension. |
+| `sab.separation.contact.1` | 4 | Resistor contacts sit 0.10 µm from SAB. SB.4 requires 0.15 µm. |
 
--- the gf180mcu deck `klt pdk find`/`klt deck hash` resolves for the
-installed PDK/`klt` build. Current result: **`status: "clean"`**,
-`violation_count: 0`, deck `content_hash:
-sha256:3c2f4e4be2524a0fe964cd1b2c4c171c0f904586c10eaa8c4ffe3511909e4706`
-(`klt deck hash --deck gf180mcu`; `klt` `0.5.0`) -- both fields are `klt
-drc`'s own output, read from the committed JSON's `provenance` block, not
-hand-added.
+The 0.5.0 deck checked only the minimum contact size. The router used the
+Via1 size for tap contacts, so that approximation hid all eight oversized
+cuts. The 0.10.10 run and the candidate use KLayout 0.30.14 and deck
+`sha256:7c0dac6079468624089ff27ed55de0b45b9718653d7798c26fff1833df1f848c`.
+[Item 3](../signoff/README.md#unmet--item-3-drc-clean) lists coverage gaps.
 
-### How DRC cleanliness is maintained
+### Candidate results
 
-`route_nets.py` is written so that a DRC-clean result is a property of the
-construction, not of a post-process:
+[Candidate GDS](candidate/comparator.gds) · [DRC](candidate/comparator.drc.json)
+· [Extraction](candidate/lvs/comparator.extract.json) · [LVS](candidate/lvs/comparator.lvs.json)
+· [Netgen](candidate/lvs/comparator.netgen.json)
 
-- Every drawn width, via size, enclosure and spacing constant in that
-  module clears the gf180mcu deck's own minimum with margin (its module
-  docstring lists the deck rule each one is derived from).
-- Trunks are vertically pitched (`TRACK_PITCH_UM`), risers are horizontally
-  separated by construction (the two-row rule plus the escape stubs in
-  `classify()`), and the two never share a layer -- so the only remaining
-  same-layer neighbours are within one net.
-- `check_spacing()` asserts exactly that invariant over the whole drawn
-  result *before* anything is written: on any single layer, two shapes
-  closer than `MIN_SPACE_UM` must belong to the same net. It raises rather
-  than emitting a violating GDS.
-- `klt drc` against the real deck then re-checks it independently, inline
-  at the end of `gen_comparator.py` and again as the standalone
-  `run_drc.py` that writes the committed artifact. Both runs go through the
-  same `run_drc.run_drc(path)` helper -- the deck, the top cell, and the
-  `klt drc` 0/3 exit-code contract have exactly one home, and only the
-  standalone script adds the report-writing step (`write_report()`).
+**DRC is clean under klt 0.10.10.** The corrected router draws 0.22 µm
+contacts and uses the 0.10.10 resistor cells with the SAB extension and
+contact clearance. On each MOS block a Metal1 strap on either side joins
+the generated `TAP_PAD*` contacts to a supply riser. Shortening the source
+and drain escape stubs from 0.70 to 0.15 µm clears the adjacent input-pair
+taps. Channel links reserve space for the wider via pads.
+
+The deck's tap-distance check can miss the far end of a long active polygon.
+[`test_route_nets.py`](tests/test_route_nets.py) checks the entire NCOMP
+region against a 20 µm radius around substrate ties. It also follows only
+contacts, vias and metal to check that all 46 substrate ties reach `vss`
+and all 34 well ties reach `vdd`, including ties drawn inside generated cells.
+
+**KLayout LVS matches** `design/comparator.spice` with 29/29 devices, 20/20
+nets and 8/8 pins. Pin order and drawn device dimensions pass the separate
+contract checks. **Netgen 1.5.133 reports a mismatch** with 110
+`device.property` errors. All have a reference value of zero.
+
+- For 27 MOS devices, `subckt-call` conversion retains L and W and omits the
+  schematic's AS, AD, PS and PD expressions. Netgen compares the extracted
+  diffusion areas and perimeters to zero (27 × 4 = 108 errors). KLayout
+  treats these as secondary parameters. Even the schematic expressions
+  assume 0.18 µm diffusion length while the layout uses 0.50 µm.
+- For both resistors, conversion supplies a placeholder value of zero.
+  Netgen compares each to 120,000 Ω. KLayout excludes this value and
+  reports the exclusion.
+
+As a control, running 0.10.10 on a scratch copy of the delivered stream
+produced the same netgen `mismatches` array. The extracted SPICE cards
+were identical after excluding comments. The older [delivered netgen
+report](lvs/comparator.netgen.json) grouped its findings in one unparsed
+error whose raw text shows both resistor values.
+
+The corrected stream has its own hash. The delivered LEF, ERC, parasitics
+and corner results do not qualify this candidate. Recheck the layout after
+the pending redesign (#112) before replacing the delivered artifacts.
 
 ### Superseded: the 12 `metal1.space.1` violations #20 closed
 
@@ -963,43 +990,12 @@ True)`, which `route_nets.route()` does) silently leaves the original
 geometry in its child cell while adding new geometry over it, with no error
 raised anywhere.
 
-### Deck coverage gaps (enumerated, not silently omitted)
+### Historical deck coverage
 
-Per `layout/drc/comparator.drc.json`'s own `coverage` block (regenerate and
-re-read it rather than trusting this prose):
-
-- **Checked layers** (9): `21/0` Nwell, `22/0` Comp, `30/0` Poly2, `33/0`
-  Contact, `34/0` Metal1, `35/0` Via1, `36/0` Metal2, `38/0` Via2, `42/0`
-  Metal3. Completing the routing *added* Metal2/Via2/Metal3 coverage
-  (`metal2.*`, `via2.*`, `metal3.*` and their enclosure rules now run on
-  real geometry, where before #30 they were in the skipped list for want of
-  any shape on those layers).
-- **Rules skipped** (21, all because their own layer -- Metal4/5, MetalTop,
-  Via3/4, MiM, bond pad -- never appears in this design at all, not because
-  the deck cannot check them): `metal{4,5}.{width,space}.1`,
-  `metaltop.{width,space}.1`, `via{3,4}.{width,space}.1`, the
-  `metal{3,4,5}.enclosing.via{3,4}.1` family, `mim.*`,
-  `pad.enclosing.metal5.1`, `comp.{width,space}.mv.1` (medium-voltage
-  `Comp` -- this design is 3.3 V only, per `CLAUDE.md`'s rail discipline),
-  `bjt.separation.comp.1` (no BJT devices here).
-- **Layers present in the stream with no deck rule at all**: `31/0`, `32/0`,
-  `34/10`, `42/10`, `49/0`, `62/0`, `110/5` -- implant layers the deck
-  models through the devices that require them, plus `klt gen`'s own
-  pin/label/text and cell-boundary marker layers and `route_nets.py`'s own
-  Metal3 net-label layer (`42/10`). Not physical mask geometry, outside this
-  deck's DRC scope by design.
-- **Known approximations in the gf180mcu deck itself** (from
-  `klayout_tools/decks/gf180mcu.py`'s own module docstring -- these could
-  theoretically under- or over-report on a *different* layout):
-  `contact.width.1`/`via1.width.1` check only the minimum half of a
-  min/max-size rule (a fixed-size square in the real deck); `via1.space.1`
-  uses the ordinary two-via threshold (0.26 µm) everywhere, not the tighter
-  >=4x4-array threshold (0.36 µm) the official rule applies in that context
-  (no via array of that density exists in this design); `poly2.space.1`
-  does not distinguish "space on `Comp`" from "space on field" sub-cases.
-  `route_nets.py`'s own drawn geometry is deliberately clear of all three
-  caveats: single isolated vias (never arrays), fixed-size via squares, and
-  no drawn Poly2 at all.
+The [0.5.0 envelope](drc/comparator.drc.json) lists 21 skipped rules and
+seven drawn layers without rules, including the implants and SAB. For the
+0.10.10 runs, see the full `coverage` objects in the reports above, including
+`rules_skipped`, `layers_in_stream_without_rules` and `approximated_rules`.
 
 ## ERC (T1 item 11): the structural power-delivery read
 
@@ -1137,6 +1133,8 @@ this file asserts on its own.
 
 ## Toolchain
 
+- `klayout-tools==0.10.10`, `klayout==0.30.14` for the dated DRC report
+  and candidate, with netgen 1.5.133 for the candidate cross-check.
 - `klt` `0.6.0+g28c362e9b021` for the #40 LVS runs (git commit
   `28c362e9b0212efd380bd511d9989f523ab70bc3`, `is_release: false`, recorded
   by `lvs/*.json`'s own `provenance.klt_version` -- the earlier runs in this
@@ -1154,7 +1152,7 @@ this file asserts on its own.
   hosts and is not itself a defect; there is still no `toolchain.json` pin
   the way `sim/`'s ngspice/PDK pin or `gf180-sar-adc/layout/toolchain.json`
   are -- a natural follow-up, not attempted here. The committed
-  `drc/comparator.drc.json` and `lvs/comparator.lvs.json` record the deck's
+  `drc/*.drc.json` and `lvs/comparator.lvs.json` record the deck's
   `content_hash` and both netlists' `sha256` directly (each tool's own
   provenance fields, not hand-added) -- those hashes, not a `klt` version
   string, are what actually pin signoff reproducibility.
@@ -1175,12 +1173,7 @@ flattened into it; no remaining sub-cell hierarchy), with the two routing
 channels visible as horizontal Metal3 track bundles above and below the
 device row. Device count/type sanity check: see "Devices" above (`klt
 extract`'s independent re-derivation, an exact match to DR-0001). The three
-scripted checks, each writing its own committed evidence:
-
-```bash
-python3 layout/gen_comparator.py        # regenerates the GDS (+ inline klt drc)
-python3 layout/routing_table.py --check # README routing table vs. the evidence
-python3 layout/run_drc.py               # status: clean, violation_count: 0
-python3 layout/run_lvs.py               # klt lvs status: match, error_count: 0; interface + device-geometry contracts OK; see "LVS" above
-git status --short layout/              # should be empty: byte-reproducible
-```
+checks for candidate generation, LVS and the delivered DRC recheck are
+[above](#reproducing-the-candidate-and-the-delivered-drc-recheck). Use
+`python3 layout/routing_table.py --check` to verify this README against
+the delivered routing evidence.

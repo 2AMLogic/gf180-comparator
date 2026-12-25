@@ -1,0 +1,603 @@
+{
+  "body_verification": {
+    "device_classes": [],
+    "device_count": 0,
+    "finding_count": 0,
+    "findings": [],
+    "inspected_count": 27,
+    "reason": null,
+    "status": "verified"
+  },
+  "category_counts": {
+    "device.geometry_not_compared": 1,
+    "device.placeholder_value": 1,
+    "topology.flattened": 1
+  },
+  "category_error_counts": {},
+  "constant_nets_applied": null,
+  "counts": {
+    "devices": {
+      "layout": 29,
+      "matched": 29,
+      "reference": 29
+    },
+    "nets": {
+      "layout": 20,
+      "matched": 20,
+      "reference": 20
+    },
+    "pins": {
+      "layout": 8,
+      "matched": 8,
+      "reference": 8
+    }
+  },
+  "device_classes": [
+    "nfet",
+    "pfet",
+    "bjt",
+    "cap_mim_2f0_m4m5_noshield",
+    "cap_nmos_03v3",
+    "cap_nmos_03v3_dn",
+    "cap_pmos_03v3",
+    "cap_pmos_03v3_dn",
+    "cap_nmos_06v0",
+    "cap_nmos_06v0_dn",
+    "cap_pmos_06v0",
+    "cap_pmos_06v0_dn",
+    "cap_nmos_03v3_b",
+    "cap_pmos_03v3_b",
+    "cap_nmos_06v0_b",
+    "cap_pmos_06v0_b",
+    "resistor",
+    "diode_nd2ps_06v0",
+    "diode_pd2nw_06v0",
+    "diode_nd2ps_03v3",
+    "diode_pd2nw_03v3",
+    "sc_diode"
+  ],
+  "device_parameter_coverage": [
+    {
+      "class": "NFET",
+      "compared": [
+        "L",
+        "W"
+      ],
+      "device_kind": "mos",
+      "layout_devices": 15,
+      "not_compared": [
+        {
+          "parameter": "AS",
+          "reason": "secondary"
+        },
+        {
+          "parameter": "AD",
+          "reason": "secondary"
+        },
+        {
+          "parameter": "PS",
+          "reason": "secondary"
+        },
+        {
+          "parameter": "PD",
+          "reason": "secondary"
+        }
+      ],
+      "reference_devices": 15
+    },
+    {
+      "class": "PFET",
+      "compared": [
+        "L",
+        "W"
+      ],
+      "device_kind": "mos",
+      "layout_devices": 12,
+      "not_compared": [
+        {
+          "parameter": "AS",
+          "reason": "secondary"
+        },
+        {
+          "parameter": "AD",
+          "reason": "secondary"
+        },
+        {
+          "parameter": "PS",
+          "reason": "secondary"
+        },
+        {
+          "parameter": "PD",
+          "reason": "secondary"
+        }
+      ],
+      "reference_devices": 12
+    },
+    {
+      "class": "ppolyf_u_1k",
+      "compared": [],
+      "device_kind": "resistor",
+      "layout_devices": 2,
+      "not_compared": [
+        {
+          "parameter": "R",
+          "reason": "placeholder_value"
+        },
+        {
+          "parameter": "L",
+          "reason": "secondary"
+        },
+        {
+          "parameter": "W",
+          "reason": "secondary"
+        },
+        {
+          "parameter": "A",
+          "reason": "secondary"
+        },
+        {
+          "parameter": "P",
+          "reason": "secondary"
+        }
+      ],
+      "reference_devices": 2
+    }
+  ],
+  "engine": "klayout",
+  "environment": {
+    "engine": "klayout",
+    "engine_version": "0.30.14",
+    "extracted_netlist": null,
+    "layout_netlist_closure": [
+      {
+        "path": null,
+        "scope": "external",
+        "sha256": "dbcea86e82f182129975a2b64007c37a2fef28da328eb420d6535e680d0a4d99"
+      }
+    ],
+    "layout_sha256": "dbcea86e82f182129975a2b64007c37a2fef28da328eb420d6535e680d0a4d99",
+    "netgen_binary": null,
+    "reference_netlist_closure": [
+      {
+        "path": "design/comparator.spice",
+        "scope": "repo",
+        "sha256": "0df618e73b1f0736aac33c786eac58e5a7381f55b3a4e41dc4eb56d9a8ad0d8a"
+      }
+    ],
+    "reference_sha256": "0df618e73b1f0736aac33c786eac58e5a7381f55b3a4e41dc4eb56d9a8ad0d8a"
+  },
+  "error_count": 0,
+  "hints_applied": null,
+  "ignored_layers": [],
+  "layout": {
+    "path": null,
+    "scope": "external"
+  },
+  "mismatch_count": 3,
+  "mismatches": [
+    {
+      "category": "device.geometry_not_compared",
+      "circuit": null,
+      "description": "device class 'ppolyf_u_1k' is a resistor class, whose ['A', 'L', 'P', 'W'] parameter(s) KLayout declares *secondary*: kdb.NetlistComparer compares primary parameters only, so none of them took part in this compare and each is NOT verified -- this resistor's geometry could differ between the two sides by any amount and this run would still report 'match'. No parameter of this class was compared at all: the remaining parameter(s) were separately excluded from this run (see the device.placeholder_value/device.parameter_excluded entries), so the two sides were paired on topology alone. Name them in options.compare_parameters to compare them (see docs/cli/lvs.md, 'device.geometry_not_compared')",
+      "details": {
+        "compared_parameters": [],
+        "device_kind": "resistor",
+        "layout_devices": 2,
+        "not_compared_parameters": [
+          "A",
+          "L",
+          "P",
+          "W"
+        ],
+        "reference_devices": 2
+      },
+      "device": {
+        "class": "ppolyf_u_1k",
+        "layout": null,
+        "reference": null
+      },
+      "instance": null,
+      "net": null,
+      "property": null,
+      "severity": "warning",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.placeholder_value",
+      "circuit": null,
+      "description": "reference device class 'PPOLYF_U_1K' was converted from a subcircuit call (request.reference.form: \"subckt-call\"), so its 'R' value is the literal 0 placeholder on all 2 reference instance(s) -- klt lvs has no PDK sheet-resistance/capacitance-per-area data to compute a real one. 'R' was therefore excluded from this compare on both sides (layout: 2 instance(s), R 120000) and the two sides were paired on topology alone -- that dimension of the compare is not independently verified. Supply a reference in the plain-element form carrying real 'R' values to compare it (see docs/cli/lvs.md, 'device.placeholder_value')",
+      "details": {
+        "device_kind": "resistor",
+        "layout_devices": 2,
+        "layout_values": [
+          120000.0
+        ],
+        "parameter": "R",
+        "reference_devices": 2
+      },
+      "device": {
+        "class": "PPOLYF_U_1K",
+        "layout": null,
+        "reference": null
+      },
+      "instance": null,
+      "net": null,
+      "property": null,
+      "severity": "warning",
+      "side": "reference",
+      "subcircuit": null
+    },
+    {
+      "category": "topology.flattened",
+      "circuit": null,
+      "description": "options.flatten_reference flattened the reference netlist before comparing: 3 circuit(s) were collapsed into 1 top-level circuit(s), substituting every subcircuit-call instance in place -- this compare verified topology only after removing the original hierarchy boundaries on this side (see docs/cli/lvs.md, \"topology.flattened\")",
+      "details": null,
+      "device": null,
+      "instance": null,
+      "net": null,
+      "property": null,
+      "severity": "warning",
+      "side": "reference",
+      "subcircuit": null
+    }
+  ],
+  "mismatches_omitted": false,
+  "net_correspondence": [
+    {
+      "layout": "AON",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 17,
+      "layout_structural_id": "$13.g,$14.d,$28.a",
+      "pin": false,
+      "reference": "AON",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 9,
+      "reference_structural_id": "A.IP.d,A.N.a,L.2.g"
+    },
+    {
+      "layout": "AOP",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 13,
+      "layout_structural_id": "$15.d,$29.a,$9.g",
+      "pin": false,
+      "reference": "AOP",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 8,
+      "reference_structural_id": "A.IN.d,A.P.a,L.1.g"
+    },
+    {
+      "layout": "ATAIL",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 15,
+      "layout_structural_id": "$10.d,$14.s,$15.s",
+      "pin": false,
+      "reference": "A_ATAIL",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 10,
+      "reference_structural_id": "A.IN.s,A.IP.s,A.T.d"
+    },
+    {
+      "layout": "CLK",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 2,
+      "layout_structural_id": "$12.g,$16.g,$17.g,$19.g,$21.g",
+      "pin": true,
+      "reference": "CLK",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 2,
+      "reference_structural_id": "L.10.g,L.7.g,L.8.g,L.9.g,L.TL.g"
+    },
+    {
+      "layout": "DOUT",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 4,
+      "layout_structural_id": "$2.d,$23.d,$27.g,$3.d,$7.g",
+      "pin": true,
+      "reference": "DOUT",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 4,
+      "reference_structural_id": "L.A1N.d,L.A2N.d,L.A2P.d,L.B2N.g,L.B2P.g"
+    },
+    {
+      "layout": "DOUTB",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 5,
+      "layout_structural_id": "$23.g,$27.d,$3.g,$6.d,$7.d",
+      "pin": true,
+      "reference": "DOUTB",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 5,
+      "reference_structural_id": "L.A2N.g,L.A2P.g,L.B1N.d,L.B2N.d,L.B2P.d"
+    },
+    {
+      "layout": "IBIAS",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 3,
+      "layout_structural_id": "$10.g,$4.d,$4.g",
+      "pin": true,
+      "reference": "IBIAS",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 3,
+      "reference_structural_id": "A.B.d,A.B.g,A.T.g"
+    },
+    {
+      "layout": "LTAIL",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 14,
+      "layout_structural_id": "$12.d,$13.s,$9.s",
+      "pin": false,
+      "reference": "L_LTAIL",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 11,
+      "reference_structural_id": "L.1.s,L.2.s,L.TL.d"
+    },
+    {
+      "layout": "MN",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 12,
+      "layout_structural_id": "$16.d,$8.s,$9.d",
+      "pin": false,
+      "reference": "L_MN",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 12,
+      "reference_structural_id": "L.1.d,L.3.s,L.9.d"
+    },
+    {
+      "layout": "MP",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 16,
+      "layout_structural_id": "$11.s,$13.d,$19.d",
+      "pin": false,
+      "reference": "L_MP",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 13,
+      "reference_structural_id": "L.10.d,L.2.d,L.4.s"
+    },
+    {
+      "layout": "NA",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 18,
+      "layout_structural_id": "$22.d,$23.s",
+      "pin": false,
+      "reference": "L_NA",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 18,
+      "reference_structural_id": "L.A1P.d,L.A2P.s"
+    },
+    {
+      "layout": "NB",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 19,
+      "layout_structural_id": "$26.d,$27.s",
+      "pin": false,
+      "reference": "L_NB",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 19,
+      "reference_structural_id": "L.B1P.d,L.B2P.s"
+    },
+    {
+      "layout": "QN",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 11,
+      "layout_structural_id": "$11.g,$17.d,$20.d,$24.g,$25.g,$5.g,$8.d",
+      "pin": false,
+      "reference": "L_QN",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 14,
+      "reference_structural_id": "L.3.d,L.4.g,L.5.d,L.6.g,L.7.d,L.IN2.g,L.IP2.g"
+    },
+    {
+      "layout": "QP",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 9,
+      "layout_structural_id": "$1.g,$11.d,$18.g,$20.g,$21.d,$25.d,$8.g",
+      "pin": false,
+      "reference": "L_QP",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 15,
+      "reference_structural_id": "L.3.g,L.4.d,L.5.g,L.6.d,L.8.d,L.IN1.g,L.IP1.g"
+    },
+    {
+      "layout": "SN",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 10,
+      "layout_structural_id": "$24.d,$26.g,$5.d,$6.g",
+      "pin": false,
+      "reference": "L_SN",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 17,
+      "reference_structural_id": "L.B1N.g,L.B1P.g,L.IN2.d,L.IP2.d"
+    },
+    {
+      "layout": "SP",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 8,
+      "layout_structural_id": "$1.d,$18.d,$2.g,$22.g",
+      "pin": false,
+      "reference": "L_SP",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 16,
+      "reference_structural_id": "L.A1N.g,L.A1P.g,L.IN1.d,L.IP1.d"
+    },
+    {
+      "layout": "VDD",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 6,
+      "layout_structural_id": "$16.b,$16.s,$17.b,$17.s,$18.b,$18.s,$19.b,$19.s,$20.b,$20.s,$21.b,$21.s,$22.b,$22.s,$23.b,$24.b,$24.s,$25.b,$25.s,$26.b,$26.s,$27.b,$28.b,$29.b",
+      "pin": true,
+      "reference": "VDD",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 6,
+      "reference_structural_id": "A.N.b,A.P.b,L.10.b,L.10.s,L.5.b,L.5.s,L.6.b,L.6.s,L.7.b,L.7.s,L.8.b,L.8.s,L.9.b,L.9.s,L.A1P.b,L.A1P.s,L.A2P.b,L.B1P.b,L.B1P.s,L.B2P.b,L.IP1.b,L.IP1.s,L.IP2.b,L.IP2.s"
+    },
+    {
+      "layout": "VINN",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 1,
+      "layout_structural_id": "$15.g",
+      "pin": true,
+      "reference": "VINN",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 1,
+      "reference_structural_id": "A.IN.g"
+    },
+    {
+      "layout": "VINP",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 0,
+      "layout_structural_id": "$14.g",
+      "pin": true,
+      "reference": "VINP",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 0,
+      "reference_structural_id": "A.IP.g"
+    },
+    {
+      "layout": "VSS",
+      "layout_anchor": null,
+      "layout_circuit": "COMPARATOR",
+      "layout_id": 7,
+      "layout_structural_id": "$1.b,$1.s,$10.b,$10.s,$11.b,$12.b,$12.s,$13.b,$14.b,$15.b,$2.b,$2.s,$28.w,$29.w,$3.b,$3.s,$4.b,$4.s,$5.b,$5.s,$6.b,$6.s,$7.b,$7.s,$8.b,$9.b",
+      "pin": true,
+      "reference": "VSS",
+      "reference_anchor": null,
+      "reference_circuit": "COMPARATOR_DUT",
+      "reference_id": 7,
+      "reference_structural_id": "A.B.b,A.B.s,A.IN.b,A.IP.b,A.N.w,A.P.w,A.T.b,A.T.s,L.1.b,L.2.b,L.3.b,L.4.b,L.A1N.b,L.A1N.s,L.A2N.b,L.A2N.s,L.B1N.b,L.B1N.s,L.B2N.b,L.B2N.s,L.IN1.b,L.IN1.s,L.IN2.b,L.IN2.s,L.TL.b,L.TL.s"
+    }
+  ],
+  "options": {
+    "anchor_top_level_pins": null,
+    "combine_devices": false,
+    "combine_devices_max_attempts": 25,
+    "combine_devices_per_circuit": null,
+    "compare_mos_flavour": false,
+    "compare_parameters": null,
+    "finfet_bulk": null,
+    "flatten_layout": false,
+    "flatten_reference": true,
+    "ignore_mos_bulk": false,
+    "netgen_setup": null,
+    "normalize_stacks": false,
+    "parameter_tolerance": null,
+    "power_connectivity": null,
+    "strict_top_level_pin_count": false,
+    "supply_nets": [
+      "GND",
+      "VCC",
+      "VDD",
+      "VGND",
+      "VPWR",
+      "VSS"
+    ]
+  },
+  "parameter_tolerance": null,
+  "pin_set_difference": {
+    "deck_synthesized_layout_pins": [],
+    "layout_only_pins": [],
+    "layout_only_pins_count": 0,
+    "layout_only_pins_truncated": false,
+    "reference_only_pins": [],
+    "reference_only_pins_count": 0,
+    "reference_only_pins_truncated": false
+  },
+  "power_connectivity": {
+    "excluded_pins": [],
+    "expected_nets": null,
+    "finding_count": 0,
+    "findings": [],
+    "instance_count": 0,
+    "power_pins": [],
+    "power_pins_derivation": null,
+    "reason": "reference.form is 'subckt-call', whose reference netlist carries its own power/ground pins and nets -- they take part in the ordinary compare, so this check (which exists to cover the signal-only 'gate-level-verilog' form) does not apply",
+    "status": "unchecked",
+    "substrate_pin_method": null,
+    "unchecked_expected_pins": [],
+    "well_pin_method": null
+  },
+  "provenance": {
+    "deck": {
+      "content_hash": "sha256:7c0dac6079468624089ff27ed55de0b45b9718653d7798c26fff1833df1f848c",
+      "name": "gf180mcu",
+      "options": {
+        "metal_top": "9K",
+        "mim_cap": "cap_mim_2f0_m4m5_noshield",
+        "poly_res": "1k"
+      },
+      "options_explicit": {
+        "metal_top": false,
+        "mim_cap": false,
+        "poly_res": false
+      },
+      "options_hash": "sha256:6a7dc7660a470994263c5ca8ace6d8ac8c605d77e6876a9c5490949de6e7cb05",
+      "released": true
+    },
+    "input": {
+      "content_hash": "sha256:dbcea86e82f182129975a2b64007c37a2fef28da328eb420d6535e680d0a4d99",
+      "role": "netlist"
+    },
+    "klayout_version": "0.30.14",
+    "klayout_version_mismatch": false,
+    "klt_git_commit": "a798840becfaaf58afc60767ee10e6721539611d",
+    "klt_reinstall_spec": "klayout-tools==0.10.10",
+    "klt_version": "0.10.10",
+    "pdk": null
+  },
+  "reference": {
+    "path": "design/comparator.spice",
+    "scope": "repo"
+  },
+  "reference_conversion": {
+    "deck": "gf180mcu",
+    "device_map": null,
+    "form": "subckt-call"
+  },
+  "reference_top": "COMPARATOR_DUT",
+  "schema_version": 3,
+  "status": "match",
+  "top": "COMPARATOR",
+  "top_level_pin_anchoring": {
+    "anchored_pin_count": 0,
+    "enabled": false
+  },
+  "warnings": []
+}
