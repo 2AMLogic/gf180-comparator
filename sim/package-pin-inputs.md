@@ -62,13 +62,18 @@ in [`comparator-kickback/`](comparator-kickback/).
 ## Consumer status
 
 - **Specification read:** `gf180-tiny10-mcu`
-  [`spec/target-spec.md` at `223f803`](https://github.com/2AMLogic/gf180-tiny10-mcu/blob/223f803ccff07b9365229bb42b2d06088ae17234/spec/target-spec.md),
-  the head of its PR #11, read 2026-12-23. That PR was open. The document calls itself
-  proposed until the PR merges and the operator ratifies it. Row A7 asks for at most
-  15 mV (3σ) with both inputs at 1.65 V. Open item O4 asks for the other input
-  voltages and for 10 kΩ kickback.
+  [`spec/target-spec.md` at `bf1982e`](https://github.com/2AMLogic/gf180-tiny10-mcu/blob/bf1982e37db9769f8e68b10b08b930e708dadcda/spec/target-spec.md),
+  the head of its `main`, read 2026-12-25. Its status line reads PARTIALLY RATIFIED
+  on merge of its PR #11 (merged 2026-12-23), after the operator ratifies it, and
+  proposed until then. The open rows O1 to O14 and every stretch entry are not
+  ratified. Row A6 asks that the inputs are sampled on every I/O clock and the
+  result reaches the status bit within 2 I/O clocks. Row A7 asks for at most
+  15 mV (3σ). Both are open under O4, which asks for a stated source impedance and
+  an error budget for the whole input path that adds offset, kickback and layout
+  effects, across input voltage and with a repeating 8 MHz strobe. O4 does not name
+  a 10 kΩ load; the 10 kΩ bench above is this block's own choice.
 - **Registry read:** the `gf180-tiny10-mcu` entry in
-  [`repos.yml` at `f3eb72b`](https://github.com/2AMLogic/.loom/blob/f3eb72b5cf3d022e5bb395a16806283d244a55b7/repos.yml#L1794-L1802)
+  [`repos.yml` at `0b5aaeb`](https://github.com/2AMLogic/.loom/blob/0b5aaeb6045588214828e97bda8b2d03a30081a7/repos.yml#L2196-L2205)
   lists no `consumes` edge to this block, so [`spec/consumers.md`](../spec/consumers.md)
   has no section for it.
 
