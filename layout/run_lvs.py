@@ -79,6 +79,7 @@ not this script's own stdout, which is a human-readable summary only.
 Usage
 -----
     python3 layout/run_lvs.py
+    python3 layout/run_lvs.py --candidate  # GDS and lvs/ under layout/candidate/
 
 Requires `klt` on `PATH` and the `gf180mcuC` PDK variant resolvable (same
 pin as `layout/gen_comparator.py` -- see `layout/README.md`'s "Toolchain").
@@ -95,6 +96,7 @@ not a second verdict).
 
 from __future__ import annotations
 
+import argparse
 import collections
 import json
 import os
@@ -103,20 +105,15 @@ import shutil
 import subprocess
 import sys
 
-from layout_common import (  # noqa: F401  (re-exported for importers)
-    DECK, GDS, HERE, INTERFACE_PINS, REPO_ROOT, TOP, declared_subckts,
-    logical_lines, run_extract, split_tokens,
+from layout_common import (
+    CANDIDATE_GDS, DECK, GDS, HERE, INTERFACE_PINS, REPO_ROOT, TOP, declared_subckts,
+    logical_lines, require_layout_tools, run_extract, split_tokens,
 )
 
 OUTDIR = os.path.join(HERE, "lvs")
 REFERENCE = os.path.join(REPO_ROOT, "design", "comparator.spice")
 
-EXTRACT_NETLIST = os.path.join(OUTDIR, "comparator.extracted.spice")
-EXTRACT_REPORT = os.path.join(OUTDIR, "comparator.extract.json")
-LVS_REQUEST = os.path.join(OUTDIR, "comparator.lvs.request.json")
-LVS_REPORT = os.path.join(OUTDIR, "comparator.lvs.json")
-NETGEN_REQUEST = os.path.join(OUTDIR, "comparator.netgen.request.json")
-NETGEN_REPORT = os.path.join(OUTDIR, "comparator.netgen.json")
+EXTRACT_NETLIST = "comparator.extracted.spice"
 
 REFERENCE_TOP = "comparator_dut"
 
@@ -167,7 +164,7 @@ _TRAILING_UNITS = ("m", "meter", "meters")
 _LITERAL_RE = re.compile(r"([+-]?[0-9.]+(?:[eE][+-]?[0-9]+)?)\s*([A-Za-z]*)")
 
 
-def lvs_request(engine: str, **options: object) -> dict:
+def lvs_request(engine: str, outdir: str = OUTDIR, **options: object) -> dict:
     """The `klt.lvs.request/1` document comparing this block's extracted
     layout netlist against `design/comparator.spice`'s `comparator_dut`,
     for `engine` (`"klayout"` or `"netgen"`) -- the single source of truth
@@ -184,12 +181,12 @@ def lvs_request(engine: str, **options: object) -> dict:
         "schema": "klt.lvs.request/1",
         "engine": engine,
         "layout": {
-            "netlist": os.path.relpath(EXTRACT_NETLIST, OUTDIR),
+            "netlist": EXTRACT_NETLIST,
             "top": TOP,
             "deck": DECK,
         },
         "reference": {
-            "netlist": os.path.relpath(REFERENCE, OUTDIR),
+            "netlist": os.path.relpath(REFERENCE, outdir),
             "top": REFERENCE_TOP,
             "form": "subckt-call",
             "deck": DECK,
@@ -231,18 +228,19 @@ def run_lvs_request(request: dict, request_path: str, report_path: str,
     return report, proc.returncode
 
 
-def run_lvs() -> tuple[dict, int]:
+def run_lvs(outdir: str = OUTDIR) -> tuple[dict, int]:
     # flatten_reference: design/comparator.spice's comparator_dut is a
     # two-level hierarchy (XA/XL instances of comparator_dut_analog /
     # comparator_dut_latch); klt extract's layout-side output is always
     # flat. Without it, every sub-circuit reports an unmatchable `topology`
     # finding instead of the real connectivity comparison -- see
     # docs/cli/lvs.md's `options.flatten_reference`.
-    request = lvs_request("klayout", flatten_reference=True)
-    return run_lvs_request(request, LVS_REQUEST, LVS_REPORT)
+    request = lvs_request("klayout", outdir, flatten_reference=True)
+    return run_lvs_request(request, os.path.join(outdir, "comparator.lvs.request.json"),
+                           os.path.join(outdir, "comparator.lvs.json"))
 
 
-def run_netgen_crosscheck() -> dict | None:
+def run_netgen_crosscheck(outdir: str = OUTDIR) -> dict | None:
     """Compare the SAME two netlists through `klt lvs`'s second engine,
     `"netgen"` (`RTimothyEdwards/netgen`) -- an entirely separate comparator
     implementation, not `klayout.db.NetlistComparer`.
@@ -261,9 +259,10 @@ def run_netgen_crosscheck() -> dict | None:
     # `options` block -- `flatten_reference` is the klayout engine's own
     # hierarchy workaround (see run_lvs() above), not something asked of
     # netgen.
-    request = lvs_request("netgen")
-    report, _ = run_lvs_request(request, NETGEN_REQUEST, NETGEN_REPORT,
-                                label="klt lvs (netgen)")
+    request = lvs_request("netgen", outdir)
+    report, _ = run_lvs_request(
+        request, os.path.join(outdir, "comparator.netgen.request.json"),
+        os.path.join(outdir, "comparator.netgen.json"), label="klt lvs (netgen)")
     return report
 
 
@@ -503,9 +502,18 @@ def check_device_geometry_contract(extract_report: dict) -> list[str]:
 
 
 def main() -> int:
-    os.makedirs(OUTDIR, exist_ok=True)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--candidate", action="store_true",
+                        help="read and write only the candidate layout and its reports")
+    args = parser.parse_args()
+    if args.candidate:
+        require_layout_tools()
+    gds = CANDIDATE_GDS if args.candidate else GDS
+    outdir = os.path.join(os.path.dirname(gds), "lvs")
+    os.makedirs(outdir, exist_ok=True)
 
-    extract_report = run_extract(EXTRACT_NETLIST, EXTRACT_REPORT)
+    extract_report = run_extract(os.path.join(outdir, EXTRACT_NETLIST),
+                                 os.path.join(outdir, "comparator.extract.json"), gds=gds)
     print(f"klt extract: {extract_report['status']} -- "
           f"{extract_report['device_count']} devices "
           f"({extract_report['device_counts']}), "
@@ -533,7 +541,7 @@ def main() -> int:
         for (device_class, l_um, w_um), count in sorted(census.items()):
             print(f"  {count} x {device_class}  L={l_um:g}um W={w_um:g}um")
 
-    lvs_report, lvs_exit = run_lvs()
+    lvs_report, lvs_exit = run_lvs(outdir)
     print(f"klt lvs: status={lvs_report['status']} "
           f"mismatch_count={lvs_report['mismatch_count']} "
           f"error_count={lvs_report['error_count']} "
@@ -541,10 +549,10 @@ def main() -> int:
     print(f"engine={lvs_report['engine']} "
           f"engine_version={lvs_report['environment']['engine_version']}")
 
-    netgen_report = run_netgen_crosscheck()
+    netgen_report = run_netgen_crosscheck(outdir)
     if netgen_report is None:
         print("netgen cross-check: skipped (no `netgen` binary on PATH) -- "
-              f"{os.path.relpath(NETGEN_REPORT, REPO_ROOT)} left as committed")
+              "previous report left untouched")
     else:
         print(f"netgen cross-check: status={netgen_report['status']} "
               f"error_count={netgen_report['error_count']} "

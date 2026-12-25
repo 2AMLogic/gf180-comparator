@@ -12,6 +12,7 @@ any other status fails closed (klt's own code, or 1 if klt exited 0).
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
 import subprocess
@@ -73,6 +74,32 @@ class RunDrcContract(unittest.TestCase):
                     run_drc.run_drc()
             self.assertIn(f"exit {code}", str(cm.exception))
             self.assertEqual(err.getvalue(), "boom\n")
+
+
+class CandidateEvidence(unittest.TestCase):
+    def test_same_deck_separate_inputs(self):
+        candidate = LAYOUT / "candidate"
+        delivered = json.loads(Path(run_drc.REPORT).read_text())
+        drc = json.loads((candidate / "comparator.drc.json").read_text())
+        self.assertEqual(drc["provenance"]["deck"], delivered["provenance"]["deck"])
+        self.assertEqual(drc["status"], "clean")
+        self.assertEqual(delivered["status"], "violations")
+        for folder, report in ((LAYOUT, delivered), (candidate, drc)):
+            digest = hashlib.sha256((folder / "comparator.gds").read_bytes()).hexdigest()
+            self.assertEqual(report["provenance"]["input"]["content_hash"], "sha256:" + digest)
+            self.assertEqual(report["provenance"]["klt_version"], "0.10.10")
+
+        lvs_dir = candidate / "lvs"
+        extract = json.loads((lvs_dir / "comparator.extract.json").read_text())
+        self.assertEqual(extract["provenance"]["input"], drc["provenance"]["input"])
+        reference = (LAYOUT.parent / "design/comparator.spice").read_bytes()
+        for engine in ("lvs", "netgen"):
+            report = json.loads((lvs_dir / f"comparator.{engine}.json").read_text())
+            env = report["environment"]
+            self.assertEqual(env["layout_sha256"], extract["netlist_sha256"])
+            self.assertEqual(env["reference_sha256"], hashlib.sha256(reference).hexdigest())
+            if engine == "lvs":
+                self.assertEqual(report["status"], "match")
 
 
 class MainAndReport(unittest.TestCase):

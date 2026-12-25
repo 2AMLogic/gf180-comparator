@@ -11,7 +11,7 @@ table ratified by
 [DR-0002](spec/decision-records/DR-0002-target-spec-ratification.md), with no
 ratified bound relaxed to get there.
 
-Status as of 2026-12-21, `main` @ `df2a6a15`.
+Status as of 2026-12-21, `main` @ `df2a6a15`, with the 2026-12-25 DRC recheck (#568).
 
 This file orders the work. The verdict of record is
 [`signoff/signoff-report.json`](signoff/signoff-report.json), per-row results
@@ -21,16 +21,15 @@ disagree with this file, they win.
 
 ## Where it stands
 
-The block is **below T1: 9 of 11 T1 items graded `met`** by the pinned grader
-(klayout-tools 0.8.0, report `tier: null`). Unchanged since the 2026-11-15
-edition of this file; the operator's ruling to withhold T1 until the report
-grades it stands (#3).
+The pinned grader (klayout-tools 0.8.0) reports **8 of 11 T1 items met**
+and `tier: null`. Item 3 changed after the delivered GDS was rechecked.
+The operator's ruling to withhold T1 until the report grades it stands (#3).
 
 | T1 item | Grade | Evidence |
 |---|---|---|
 | 1 Design sources | met | `signoff/envelopes/item-1.json` |
 | 2 Layout | met | `layout/lvs/comparator.extract.json` |
-| 3 DRC clean | met | `layout/drc/comparator.drc.json` (coverage gaps listed in `signoff/README.md`) |
+| 3 DRC clean | **unmet**, `check_failed` | [klt 0.10.10](layout/drc/comparator.2026-12-25.drc.json) found 28 violations on the GDS that [0.5.0](layout/drc/comparator.drc.json) graded clean |
 | 4 LVS clean | met | `layout/lvs/comparator.lvs.json` |
 | 5 Full corner verification vs ratified spec | **unmet**, `check_failed` | cited corner matrix fails the kickback bound; average power not scored (clock rate TBD) |
 | 6 Monte Carlo evidence | met | offset row, N = 200 per corner, 45 corners |
@@ -57,13 +56,11 @@ policy for items 1, 9, 10), DR-0004 (input cascode), DR-0005 (metastability
 row), DR-0006 (average-power condition, 16 MHz), DR-0007 (decision-time
 levers, a negative result), DR-0008 (staged-source provenance) and DR-0009
 (combined decision-time lever and parasitic budget) all read
-`Status: proposed`. Both unmet items need a design or spec change that sits in
+`Status: proposed`. Items 5 and 7 need a design or spec change that sits in
 a proposed record, so the three issues that would close them — #112, #125 and
-#323 — wait on ratification. That is the whole design backlog: every open
-issue carries `loom:blocked`.
+#323 — wait on ratification.
 
-What landed since the last edition, all of it evidence for the proposed
-records rather than a grade change:
+The proposed records also have new feasibility evidence.
 
 - **DR-0006's four feasibility items are measured** (#452, closed), on the
   unscored `sim/comparator-avg-power/` bench: 45-corner records on the
@@ -86,14 +83,11 @@ records rather than a grade change:
 
 ## Now
 
-Nothing is startable. The design work that remains is gated on ratification
-ceremonies that agents cannot perform (see **Blocked and waiting**), and the
-December harness and signoff-tooling consolidation queue (#478 to #539) has
-drained with no evidence change. The one ungated kind of work left is keeping
-prose in step with the evidence: at this commit the README's
-verification-harness paragraph still describes `comparator-avg-power` as having
-a "1-of-45 bring-up probe record", while the bench holds the 45-corner records
-above.
+The [corrected candidate](layout/README.md#drc-signoff) passes klt 0.10.10
+DRC and KLayout LVS. Its GDS has a different hash from the delivered
+stream used for extraction, so item 3 stays unmet. Carry the generator fixes
+into #112 and recheck the replacement layout before re-pinning item 3.
+The design changes below still wait on ratification.
 
 ## Next
 

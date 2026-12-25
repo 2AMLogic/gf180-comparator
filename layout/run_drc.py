@@ -1,29 +1,9 @@
 #!/usr/bin/env python3
-"""Regenerate the `klt drc` signoff evidence for `layout/comparator.gds` --
-issue #20 (T1 checklist item 3, DRC).
+"""Reproduce the dated item-3 report on the delivered layout/comparator.gds.
 
-WHAT THIS SCRIPT DOES
-----------------------
-`klt drc layout/comparator.gds --deck gf180mcu --top COMPARATOR --format
-json` -- the gf180mcu deck `klt pdk find`/`klt deck hash` resolves for the
-installed PDK/klt build, run against the committed GDS exactly as
-`layout/gen_comparator.py`'s own pipeline leaves it (that script's last
-step, `route_nets.py`, draws every net's metal and re-runs `klt drc` inline;
-this script is the standalone re-run that writes the committed artifact --
-see `layout/README.md`'s "DRC signoff" section). Writes the structured JSON
-report to `layout/drc/comparator.drc.json` (committed evidence; the
-`layout/lvs/` directory's own sibling, same convention).
-
-Usage
------
-    python3 layout/run_drc.py
-
-Requires `klt` on `PATH` and the `gf180mcuC` PDK variant resolvable (same
-pin as `layout/gen_comparator.py` -- see `layout/README.md`'s "Toolchain").
-Exits non-zero (mirroring `klt drc`'s own exit code) when the run is not
-`status: clean` -- this is a real failure for this script (unlike
-`layout/run_lvs.py`'s LVS run, DRC clean is exactly what issue #20 commits
-to maintaining going forward).
+`python3 layout/run_drc.py` writes the 0.10.10 report even on violations
+(exit 3). Preserve the 0.5.0 report as history. Candidate generation uses
+the same invocation with its own GDS and report paths.
 """
 
 from __future__ import annotations
@@ -33,10 +13,10 @@ import os
 import subprocess
 import sys
 
-from layout_common import DECK, GDS, HERE, REPO_ROOT, TOP
+from layout_common import DECK, GDS, HERE, REPO_ROOT, TOP, require_layout_tools
 
 OUTDIR = os.path.join(HERE, "drc")
-REPORT = os.path.join(OUTDIR, "comparator.drc.json")
+REPORT = os.path.join(OUTDIR, "comparator.2026-12-25.drc.json")
 
 
 def run_drc(path: str = GDS) -> tuple[dict, int]:
@@ -88,4 +68,5 @@ def main() -> int:
 
 
 if __name__ == "__main__":
+    require_layout_tools()
     sys.exit(main())

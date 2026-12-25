@@ -34,17 +34,9 @@ and vertical halves always land on the same layer -- see `layout/README.md`.
 
 WHAT THIS MODULE DRAWS
 -----------------------
-1. **Body ties** (`plant_taps`). Neither `mos_array` nor `diff_pair` reports
-   a body/bulk port, and this PDK's extraction deck resolves an untied PMOS
-   body to its own anonymous Nwell net and every NMOS body to the deck's
-   global `vsubs` -- against a reference netlist that ties them to `vdd`
-   and `vss`, that is a real, unroutable LVS mismatch, not a naming nuance.
-   So this module *draws the missing taps*: an Nwell tab extending each
-   PMOS block's own well into the free channel beside it, carrying an
-   `Nplus`-over-`Comp` tie (the geometry `klt extract` derives a well tap
-   from, issue #1084) up to a Metal1 pad; and `Pplus`-over-`Comp` substrate
-   ties in two inter-block gaps. Each tap pad then joins `vdd`/`vss` as an
-   ordinary router pin.
+1. **Body ties**. Strap the `TAP_PAD*` ports of each generated MOS block
+   to its supply. The extra well tabs and substrate ties in inter-block
+   gaps also join `vdd`/`vss` as ordinary router pins.
 2. **Risers** -- Metal1 pad -> Via1 -> Metal2 -- run vertically out of every
    pin to its net's own trunk.
 3. **Trunks** -- one Metal3 horizontal segment per net per channel, at that
@@ -85,6 +77,7 @@ import klayout.db as db
 # post-routing re-check that reuses it -- issue #42. Same sibling-module
 # import convention `gen_comparator.py` uses for `route_nets` itself
 # (`layout/` is on sys.path[0] whichever of the three scripts is run).
+from layout_common import CANDIDATE_GDS
 from run_drc import run_drc as _klt_drc
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -102,8 +95,7 @@ NPLUS = (32, 0)
 PPLUS = (31, 0)
 CONTACT = (33, 0)
 
-#: Routing geometry. Every value clears the gf180mcu deck's own minimum by a
-#: margin: metal2/3 width & space 0.28, via1/2 size 0.26 and space 0.26,
+#: Routing geometry. Metal2/3 width & space 0.28, via1/2 size 0.26 and space 0.26,
 #: metal enclosure of a via 0.01, comp width 0.22 / space 0.28, contact size
 #: 0.22 / space 0.25, comp enclosure of contact 0.07, nwell enclosure of a
 #: comp tap 0.12, nwell space 0.60.
@@ -113,18 +105,18 @@ MIN_PITCH_UM = W_ROUTE_UM + MIN_SPACE_UM   # legal centre-to-centre pitch
 TRACK_PITCH_UM = 0.80    # W_ROUTE + clearance between neighbouring trunks
 VIA_UM = 0.26
 VIA_PAD_UM = 0.36        # >= VIA + 2 * enclosure, and >= W_ROUTE
-STUB_UM = 0.70           # Metal1 escape stub off a too-crowded S/D pad
+STUB_UM = 0.15           # 0.54 + 0.15 pitch clears two 0.36 pads and 0.30 space
 CHANNEL_GAP_UM = 1.5     # clearance between the block row and the first track
 
 # Tap geometry (well/substrate ties).
 TAP_COMP_UM = 0.44       # comp square side (>= comp.width 0.22, holds a contact)
-TAP_CONTACT_UM = 0.26    # >= contact.width 0.22
+TAP_CONTACT_UM = 0.22    # CO.1 is a fixed square, unlike a 0.26 via
 TAP_IMPLANT_MARGIN_UM = 0.23
 TAP_WELL_MARGIN_UM = 0.20   # >= nwell.enclosing.comp 0.12
 TAP_TAB_OFFSET_UM = 0.60      # well tab kept clear of the block's own stubs
 
 #: Database unit of the composed stream, read from it at `route()` time
-#: rather than assumed (`klt gen-compose` writes gf180mcu at 0.0005um).
+#: rather than assumed (0.0005 um delivered, 0.001 um candidate).
 _DBU = 0.0005
 
 
@@ -228,8 +220,41 @@ def _region(layout, cell, layer):
     return db.Region(cell.begin_shapes_rec(idx))
 
 
+def strap_taps(blocks, placement, reports, emit):
+    """Join each side's generated tap pads on M1, with one riser per side.
+
+    klt 0.10.10 places corner taps above and below the devices, plus
+    intermediate taps on tall blocks. Run each strap through the outer
+    edge of the corner pads to clear the S/D stubs and catch the side taps.
+    """
+    pins = []
+    for bid, (generator, params), _ in blocks:
+        if generator == "res_array":
+            continue
+        net = "vdd" if params["flavor"] == "pfet" else "vss"
+        pads = [p for p in reports[bid]["ports"] if p["name"].startswith("TAP_PAD")]
+        bbox = reports[bid]["bbox_um"]
+        mid = (bbox["x0"] + bbox["x1"]) / 2
+        for side in (-1, 1):
+            column = [p for p in pads if side * (p["x_um"] - mid) > 0]
+            if not column:
+                raise SystemExit(f"missing TAP_PAD ports on {bid} side {side}")
+            top = max(column, key=lambda p: p["y_um"])
+            half = top["width_um"] / 2
+            x = placement[bid]["x"] + top["x_um"] + side * half
+            y = placement[bid]["y"] + top["y_um"]
+            bottom = placement[bid]["y"] + min(p["y_um"] for p in column)
+            emit(M1, _box(x - half, bottom - half, x + half, y + half), net)
+            pins.append({
+                "net": net, "block": bid, "port": top["name"],
+                "x": x, "y": y, "dir": 90, "pad_um": top["width_um"],
+                "kind": "tap", "updown": "up",
+            })
+    return pins
+
+
 def plant_taps(layout, cell, pfet_blocks, placement, reports, gaps, shapes):
-    """Draw the body ties the device generators do not: one Nwell tap per
+    """Draw additional body ties: one Nwell tap per
     PMOS block (on a well tab grown sideways out of that block's own Nwell)
     and two substrate taps in free inter-block gaps.
 
@@ -267,11 +292,8 @@ def plant_taps(layout, cell, pfet_blocks, placement, reports, gaps, shapes):
             "kind": "tap", "updown": "up", "layer": "m2",
         })
 
-    # Substrate ties: gf180mcu's deck connects the substrate globally, so a
-    # single drawn P+ tie is enough to give *every* NMOS body (and the two
-    # poly resistors' bulk) the real `vss` net instead of the deck's
-    # synthesized one -- two are drawn, in separate gaps, as ordinary good
-    # practice rather than because the netlist needs both.
+    # Keep the two inter-block P+ ties. Local TAP_PADs provide the 20 um
+    # substrate coverage that a pair of ties in the first gaps cannot.
     for i, (gx0, gx1) in enumerate(gaps[:2]):
         cx = (gx0 + gx1) / 2
         cy = -0.6
@@ -324,7 +346,8 @@ def assign_links(nets_needing, gaps, riser_x):
     for gx0, gx1 in gaps:
         x = gx0 + MIN_SPACE_UM + W_ROUTE_UM / 2
         while x <= gx1 - MIN_SPACE_UM - W_ROUTE_UM / 2:
-            if all(abs(x - rx) >= W_ROUTE_UM + MIN_SPACE_UM for rx in riser_x):
+            # A link can pass a riser's via pad at either end of its run.
+            if all(abs(x - rx) >= VIA_PAD_UM + MIN_SPACE_UM for rx in riser_x):
                 slots.append(x)
             x += W_ROUTE_UM + MIN_SPACE_UM
     if len(slots) < len(nets_needing):
@@ -407,14 +430,14 @@ def check_spacing(net_shapes):
 def route(gds_path=None, response_path=None, report_path=None, verbose=True):
     import gen_comparator as G
 
-    gds_path = gds_path or os.path.join(HERE, "comparator.gds")
-    response_path = response_path or os.path.join(HERE, "comparator.gen-compose.json")
-    report_path = report_path or os.path.join(HERE, "comparator.routing.json")
+    gds_path = gds_path or CANDIDATE_GDS
+    response_path = response_path or os.path.join(G.GENDIR, "comparator.gen-compose.json")
+    report_path = report_path or os.path.join(G.GENDIR, "comparator.routing.json")
 
     response = json.loads(Path(response_path).read_text())
     placement = {b["id"]: b["offset_um"] for b in response["blocks"]}
     placed_bbox = {b["id"]: b["bbox_um"] for b in response["blocks"]}
-    reports = {bid: json.loads(Path(os.path.join(HERE, "_gen", f"{bid}.json")).read_text())
+    reports = {bid: json.loads((Path(G.GENDIR) / f"{bid}.json").read_text())
                for bid, _, _ in G.BLOCKS}
 
     global _DBU
@@ -452,7 +475,8 @@ def route(gds_path=None, response_path=None, report_path=None, verbose=True):
     for layer, boxes in tap_shapes.items():
         shapes[layer].extend(boxes)
     # The taps' own Metal1 pads are landing sites for their Via1 too.
-    m1_region = (m1_region + db.Region(tap_shapes[M1])).merged()
+    pins += strap_taps(G.BLOCKS, placement, reports, emit)
+    m1_region = (m1_region + db.Region(shapes[M1])).merged()
     pins += tap_pins
     classify(pins, reports)
     for pin in pins:
@@ -561,7 +585,7 @@ def route(gds_path=None, response_path=None, report_path=None, verbose=True):
 
     if verbose:
         print(f"routed {len(net_order)} nets, {len(pins)} pins "
-              f"({report['totals']['tap_pins']} of them drawn body ties), "
+              f"({report['totals']['tap_pins']} body-tie risers), "
               f"{total_len:.1f}um of metal, {len(links)} channel links")
     return report
 
@@ -584,13 +608,9 @@ def run_drc(gds_path=None):
     rule authority is always `klt drc` (issue #20 keeps the committed
     evidence; this is the inline sanity re-check).
 
-    The invocation itself lives in `run_drc.run_drc()` -- the standalone
-    signoff script owns the deck/top-cell/exit-code contract, and this
-    re-check reuses it rather than keeping a second copy (issue #42). The
-    signoff script's report-writing step is deliberately not invoked here:
-    `layout/drc/comparator.drc.json` is written by `python3
-    layout/run_drc.py`, not as a side effect of routing."""
-    report, _klt_exit_code = _klt_drc(gds_path or os.path.join(HERE, "comparator.gds"))
+    Reuse the standalone script's deck/top-cell/exit-code contract (#42).
+    The caller chooses where to save the report."""
+    report, _klt_exit_code = _klt_drc(gds_path or CANDIDATE_GDS)
     return report
 
 
@@ -600,3 +620,5 @@ if __name__ == "__main__":
     report = route()
     drc = run_drc()
     print(f"klt drc: status={drc['status']} violations={drc['violation_count']}")
+    if drc["status"] != "clean":
+        sys.exit(3)

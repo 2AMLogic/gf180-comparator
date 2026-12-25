@@ -1,0 +1,2540 @@
+{
+  "body_verification": {
+    "device_classes": [],
+    "device_count": 0,
+    "finding_count": 0,
+    "findings": [],
+    "inspected_count": 27,
+    "reason": null,
+    "status": "verified"
+  },
+  "category_counts": {
+    "device.placeholder_value": 1,
+    "device.property": 110,
+    "topology.hierarchy_mismatch": 1
+  },
+  "category_error_counts": {
+    "device.property": 110
+  },
+  "constant_nets_applied": null,
+  "counts": {
+    "devices": {
+      "layout": 29,
+      "matched": 0,
+      "reference": 0
+    },
+    "nets": {
+      "layout": 20,
+      "matched": 0,
+      "reference": 10
+    },
+    "pins": {
+      "layout": 8,
+      "matched": 0,
+      "reference": 8
+    }
+  },
+  "device_classes": [
+    "nfet",
+    "pfet",
+    "bjt",
+    "cap_mim_2f0_m4m5_noshield",
+    "cap_nmos_03v3",
+    "cap_nmos_03v3_dn",
+    "cap_pmos_03v3",
+    "cap_pmos_03v3_dn",
+    "cap_nmos_06v0",
+    "cap_nmos_06v0_dn",
+    "cap_pmos_06v0",
+    "cap_pmos_06v0_dn",
+    "cap_nmos_03v3_b",
+    "cap_pmos_03v3_b",
+    "cap_nmos_06v0_b",
+    "cap_pmos_06v0_b",
+    "resistor",
+    "diode_nd2ps_06v0",
+    "diode_pd2nw_06v0",
+    "diode_nd2ps_03v3",
+    "diode_pd2nw_03v3",
+    "sc_diode"
+  ],
+  "device_parameter_coverage": null,
+  "engine": "netgen",
+  "environment": {
+    "engine": "netgen",
+    "engine_version": "1.5.133",
+    "extracted_netlist": null,
+    "layout_netlist_closure": [
+      {
+        "path": null,
+        "scope": "external",
+        "sha256": "dbcea86e82f182129975a2b64007c37a2fef28da328eb420d6535e680d0a4d99"
+      }
+    ],
+    "layout_sha256": "dbcea86e82f182129975a2b64007c37a2fef28da328eb420d6535e680d0a4d99",
+    "netgen_binary": "/usr/local/bin/netgen",
+    "reference_netlist_closure": [
+      {
+        "path": "design/comparator.spice",
+        "scope": "repo",
+        "sha256": "0df618e73b1f0736aac33c786eac58e5a7381f55b3a4e41dc4eb56d9a8ad0d8a"
+      }
+    ],
+    "reference_sha256": "0df618e73b1f0736aac33c786eac58e5a7381f55b3a4e41dc4eb56d9a8ad0d8a"
+  },
+  "error_count": 110,
+  "hints_applied": null,
+  "ignored_layers": [],
+  "layout": {
+    "path": null,
+    "scope": "external"
+  },
+  "mismatch_count": 112,
+  "mismatches": [
+    {
+      "category": "device.placeholder_value",
+      "circuit": null,
+      "description": "reference device class 'PPOLYF_U_1K' was converted from a subcircuit call (request.reference.form: \"subckt-call\"), so its 'R' value is the literal 0 placeholder on all 2 reference instance(s) -- klt lvs has no PDK sheet-resistance/capacitance-per-area data to compute a real one. 'R' was therefore excluded from this compare on both sides (layout: 2 instance(s), R 120000) and the two sides were paired on topology alone -- that dimension of the compare is not independently verified. Supply a reference in the plain-element form carrying real 'R' values to compare it (see docs/cli/lvs.md, 'device.placeholder_value')",
+      "details": {
+        "device_kind": "resistor",
+        "layout_devices": 2,
+        "layout_values": [
+          120000.0
+        ],
+        "parameter": "R",
+        "reference_devices": 2
+      },
+      "device": {
+        "class": "PPOLYF_U_1K",
+        "layout": null,
+        "reference": null
+      },
+      "instance": null,
+      "net": null,
+      "property": null,
+      "severity": "warning",
+      "side": "reference",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$1",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETIN1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$1",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETIN1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$1",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETIN1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$1",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETIN1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$10",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETT"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.1e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$10",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETT"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.1e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$10",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETT"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$10",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETT"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$11",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET4"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.3e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$11",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET4"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.3e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$11",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET4"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "3e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$11",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET4"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "3e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$12",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETTL"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "3.3e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$12",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETTL"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "3.3e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$12",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETTL"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "8e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$12",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETTL"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "8e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$13",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.7e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$13",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.7e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$13",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "4e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$13",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "4e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$14",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETIP"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "6.1e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$14",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETIP"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "6.1e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$14",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETIP"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.5e-11",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$14",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETIP"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.5e-11",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$15",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETIN"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "6.1e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$15",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETIN"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "6.1e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$15",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETIN"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.5e-11",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$15",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETIN"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.5e-11",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$2",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETA1N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$2",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETA1N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$2",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETA1N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$2",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETA1N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$3",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETA2N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$3",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETA2N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$3",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETA2N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$3",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETA2N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$4",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETB"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.1e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$4",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETB"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.1e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$4",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETB"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.5e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$4",
+        "reference": "COMPARATOR_DUT_ANALOGA/NFETB"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.5e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$5",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETIN2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$5",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETIN2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$5",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETIN2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$5",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETIN2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$6",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETB1N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$6",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETB1N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$6",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETB1N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$6",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETB1N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$7",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETB2N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$7",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETB2N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$7",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETB2N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$7",
+        "reference": "COMPARATOR_DUT_LATCHL/NFETB2N"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$8",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET3"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.3e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$8",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET3"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.3e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$8",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET3"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "3e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$8",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET3"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "3e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$9",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.7e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$9",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.7e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$9",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "4e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "NFET$9",
+        "reference": "COMPARATOR_DUT_LATCHL/NFET1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "4e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$16",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET9"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$16",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET9"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$16",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET9"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$16",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET9"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$17",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET7"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "9e-06",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$17",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET7"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "9e-06",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$17",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET7"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$17",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET7"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$18",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETIP1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.1e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$18",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETIP1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.1e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$18",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETIP1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.5e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$18",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETIP1"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.5e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$19",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET10"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$19",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET10"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-06",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$19",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET10"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$19",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET10"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$20",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET5"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.3e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$20",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET5"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.3e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$20",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET5"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "3e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$20",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET5"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "3e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$21",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET8"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "9e-06",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$21",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET8"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "9e-06",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$21",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET8"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$21",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET8"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$22",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETA1P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.1e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$22",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETA1P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.1e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$22",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETA1P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$22",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETA1P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$23",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETA2P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.1e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$23",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETA2P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.1e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$23",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETA2P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$23",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETA2P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$24",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETIP2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.1e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$24",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETIP2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.1e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$24",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETIP2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.5e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$24",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETIP2"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.5e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$25",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET6"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.3e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$25",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET6"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "1.3e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$25",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET6"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "3e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$25",
+        "reference": "COMPARATOR_DUT_LATCHL/PFET6"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "3e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$26",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETB1P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.1e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$26",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETB1P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.1e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$26",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETB1P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$26",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETB1P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$27",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETB2P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.1e-05",
+        "name": "PD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'PS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$27",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETB2P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "2.1e-05",
+        "name": "PS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AD' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$27",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETB2P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-12",
+        "name": "AD",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'AS' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "PFET$27",
+        "reference": "COMPARATOR_DUT_LATCHL/PFETB2P"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "5e-12",
+        "name": "AS",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'value' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "VSS$28",
+        "reference": "COMPARATOR_DUT_ANALOGA/VSSN"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "120000",
+        "name": "value",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "device.property",
+      "circuit": null,
+      "description": "netgen: matched device parameter 'value' differs (netgen reported a property difference)",
+      "details": null,
+      "device": {
+        "class": null,
+        "layout": "VSS$29",
+        "reference": "COMPARATOR_DUT_ANALOGA/VSSP"
+      },
+      "instance": null,
+      "net": null,
+      "property": {
+        "layout": "120000",
+        "name": "value",
+        "reference": "0"
+      },
+      "severity": "error",
+      "side": "both",
+      "subcircuit": null
+    },
+    {
+      "category": "topology.hierarchy_mismatch",
+      "circuit": null,
+      "description": "the layout netlist is flat (1 circuit) but the reference netlist is hierarchical (3 circuits); per-circuit topology errors here may stem from that structural difference rather than a connectivity defect -- retry with options.flatten_reference: true to compare the flattened reference against the flat layout (see docs/cli/lvs.md, \"topology.hierarchy_mismatch\")",
+      "details": null,
+      "device": null,
+      "instance": null,
+      "net": null,
+      "property": null,
+      "severity": "warning",
+      "side": "reference",
+      "subcircuit": null
+    }
+  ],
+  "mismatches_omitted": false,
+  "net_correspondence": [],
+  "options": {
+    "anchor_top_level_pins": null,
+    "combine_devices": false,
+    "combine_devices_max_attempts": 25,
+    "combine_devices_per_circuit": null,
+    "compare_mos_flavour": false,
+    "compare_parameters": null,
+    "finfet_bulk": null,
+    "flatten_layout": false,
+    "flatten_reference": false,
+    "ignore_mos_bulk": false,
+    "netgen_setup": null,
+    "normalize_stacks": false,
+    "parameter_tolerance": null,
+    "power_connectivity": null,
+    "strict_top_level_pin_count": false,
+    "supply_nets": [
+      "GND",
+      "VCC",
+      "VDD",
+      "VGND",
+      "VPWR",
+      "VSS"
+    ]
+  },
+  "parameter_tolerance": null,
+  "pin_set_difference": {
+    "deck_synthesized_layout_pins": [],
+    "layout_only_pins": [],
+    "layout_only_pins_count": 0,
+    "layout_only_pins_truncated": false,
+    "reference_only_pins": [],
+    "reference_only_pins_count": 0,
+    "reference_only_pins_truncated": false
+  },
+  "power_connectivity": {
+    "excluded_pins": [],
+    "expected_nets": null,
+    "finding_count": 0,
+    "findings": [],
+    "instance_count": 0,
+    "power_pins": [],
+    "power_pins_derivation": null,
+    "reason": "reference.form is 'subckt-call', whose reference netlist carries its own power/ground pins and nets -- they take part in the ordinary compare, so this check (which exists to cover the signal-only 'gate-level-verilog' form) does not apply",
+    "status": "unchecked",
+    "substrate_pin_method": null,
+    "unchecked_expected_pins": [],
+    "well_pin_method": null
+  },
+  "provenance": {
+    "deck": {
+      "content_hash": "sha256:7c0dac6079468624089ff27ed55de0b45b9718653d7798c26fff1833df1f848c",
+      "name": "gf180mcu",
+      "options": {
+        "metal_top": "9K",
+        "mim_cap": "cap_mim_2f0_m4m5_noshield",
+        "poly_res": "1k"
+      },
+      "options_explicit": {
+        "metal_top": false,
+        "mim_cap": false,
+        "poly_res": false
+      },
+      "options_hash": "sha256:6a7dc7660a470994263c5ca8ace6d8ac8c605d77e6876a9c5490949de6e7cb05",
+      "released": true
+    },
+    "input": {
+      "content_hash": "sha256:dbcea86e82f182129975a2b64007c37a2fef28da328eb420d6535e680d0a4d99",
+      "role": "netlist"
+    },
+    "klayout_version": "0.30.14",
+    "klayout_version_mismatch": false,
+    "klt_git_commit": "a798840becfaaf58afc60767ee10e6721539611d",
+    "klt_reinstall_spec": "klayout-tools==0.10.10",
+    "klt_version": "0.10.10",
+    "pdk": null
+  },
+  "reference": {
+    "path": "design/comparator.spice",
+    "scope": "repo"
+  },
+  "reference_conversion": {
+    "deck": "gf180mcu",
+    "device_map": null,
+    "form": "subckt-call"
+  },
+  "reference_top": "COMPARATOR_DUT",
+  "schema_version": 3,
+  "status": "mismatch",
+  "top": "COMPARATOR",
+  "top_level_pin_anchoring": {
+    "anchored_pin_count": 0,
+    "enabled": false
+  },
+  "warnings": []
+}
