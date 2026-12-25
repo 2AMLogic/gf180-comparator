@@ -15,6 +15,9 @@ NOT_RUN_BY_CHARACTERIZE = {
     "comparator-offset-cm-index": "supplemental, unscored monotonic-index "
         "variant of the cm-window bench (issue #218); fleet-only via "
         "sim/tools/klt_record.py (45-point record committed), see its README",
+    "comparator-kickback-10k": "supplemental, unscored settled kickback into "
+        "10 kohm at an 8 MHz strobe (issue #556); fleet-only via "
+        "sim/tools/klt_record.py, see its README",
     "comparator-offset-tran-extracted-feasibility": "bounded feasibility "
         "probe, not a campaign; fleet-only, mints_record: false, no record",
     "comparator-avg-power": "supplemental, unscored pre-ratification "

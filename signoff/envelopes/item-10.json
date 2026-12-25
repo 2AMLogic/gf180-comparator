@@ -38,14 +38,14 @@
         "role": "hygiene",
         "path": "README.md",
         "passed": true,
-        "content_hash": "sha256:8e1e94517bf8545f9db859ae9cef35c9a754758f6ec0a01aaf18fd9e82dd7cd4"
+        "content_hash": "sha256:f1486639d1ebcc9e7afd1cab0edffbaacea7d6d3c60c7551c960cb86e3254a82"
       },
       {
         "check": "present",
         "role": "hygiene",
         "path": "scripts/check_bench_inventory.py",
         "passed": true,
-        "content_hash": "sha256:269ddd8b1aa1872700077f367194ad3f9ff46e1197c78385990551ddaf772587"
+        "content_hash": "sha256:81bd0508863cb2df8598c9abb80a9518d93c601a32998a70ef0b92b8fa9a6aa7"
       },
       {
         "check": "present",

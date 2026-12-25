@@ -1,0 +1,16 @@
+{
+  "bbox_um": {
+    "left": -0.25,
+    "bottom": -12.33,
+    "right": 325.85,
+    "top": 75.87
+  },
+  "gds_sha256": "d668ccb543c4ec6482ee78fb00805a7472955944fce07022c505e78eeec6b8ed",
+  "lef_sha256": "b0d0dce537067bc396e2d99617d25655a5ac1285932badbf43d105e12c680109",
+  "toolchain": {
+    "klt_version": "0.10.9",
+    "klt_git_commit": "af4268097dde4c1abbd3bc862dd3fa95b6c5e952",
+    "klayout_version": "0.30.14",
+    "klt_reinstall_spec": "klayout-tools==0.10.9"
+  }
+}

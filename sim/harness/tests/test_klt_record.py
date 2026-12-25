@@ -3453,7 +3453,7 @@ class AvgPowerExtractedProbe(unittest.TestCase):
         return rc, out.getvalue()
 
     def _two_phase(self, td, *, t_flip=3.6e-5, vos_override=None, results_span=None,
-                   drop_corner=None):
+                   drop_corner=None, main_flags=()):
         """Phase 1 -> probe reports -> results file -> phase 2. -> (rc, out, work)."""
         td = Path(td)
         work = td / "work"
@@ -3486,7 +3486,7 @@ class AvgPowerExtractedProbe(unittest.TestCase):
                                      for n, r in b["requests"].items() if r["leg"] == "probe"}}
         (work / mk.PROBE_RESULTS_NAME).write_text(json.dumps(results, indent=1) + "\n")
         rc, out = self._mk(td, work, "--emit", "main",
-                           "--from-probe", str(work / mk.PROBE_RESULTS_NAME))
+                           "--from-probe", str(work / mk.PROBE_RESULTS_NAME), *main_flags)
         return rc, out, work
 
     def _write_probe_reports(self, work: Path, b: dict, *, t_flip=3.6e-5, drop_corner=None):
@@ -3517,10 +3517,13 @@ class AvgPowerExtractedProbe(unittest.TestCase):
                 continue
             req = json.loads((work / r["request"]).read_text())
             meas = [m["name"] for m in req["measurements"]]
-            p = req["corners"]["process"][0]["name"]
-            t = req["corners"]["temperature_c"][0]
-            corners = [{"corner_id": f"{p}/{t:g}C", "status": "pass",
-                        "measurements": [{"name": m, "value": raw[m]} for m in meas]}]
+            axis = req["corners"].get("params", {}).get("dut_vos")
+            gone = {(x["process"], x["temperature_c"], x["params"]["dut_vos"]) for x in req.get("exclude", [])}
+            corners = [{"corner_id": f"{p['name']}/{t:g}C" + (f"/params:dut_vos={v!r}" if axis else ""),
+                        **({"params": {"dut_vos": v}} if axis else {}), "status": "pass",
+                        "measurements": [{"name": m, "value": raw[m]} for m in meas]}
+                       for p in req["corners"]["process"] for t in req["corners"]["temperature_c"]
+                       for v in axis or [None] if (p["name"], t, v) not in gone]
             (work / f"report-{n}.json").write_text(json.dumps(
                 {"corners": corners, "measurements": [{"name": m} for m in meas],
                  "environment": _link_env(work, b, r), "provenance": _prov()}))
@@ -3623,6 +3626,50 @@ class AvgPowerExtractedProbe(unittest.TestCase):
             self.assertEqual([p["name"] for p in req["corners"]["process"]], ["tt"])
             self.assertEqual(req["corners"]["temperature_c"], [27.0])
             self.assertEqual(req["batch"]["capacity_wait_s"], mk.BATCH_CAPACITY_WAIT_S)
+
+    # -- --pack-vos: the same values on one corners.params row per point -----
+
+    PACKED = {"tt_27c_3.30v": -0.0095, "ff_125c_3.30v": -0.0215, "ss_-40c_3.30v": -0.0215}
+
+    def test_packed_main_phase_gives_each_point_only_its_own_vos(self):
+        with tempfile.TemporaryDirectory() as td:
+            rc, out, work = self._two_phase(td, vos_override=self.PACKED, main_flags=("--pack-vos",))
+            self.assertEqual(rc, 0, out)
+            b = _bundle(work)
+            self.assertEqual(len(b["requests"]), 6)  # 3 probe + 3 main
+            req = json.loads((work / b["requests"]["main-v3.30"]["request"]).read_text())
+            values = req["corners"]["params"]["dut_vos"]
+            self.assertEqual(len(values), 3)  # duplicate rows are refused by klt
+            gone = [(x["process"], x["temperature_c"], x["params"]["dut_vos"]) for x in req["exclude"]]
+            left = {hc_id: [v for v in values if (p["name"], t, v) not in gone]
+                    for p in req["corners"]["process"] for t in req["corners"]["temperature_c"]
+                    for hc_id in [f"{p['name']}_{t:g}c_3.30v"]}
+            self.assertEqual(left, {c: [v] for c, v in b["probe"]["vos_by_corner"].items() if c.endswith("3.30v")})
+            self.assertEqual(req["batch"]["runner_version_check"], "enforce")
+
+    def test_packed_ingest_checks_the_vos_each_corner_ran_with(self):
+        for tamper in (False, True):
+            with self.subTest(tamper=tamper), tempfile.TemporaryDirectory() as td:
+                td = Path(td)
+                rc, out, work = self._two_phase(td, main_flags=("--pack-vos",))
+                b = _bundle(work)
+                self._write_probe_reports(work, b)
+                self._write_main_reports(work, b)
+                if tamper:
+                    f = work / "report-main-v3.30.json"
+                    rep = json.loads(f.read_text())
+                    rep["corners"][0]["params"]["dut_vos"] = 0.0
+                    f.write_text(json.dumps(rep))
+                rc, rec, out = _ingest(td, work, bench=AVG_POWER)
+                self.assertEqual((rc, rec["complete"], rec["points"]), (int(tamper), not tamper, 45), out)
+                self.assertEqual(any("ran with dut_vos 0.0" in p for p in rec["problems"]), tamper)
+                md = next((td / "evidence" / AVG_POWER / "records").glob("*.md")).read_text()
+                self.assertIn("--pack-vos", md.split("**Reproduce**")[1].split("\n")[0])
+
+    def test_pack_vos_is_a_phase2_flag(self):
+        with tempfile.TemporaryDirectory() as td:
+            rc, _ = self._mk(td, Path(td) / "work", "--emit", "probe", "--pack-vos")
+            self.assertIn("phase-2", str(rc))
 
     def test_main_phase_requires_the_phase1_bundle(self):
         with tempfile.TemporaryDirectory() as td:

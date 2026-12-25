@@ -1,0 +1,20 @@
+{
+  "schema": "klt.socket/1",
+  "name": "COMPARATOR",
+  "outline": {"x0": -0.25, "y0": -12.33, "x1": 325.85, "y1": 75.87},
+  "pins": [
+    {"name": "vinp",  "direction": "INPUT",  "use": "SIGNAL", "layer": [34,10], "x": 18.50,   "y": 30.96},
+    {"name": "vinn",  "direction": "INPUT",  "use": "SIGNAL", "layer": [34,10], "x": 18.50,   "y": 62.78},
+    {"name": "clk",   "direction": "INPUT",  "use": "CLOCK",  "layer": [42,10], "x": 281.93,  "y": 69.29},
+    {"name": "clk",   "direction": "INPUT",  "use": "CLOCK",  "layer": [42,10], "x": 285.47,  "y": -5.75},
+    {"name": "ibias", "direction": "INPUT",  "use": "SIGNAL", "layer": [42,10], "x": 6.75,    "y": 64.49},
+    {"name": "dout",  "direction": "OUTPUT", "use": "SIGNAL", "layer": [42,10], "x": 315.78,  "y": 74.89},
+    {"name": "dout",  "direction": "OUTPUT", "use": "SIGNAL", "layer": [42,10], "x": 316.40,  "y": -11.35},
+    {"name": "doutb", "direction": "OUTPUT", "use": "SIGNAL", "layer": [42,10], "x": 320.67,  "y": 75.69},
+    {"name": "doutb", "direction": "OUTPUT", "use": "SIGNAL", "layer": [42,10], "x": 319.43,  "y": -12.15},
+    {"name": "vdd",   "direction": "INOUT",  "use": "POWER",  "layer": [42,10], "metal_layer": [42,0], "x": 230.115, "y": 67.69},
+    {"name": "vdd",   "direction": "INOUT",  "use": "POWER",  "layer": [42,10], "metal_layer": [42,0], "x": 287.04,  "y": -4.15},
+    {"name": "vss",   "direction": "INOUT",  "use": "GROUND", "layer": [42,10], "metal_layer": [42,0], "x": 161.70,  "y": 68.49},
+    {"name": "vss",   "direction": "INOUT",  "use": "GROUND", "layer": [42,10], "metal_layer": [42,0], "x": 164.97,  "y": -4.95}
+  ]
+}

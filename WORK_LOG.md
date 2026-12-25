@@ -9,8 +9,22 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 ## Entries
 
+### 2026-12-24
+
+- **PR #566**: chore(loom): resync installed Loom to v0.20.176
+- **PR #563**: feat: record the klt toolchain in the LEF abstract evidence
+- **Issue #562** (closed): layout/comparator.abstract.json pins the LEF to the GDS but not to the klt that generated it
+- **PR #561**: feat: publish the routed comparator outline and LEF abstract
+- **Issue #559** (closed): COMPARATOR needs 326.1 x 88.2 um, 40 % more than the published envelope; record the outline and a LEF abstract
+
+### 2026-12-23
+
+- **PR #551**: Bump Repo Skills 0.29.20 -> 0.29.29
+- **PR #558**: feat(sim): run the offset and decision-time benches at any input common mode, and add a 10 kohm kickback bench
+
 ### 2026-12-22
 
+- **PR #553**: chore(loom): resync installed Loom to v0.20.165
 - **PR #549**: chore(loom): resync installed Loom to v0.20.164
 
 ### 2026-12-21
@@ -281,9 +295,4 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 - **PR #337**: feat(selftest): surface failed nominal-bench ngspice logs and upload on failure
 - **PR #335**: ci(selftest): attest item 9 on the toolchain runner and fix ngspice download
 - **PR #334**: feat(signoff): attest T1 items 1 and 10 with klt 0.8.0 envelopes
-
-### 2026-10-23
-
-- **PR #332**: feat: store new sim evidence in the artifact store, commit manifests only
-- **Issue #331** (closed): Adopt the common artifact store for sim evidence (manifests in git, bytes via klt artifact)
 
