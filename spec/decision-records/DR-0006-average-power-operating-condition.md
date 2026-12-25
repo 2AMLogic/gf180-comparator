@@ -216,7 +216,7 @@ is an observation on the current layout, not a guarantee for a later one.
   with rate, `2·P_avg(16 MHz) − P_avg(32 MHz)` is the rate-independent
   power, averaged over the two phases. Over the three sampled corners it is
   0.4–0.8 % below `V_DD × i_static_ua` on the schematic binding and
-  4.7–6.3 % (at most 6.4 µW) below it on the extracted binding. Read as a
+  5.2–5.8 % (at most 6.4 µW) below it on the extracted binding. Read as a
   difference between evaluate-phase and reset-phase current, the extracted
   gap would make evaluate power up to about 13 µW **lower** than reset power,
   or about 1.3 µW of `P_avg` per 10 percentage points of duty. This is an
