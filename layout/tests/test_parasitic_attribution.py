@@ -62,6 +62,23 @@ Rvsubs_dctie vsubs 0 1e+12
 """
 
 
+def ladder_deck(dut, side, process, centre, vos_here):
+    """The #229 decks and requests, built by the stage builders at the single
+    (TEMP_C, VDD_V) point under the tags `cmd_run` passes, so the committed
+    request checks pin those tags."""
+    return stage.budget_ladder_deck(dut, side, process, centre, {(pa.TEMP_C, pa.VDD_V): vos_here})
+
+
+def probe_request(processes):
+    return stage.budget_probe_request(pa._probe_tag_229(pa.TEMP_C, pa.VDD_V), processes,
+                                      pa.TEMP_C, pa.VDD_V)
+
+
+def ladder_request(process):
+    pt = (process, pa.TEMP_C, pa.VDD_V)
+    return stage.budget_ladder_request(pa._ladder_tag_229(pt), pt)
+
+
 class Parse(unittest.TestCase):
     def test_cards_by_shape(self):
         p = pa.parse(SYN)
@@ -162,8 +179,8 @@ class CommittedNetlist(unittest.TestCase):
         for p in pa.PROCESSES:
             cited = json.loads((pa.CITED_MEASURE / "extracted" / f"ladder-{p}.report.json")
                                .read_text())["environment"]["netlist_sha256"]
-            deck = pa.ladder_deck(ctrl["dut"], "extracted", p, "probed",
-                                  vos[(p, pa.TEMP_C, pa.VDD_V)])
+            deck = ladder_deck(ctrl["dut"], "extracted", p, "probed",
+                               vos[(p, pa.TEMP_C, pa.VDD_V)])
             self.assertEqual(pa.sha(deck), cited, p)
         cited_probe = json.loads((pa.CITED_MEASURE / "extracted" / "probe.report.json")
                                  .read_text())["environment"]["netlist_sha256"]
@@ -174,7 +191,7 @@ class CommittedNetlist(unittest.TestCase):
         for p in pa.PROCESSES:
             cited = json.loads((pa.CITED_MEASURE / "schematic" / f"ladder-{p}.report.json")
                                .read_text())["environment"]["netlist_sha256"]
-            self.assertEqual(pa.sha(pa.ladder_deck(sch["dut"], "schematic", p, "zero", None)),
+            self.assertEqual(pa.sha(ladder_deck(sch["dut"], "schematic", p, "zero", None)),
                              cited, p)
 
     def test_bench_consumed_fields_pinned(self):
@@ -270,9 +287,9 @@ class CommittedEvidence(unittest.TestCase):
 class FixedCornerRun(unittest.TestCase):
     """The `run` command (#229) is the shared stage runner under #229's own
     file tags. It only ever talks to the batch fleet, so `submit` is faked:
-    what it is handed must be exactly the decks and requests the #229
-    constructors build; what fails must reach the exit status and the
-    persisted run log."""
+    what it is handed must be exactly the decks and requests the stage
+    builders build at the #229 point under those tags; what fails must reach
+    the exit status and the persisted run log."""
 
     def setUp(self):
         self.plan = {v["id"]: v for v in pa.variants(pa.load_extracted())}
@@ -323,12 +340,12 @@ class FixedCornerRun(unittest.TestCase):
         self.assertEqual(self.cli("ctrl"), 0)
         self.assertEqual([c[:2] for c in self.calls],
                          [("ctrl", "probe"), ("ctrl", "ladder-tt"), ("ctrl", "ladder-ss")])
-        self.assertEqual(self.handed("probe"), (pa.probe_deck(v["dut"]), pa.probe_request(pa.PROCESSES)))
+        self.assertEqual(self.handed("probe"), (pa.probe_deck(v["dut"]), probe_request(pa.PROCESSES)))
         trips = pa._trip_from_probe(self.probe_report)
         for p in pa.PROCESSES:
             self.assertEqual(self.handed(f"ladder-{p}"), (
-                pa.ladder_deck(v["dut"], v["side"], p, "probed", trips[(p, pa.TEMP_C, pa.VDD_V)]),
-                pa.ladder_request(p)), p)
+                ladder_deck(v["dut"], v["side"], p, "probed", trips[(p, pa.TEMP_C, pa.VDD_V)]),
+                ladder_request(p)), p)
         log = self.log("ctrl")
         self.assertEqual((log["variants"], log["failed_jobs"], log["job_errors"]), (["ctrl"], [], {}))
 
@@ -340,13 +357,13 @@ class FixedCornerRun(unittest.TestCase):
                 self.assertEqual([c[1] for c in self.calls], ["ladder-tt", "ladder-ss"])
                 for p in pa.PROCESSES:
                     self.assertEqual(self.handed(f"ladder-{p}"), (
-                        pa.ladder_deck(v["dut"], v["side"], p, "zero", None), pa.ladder_request(p)), p)
+                        ladder_deck(v["dut"], v["side"], p, "zero", None), ladder_request(p)), p)
                 self.assertEqual(self.log(vid)["failed_jobs"], [])
 
     def test_corner_subset_narrows_probe_and_ladders(self):
         self.assertEqual(self.cli("ctrl", corner=("ss",)), 0)
         self.assertEqual([c[1] for c in self.calls], ["probe", "ladder-ss"])
-        self.assertEqual(self.handed("probe")[1], pa.probe_request(("ss",)))
+        self.assertEqual(self.handed("probe")[1], probe_request(("ss",)))
         self.assertEqual(len(self.probe_report["corners"]), 1)
         self.assertEqual(self.log("ctrl")["failed_jobs"], [])
 
@@ -458,17 +475,17 @@ class BudgetCommitted(unittest.TestCase):
         for p in pa.PROCESSES:
             cited = json.loads((pa.CITED_MEASURE / "extracted" / f"ladder-{p}.report.json")
                                .read_text())["environment"]["netlist_sha256"]
-            deck = pa.budget_ladder_deck(self.text, "extracted", p, "probed",
-                                         {(pa.TEMP_C, pa.VDD_V): vos[(p, pa.TEMP_C, pa.VDD_V)]})
+            deck = stage.budget_ladder_deck(self.text, "extracted", p, "probed",
+                                            {(pa.TEMP_C, pa.VDD_V): vos[(p, pa.TEMP_C, pa.VDD_V)]})
             self.assertEqual(pa.sha(deck), cited, p)
 
     def test_requests_match_the_committed_229_controls(self):
         ctrl = (pa.HERE / "artifacts" / "parasitic-attribution"
                 / "20261010-120720-230574b" / "ctrl")
-        self.assertEqual(pa.probe_request(pa.PROCESSES),
+        self.assertEqual(probe_request(pa.PROCESSES),
                          json.loads((ctrl / "probe.request.json").read_text()))
         for p in pa.PROCESSES:
-            self.assertEqual(pa.ladder_request(p),
+            self.assertEqual(ladder_request(p),
                              json.loads((ctrl / f"ladder-{p}.request.json").read_text()), p)
 
 
