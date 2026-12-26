@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from harness import testbench as htb  # noqa: E402
 from harness.tests.klt_record_fixtures import (  # noqa: E402
     ORIGIN, SIM, _bundle, _sha, kr, mk)
+import klt_qualify as kq  # noqa: E402
 
 REGEN = "comparator-regeneration"
 DECK = SIM / REGEN / "testbench" / "tb_vosprobe.spice"
@@ -151,6 +152,39 @@ class WidenedRequests(unittest.TestCase):
             args = types.SimpleNamespace(probe_span=0.2)
             self.assertTrue(_refusal(kr.verify_probe_span, wide, _bundle(wide), args)
                             .startswith("OVERRIDE_MISMATCH"))
+
+    def test_the_committed_deck_rewidened_must_equal_the_staged_bytes(self):
+        """verify_origin_commit's clean-commit check on a --probe-span bundle."""
+        with tempfile.TemporaryDirectory() as td:
+            wide = _mk(Path(td), Path(td) / "wide", "--vcm", "0.8", "--probe-span", "0.1", "--emit", "probe")
+            b = _bundle(wide)
+            deck = htb.load(SIM / REGEN).offset_probe["netlist"]
+            committed = DECK.read_bytes()
+
+            def blob(commit, path, staged_deck=committed):
+                # every other staged source reads back as its own staged bytes
+                for rel, h in b["staged"].items():
+                    repo_path = (f"{b['testbench']['dir']}/{rel.rsplit('/', 1)[-1]}"
+                                 if rel.startswith(f"{mk.SOURCES_DIR}/testbench/") else
+                                 b["dut"]["netlist"] if rel == b["dut"]["staged_netlist"] else None)
+                    if repo_path == path and (wide / rel).is_file():
+                        return staged_deck if rel.endswith(deck) else (wide / rel).read_bytes()
+                return None
+
+            with mock.patch.object(kq, "git_blob", blob):
+                self.assertTrue(all("not readable" in u for u in kq.verify_origin_commit(b)))  # no refusal
+                # widened to a span the bundle does not record: refused
+                other = mk.widen_probe_deck(committed.decode(), 0.2)[0]
+                (wide / "sources/testbench" / deck).write_text(other)
+                b["staged"][f"{mk.SOURCES_DIR}/testbench/{deck}"] = _sha(wide / "sources/testbench" / deck)
+                rc = _refusal(kq.verify_origin_commit, b)
+                self.assertTrue(rc.startswith("SOURCE_COMMIT_MISMATCH"), rc)
+                self.assertIn("neither that commit's deck nor that deck widened", rc)
+                # widened, then edited: refused
+                edited = mk.widen_probe_deck(committed.decode(), 0.1)[0] + "* edit\n"
+                (wide / "sources/testbench" / deck).write_text(edited)
+                b["staged"][f"{mk.SOURCES_DIR}/testbench/{deck}"] = _sha(wide / "sources/testbench" / deck)
+                self.assertTrue(_refusal(kq.verify_origin_commit, b).startswith("SOURCE_COMMIT_MISMATCH"))
 
     def test_the_record_names_the_widening(self):
         tb = htb.load(SIM / REGEN)

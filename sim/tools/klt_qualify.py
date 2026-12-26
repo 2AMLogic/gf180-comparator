@@ -468,6 +468,16 @@ def verify_origin_commit(b: dict) -> list[str]:
         got = None if data is None else mk.sha256_bytes(data)
         if got is None:
             unverified.append(f"{path} @ {o['commit'][:7]} not readable from this clone")
+        elif got != want and path == _widened_probe_deck(b, t):
+            # Issue #556 --probe-span: the staged probe deck is the committed
+            # one with its ramp widened by the recorded factor, nothing else.
+            # The committed blob re-widened must hash to the staged bytes.
+            widened = mk.widen_probe_deck(data.decode("utf-8"), float(b["probe"]["span_widening"]["vspan_v"]))[0]
+            if mk.sha256_bytes(widened.encode("utf-8")) != want:
+                refuse("SOURCE_COMMIT_MISMATCH",
+                       f"bundle claims clean commit {o['commit'][:7]}, but the staged {path} is "
+                       f"neither that commit's deck nor that deck widened to "
+                       f"+-{b['probe']['span_widening']['vspan_v']:g} V (staged {want[:16]})")
         elif got != want:
             refuse("SOURCE_COMMIT_MISMATCH",
                    f"bundle claims clean commit {o['commit'][:7]}, but {path} there is "
@@ -550,6 +560,13 @@ def _verify_toolchain_snapshot(commit: str, snap) -> list[str]:
             refuse("SOURCE_COMMIT_MISMATCH",
                    f"toolchain snapshot {k} = {snap[k]!r}, but {path} @ {commit[:7]} pins {pins.get(k)!r}")
     return []
+
+
+def _widened_probe_deck(b: dict, t: dict) -> str | None:
+    """The repo path of the probe deck a bundle's `probe.span_widening` names
+    (issue #556), or None for a bundle whose staged deck is the committed one."""
+    wid = (b.get("probe") or {}).get("span_widening")
+    return f"{t['dir']}/{b['probe']['probe_deck']}" if wid else None
 
 
 def checkout_drift(b: dict, repo: Path | None = None) -> list[str]:
