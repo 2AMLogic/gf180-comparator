@@ -9,6 +9,18 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 ## Entries
 
+### 2026-12-26
+
+- **PR #575**: Record the 0.8 V common-mode point, the widened-staircase check and the 10 kΩ kickback
+- **PR #574**: chore(loom): resync installed Loom to v0.20.186
+
+### 2026-12-25
+
+- **PR #573**: fix: wire comparator taps and regrade DRC on the delivered layout
+- **PR #572**: docs(sim): re-stamp the MCU spec and registry reads on the package-pin page
+- **PR #571**: chore(loom): resync installed Loom to v0.20.184
+- **Issue #568** (closed): Committed comparator layout has 28 DRC violations under the current deck: tap contacts, ties, resistor SAB
+
 ### 2026-12-24
 
 - **PR #566**: chore(loom): resync installed Loom to v0.20.176
@@ -284,15 +296,4 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 ### 2026-10-29
 
 - **Issue #67** (closed): README: embed the fleet burndown chart (one line)
-
-### 2026-10-26
-
-- **PR #339**: fix(kickback): nest 4-arg max() for ngspice 46 compatibility
-- **Issue #336** (closed): selftest.yml: nominal comparator-kickback bench completes no points on the CI toolchain
-
-### 2026-10-25
-
-- **PR #337**: feat(selftest): surface failed nominal-bench ngspice logs and upload on failure
-- **PR #335**: ci(selftest): attest item 9 on the toolchain runner and fix ngspice download
-- **PR #334**: feat(signoff): attest T1 items 1 and 10 with klt 0.8.0 envelopes
 

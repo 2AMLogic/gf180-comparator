@@ -2,6 +2,17 @@
 
 Sections moved byte-for-byte from [WORK_LOG.md](../WORK_LOG.md) by `loom-daemon work-docs archive`.
 
+### 2026-10-26
+
+- **PR #339**: fix(kickback): nest 4-arg max() for ngspice 46 compatibility
+- **Issue #336** (closed): selftest.yml: nominal comparator-kickback bench completes no points on the CI toolchain
+
+### 2026-10-25
+
+- **PR #337**: feat(selftest): surface failed nominal-bench ngspice logs and upload on failure
+- **PR #335**: ci(selftest): attest item 9 on the toolchain runner and fix ngspice download
+- **PR #334**: feat(signoff): attest T1 items 1 and 10 with klt 0.8.0 envelopes
+
 ### 2026-10-23
 
 - **PR #332**: feat: store new sim evidence in the artifact store, commit manifests only
