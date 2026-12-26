@@ -165,6 +165,7 @@ jobs:
       # released registry wheel carries the git-tag identity regenerate.sh
       # asserts; same-version snapshots can grade differently.
       - name: Install the pinned grading klt (klayout-tools)
+        id: grader
         run: |
           python -m pip install --upgrade pip
           python -m pip install klayout-tools==0.8.0
@@ -235,4 +236,7 @@ jobs:
       # annotated with ::error::, and a summary lists every failed step. A new
       # test_*.py under a covered directory is picked up with no edit here.
       - name: Run PDK-free tests and verifiers (scripts/run-pdk-free-tests.sh)
+        # The attestation records only exit codes. Keep the test tracebacks
+        # visible even when an audit command has already failed above.
+        if: ${{ !cancelled() && steps.grader.outcome == 'success' }}
         run: ./scripts/run-pdk-free-tests.sh
