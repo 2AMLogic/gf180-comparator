@@ -213,9 +213,9 @@ class PackagePinInputs(unittest.TestCase):
         self.assertIn(f"{rng(fifty)} ns; within 1.5 ns at {sum(1 for v in fifty if v <= 1.5)}/{len(rows)}", row)
         # a 1 mV decision that never rose is the one the guide calls wrong; the rest are correct
         self.assertIn(f"decisions correct at {len(one)}/{len(rows)}", row)
-        # the supplemental reverse 0.1 mV rung resolves at one unit at most: that is what
-        # keeps these reports from a record
-        self.assertLessEqual(sum(1 for row in rows.values() if delay(row[8]) is not None), 1)
+        # the supplemental reverse 0.1 mV rung resolves at three units at most: its failure
+        # elsewhere is what keeps these reports from a record
+        self.assertLessEqual(sum(1 for row in rows.values() if delay(row[8]) is not None), 3)
         return rows
 
     def test_extracted_probe_ranges_use_the_same_corners_at_both_common_modes(self):
@@ -280,13 +280,14 @@ class PackagePinInputs(unittest.TestCase):
         grid = corner_grid(SUPPLIES)
         for ref, voltage in (("x165p", "1.65 V"), ("p08w", "0.8 V"), ("pxv04r", "VDD − 0.4 V")):
             with self.subTest(voltage=voltage):
-                rows = self.assert_forward_ladder_claims(ref, voltage, grid if ref != "pxv04r" else grid - corner_grid(("2.97",)))
+                rows = self.assert_forward_ladder_claims(ref, voltage, grid)
         # the slowest corner and the one wrong 1 mV decision the guide names
         self.assertIn("worst `ss_125c_2.97v`", next(line for line in GUIDE.splitlines() if line.startswith("| 1.65 V | extracted |")))
         upper = self.forward_ladder("pxv04r")
-        self.assertEqual(upper["ss_-40c_3.30v"][3], "—")  # 1 mV: no rising edge, already HIGH
-        self.assertEqual(upper["ss_-40c_3.30v"][2], "1.3541")
-        self.assertIn("(`ss_-40c_3.30v` decides wrong at 1 mV)",
+        for corner, fifty in (("ss_-40c_2.97v", "2.0597"), ("ss_-40c_3.30v", "1.3541")):
+            self.assertEqual(upper[corner][3], "—")  # 1 mV: no rising edge, already HIGH
+            self.assertEqual(upper[corner][2], fifty)  # 50 mV still resolves
+        self.assertIn("(`ss_-40c_2.97v` and `ss_-40c_3.30v` decide wrong at 1 mV)",
                       next(line for line in GUIDE.splitlines() if line.startswith("| VDD − 0.4 V | extracted |")))
         # the older netlist's record and the current forward ladder agree to within 39 ps at 1 mV
         older = {point["corner_id"]: point["measurements"] for point in record("rl165")["points"]}

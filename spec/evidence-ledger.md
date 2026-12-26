@@ -138,23 +138,23 @@ ratified at any of these common modes; the 1.5 ns figure is shown for reference 
 **Extracted, on the current netlist (issue #556, unscored):** the delivered layout
 re-extracted with the current klt gives DUT netlist `9685506d…`. Its trip point is probed at
 all 45 corners at 1.65 V, 0.8 V and VDD − 0.4 V, and a forward ladder ran at each, but no
-record was minted at any of them. At each common mode the supplemental reverse-polarity
-0.1 mV rung does not cross at 44 of 45 units, klt marks those units `error`, and no point is
-derived. The forward delays are read from the archived reports
+record was minted at any of them. At 1.65 V and 0.8 V the supplemental reverse-polarity
+0.1 mV rung does not cross at 44 of 45 units, and at VDD − 0.4 V at 42 of 45; klt marks
+those units `error`, and no point is derived. The forward delays are read from the archived reports
 ([1.65 V](../sim/comparator-regeneration/probes/20261226-360eebe-x165.md),
 [0.8 V](../sim/comparator-regeneration/probes/20261226-360eebe-0p8v-wide.md),
-[VDD − 0.4 V](../sim/comparator-regeneration/probes/20261226-360eebe-vdd04.md)). At 1.65 V
+[VDD − 0.4 V](../sim/comparator-regeneration/probes/20261226-88033b6-vdd04.md)). At 1.65 V
 the trip point is −21.508 to −1.797 mV and every corner decides correctly at 50 mV and at
 1 mV overdrive: within 2.029 ns at 50 mV (38 of 45 within 1.5 ns) and 2.724 ns at 1 mV, worst
 `ss_125c_2.97v`, agreeing with the older netlist's record above to within 39 ps per corner.
 At 0.8 V the trip point is −78.268 to −11.038 mV, measured with the probe's ramp widened to
 ±100 mV because the committed ±40 mV ramp found no crossing at 9 of its 30 corners; all
 nine switch at −32.7 to −71.2 mV. Every corner decides correctly at 1 mV and 50 mV, within
-2.483 ns and 1.887 ns. At VDD − 0.4 V the trip point is −21.388 to −3.598 mV; 44 of 45
-decide correctly at 1 mV, within 2.226 ns, and 45 of 45 at 50 mV, within 1.732 ns. At
-`ss_-40c_3.30v` the first strobe at 1 mV below the probed trip point decides HIGH, so the
-1 mV decision is wrong there and its timing is unverified. The 1.65 V record on the older
-netlist above remains the only extracted timing record.
+2.483 ns and 1.887 ns. At VDD − 0.4 V the trip point is −21.388 to −3.598 mV at all 45
+corners; 45 of 45 decide correctly at 50 mV, within 2.092 ns, and 43 of 45 at 1 mV, within
+2.676 ns. At `ss_-40c_2.97v` and `ss_-40c_3.30v` the first strobe at 1 mV below the probed
+trip point decides HIGH, so the 1 mV decision is wrong there and its timing is unverified.
+The 1.65 V record on the older netlist above remains the only extracted timing record.
 
 ## Kickback
 

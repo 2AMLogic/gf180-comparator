@@ -56,10 +56,11 @@ VDD − 0.4 V, 2 of the 44 corners with a complete population exceed 15 mV. One 
 Usability between the tested points is unknown. The gaps between passing points are
 0.85 V from 0.8 V to 1.65 V and 0.92, 1.25 or 1.58 V from 1.65 V to VDD − 0.4 V.
 The current extracted netlist has a measured trip point at all 45 corners at 1.65 V,
-0.8 V and VDD − 0.4 V, and a forward ladder at each that was read from the reports. None
+0.8 V and VDD − 0.4 V, and a forward ladder ran at each. None
 of the three has a record: the supplemental reverse 0.1 mV rung does not cross at 44 of
-45 units at each, which makes klt mark every such unit `error`. The older netlist's 1.65 V
-record remains the only extracted timing record.
+45 units at 1.65 V and 0.8 V and at 42 of 45 at VDD − 0.4 V, which makes klt mark every
+such unit `error`. The older netlist's 1.65 V record remains the only extracted timing
+record.
 
 | input common mode | DUT | 3σ spread, total | 3σ spread, simulated only | mean offset | trip shift | delay at 1 mV | delay at 50 mV |
 |---|---|---|---|---|---|---|---|
@@ -68,7 +69,7 @@ record remains the only extracted timing record.
 | 0.8 V | schematic | [3.147 to 7.085 mV][o08], worst `ss_-40c_3.30v` | 2.940 to 7.044 mV | −0.156 to +0.360 mV | none | [0.585 to 1.509 ns][rs08], worst `ss_125c_2.97v` | 0.465 to 1.150 ns; within 1.5 ns at 45/45 |
 | 0.8 V | extracted | not measured | not measured | not measured | [−78.268 to −11.038 mV][p08w] at all 45 corners on the widened ±100 mV ramp (the ±40 mV probe timed 21: [−31.107 to −11.038 mV][p08]) | [0.966 to 2.483 ns][p08w], worst `ss_125c_2.97v`; decisions correct at 45/45; read from the reports, no record | 0.765 to 1.887 ns; within 1.5 ns at 38/45; read from the reports, no record |
 | VDD − 0.4 V | schematic | [3.175 to 13.901 mV][ov04], worst `ss_-40c_2.97v`; within 15 mV at 45/45 | 2.816 to 10.349 mV | −0.112 to +0.304 mV | none | [0.579 to 1.705 ns][rsv04], worst `ss_125c_2.97v` | 0.466 to 1.361 ns; within 1.5 ns at 45/45 |
-| VDD − 0.4 V | extracted | not measured | not measured | not measured | [−21.388 to −3.598 mV][pxv04r] at all 45 corners, by supply −14.488 to −3.598, −17.908 to −4.948 and −21.388 to −6.118 mV | [0.953 to 2.226 ns][pxv04r] at the 30 returned corners (3.30 V and 3.63 V), worst `ss_125c_3.30v`; decisions correct at 29/30 (`ss_-40c_3.30v` decides wrong at 1 mV); read from the reports, no record | 0.756 to 1.732 ns; within 1.5 ns at 28/30; read from the reports, no record |
+| VDD − 0.4 V | extracted | not measured | not measured | not measured | [−21.388 to −3.598 mV][pxv04r] at all 45 corners, by supply −14.488 to −3.598, −17.908 to −4.948 and −21.388 to −6.118 mV | [0.953 to 2.676 ns][pxv04r], worst `ss_125c_2.97v`; decisions correct at 43/45 (`ss_-40c_2.97v` and `ss_-40c_3.30v` decide wrong at 1 mV); read from the reports, no record | 0.756 to 2.092 ns; within 1.5 ns at 37/45; decisions correct at 45/45; read from the reports, no record |
 | 0.7 V | schematic | [3.541 to 59.506 mV][o07], worst `ss_-40c_2.97v`; **over 15 mV at 6/45 corners** | 2.897 to 59.502 mV | −0.320 to +2.560 mV | none | [0.599 to 1.556 ns][rs07], worst `ss_125c_2.97v`; decisions correct at 45/45 | 0.472 to 1.184 ns; within 1.5 ns at 45/45 |
 | VDD − 0.3 V | schematic | [3.485 to 25.343 mV][ov03r], worst `ss_-40c_3.30v`; **over 15 mV at 2/44 corners with a σ**; no σ at `ss_-40c_2.97v` (189 of 200 draws inside the 10x staircase; [93.750 mV on the 20x][ov03s20]) | 2.775 to 20.333 mV (44 corners) | −0.192 to +0.512 mV (44 corners) | none | [0.583 to 1.829 ns][rsv03], worst `ss_125c_2.97v`; decisions correct at 45/45 | 0.470 to 1.431 ns; within 1.5 ns at 45/45 |
 | VDD − 0.3 V | extracted | not run | not run | not run | not run | not run | not run |
@@ -200,7 +201,7 @@ submission regenerates byte-identically: the sources are unchanged, and the layo
 re-extracted on the worker to the same adapted netlist `9685506d…`. So each leg that had
 returned was fetched from the artifact store and hash-verified, and only the missing legs
 were sent. Each request was its own client waiting up to 600 s for capacity and
-resubmitting while refused. The fleet admitted 21 of the 22 jobs between 14:43 and 15:58
+resubmitting while refused. The fleet admitted all 22 jobs between 14:43 and 16:15
 UTC, with its shared vCPU budget reading +16 to −96 of 224 throughout and 4 to 7 launch
 reservations holding 128 to 224 vCPU, the oldest 36 to 38 hours old.
 
@@ -209,20 +210,23 @@ reservations holding 128 to 224 vCPU, the oldest 36 to 38 hours old.
   [record][rsv03] passes at 45/45. The point passes test 2 and fails test 1, so it is
   not usable. The corner without a σ reads 93.750 mV on the [20x staircase][ov03s20].
 - **The extracted trip point is measured at all 45 corners at 1.65 V, 0.8 V and VDD − 0.4 V**,
-  and a forward ladder ran at each. **None of the three minted a record.** At each, the
-  supplemental reverse-polarity 0.1 mV rung does not cross at 44 of 45 units, klt marks
-  those units `error`, and no point is derived. The forward delays are read from the
+  and a forward ladder ran at each. **None of the three minted a record.** At 1.65 V and
+  0.8 V the supplemental reverse-polarity 0.1 mV rung does not cross at 44 of 45 units, at
+  VDD − 0.4 V at 42 of 45; klt marks those units `error`, and no point is derived. The
+  forward delays are read from the
   archived reports: [1.65 V][x165p], [0.8 V][p08w], [VDD − 0.4 V][pxv04r].
 - **The 0.8 V probe was rerun with its ramp widened to ±100 mV** and timed all 45 corners,
   where the ±40 mV probe had timed 21 of 30. The wider ramp is a staged copy only; the
   committed deck is unchanged.
-- **The VDD − 0.4 V main leg at 2.97 V** did not return inside the window; its 30
-  returned corners are in the [evidence][pxv04r].
+- **At VDD − 0.4 V, `ss_-40c_2.97v` and `ss_-40c_3.30v` decide wrong at 1 mV** although
+  each decides correctly at 50 mV. At both, the first strobe 1 mV below the probed trip
+  point already decides HIGH. These are the lowest-gain corners; their 1 mV timing is
+  unverified ([evidence][pxv04r]).
 
 Why the reverse rung blocks a record. The reverse ladder times the HIGH→LOW decision
 0.1 mV below the probed trip point. Its first strobe sits 0.1 mV above that point, and at
-44 of 45 units that decision comes out LOW, so the output is already low when the rung
-should fall. The forward 0.1 mV rung, which flips the other way from a settled state,
+44 of 45 units at 1.65 V and 0.8 V, and 42 of 45 at VDD − 0.4 V, that decision comes out
+LOW, so the output is already low when the rung should fall. The forward 0.1 mV rung, which flips the other way from a settled state,
 resolves at 45 of 45 at 1.65 V. On the schematic the reverse rung resolves at every
 corner, because there is no probed trip point to be 0.1 mV wrong. The bench has not
 decided whether an unreached supplemental rung should void a unit whose scored rungs
@@ -299,7 +303,7 @@ The extracted trip point ranges from −21.488 to −1.807 mV. The 1 kΩ single-
 [p08]: comparator-regeneration/probes/20261226-7ecfad8-0p8v-probe.md
 [p08w]: comparator-regeneration/probes/20261226-360eebe-0p8v-wide.md
 [pxv04]: comparator-regeneration/probes/20261226-7ecfad8-vdd04-probe.md
-[pxv04r]: comparator-regeneration/probes/20261226-360eebe-vdd04.md
+[pxv04r]: comparator-regeneration/probes/20261226-88033b6-vdd04.md
 [o165]: comparator-offset-tran/records/20261010-021500046481-d84e59d.md
 [rs165]: comparator-regeneration/records/20261009-194212777873-3617a0b.md
 [x165p]: comparator-regeneration/probes/20261226-360eebe-x165.md
