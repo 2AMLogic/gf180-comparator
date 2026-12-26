@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from harness import testbench as htb  # noqa: E402
 from harness.tests.klt_record_fixtures import (  # noqa: E402
-    ORIGIN, SIM, _bundle, _sha, kr, mk)
+    ORIGIN, SIM, _bundle, _link_env, _prov, _sha, kr, mk)
 import klt_qualify as kq  # noqa: E402
 
 REGEN = "comparator-regeneration"
@@ -185,6 +185,53 @@ class WidenedRequests(unittest.TestCase):
                 (wide / "sources/testbench" / deck).write_text(edited)
                 b["staged"][f"{mk.SOURCES_DIR}/testbench/{deck}"] = _sha(wide / "sources/testbench" / deck)
                 self.assertTrue(_refusal(kq.verify_origin_commit, b).startswith("SOURCE_COMMIT_MISMATCH"))
+
+    def test_a_packed_main_leg_keeps_the_probe_body(self):
+        """Phase 2 with --pack-vos shares phase 1's supply tag; its body must
+        not overwrite the probe body, which is what carried the common mode."""
+        with tempfile.TemporaryDirectory() as td:
+            td = Path(td)
+            work = td / "work"
+            _mk(td, work, "--vcm", "0.8", "--probe-span", "0.1", "--emit", "probe")
+            b1 = _bundle(work)
+            probe = {n: r for n, r in b1["requests"].items()}
+            probe_body_sha = {n: r["netlist_sha256"] for n, r in probe.items()}
+            results = {"schema": mk.PROBE_RESULTS_SCHEMA, "bench": REGEN, "dut": b1["dut"]["dut_id"],
+                       "vspan_v": b1["probe"]["vspan_v"], "tramp_s": b1["probe"]["tramp_s"],
+                       "vos_formula": mk.PROBE_VOS_FORMULA, "vos_by_corner": {}, "probe_reports": {}}
+            for n, r in probe.items():
+                req = json.loads((work / r["request"]).read_text())
+                corners = []
+                for p in req["corners"]["process"]:
+                    for t in req["corners"]["temperature_c"]:
+                        cid = f"{p['name']}_{t:g}c_{r['vdd']:.2f}v"
+                        results["vos_by_corner"][cid] = -0.02
+                        corners.append({"corner_id": f"{p['name']}/{t:g}C", "status": "pass",
+                                        "measurements": [{"name": "t_flip", "value": 6e-5}]})
+                (work / f"report-{n}.json").write_text(json.dumps(
+                    {"corners": corners, "measurements": [{"name": "t_flip"}],
+                     "environment": _link_env(work, b1, r), "provenance": _prov()}))
+                results["probe_reports"][n] = _sha(work / f"report-{n}.json")
+            (work / mk.PROBE_RESULTS_NAME).write_text(json.dumps(results, indent=1) + "\n")
+            _mk(td, work, "--vcm", "0.8", "--probe-span", "0.1", "--emit", "main",
+                "--from-probe", str(work / mk.PROBE_RESULTS_NAME), "--pack-vos")
+            b2 = _bundle(work)
+            mains = {n: r for n, r in b2["requests"].items() if r["leg"] == "main"}
+            self.assertEqual(len(mains), 3)
+            for n, r in mains.items():
+                self.assertEqual(r["netlist"], f"body-packed-v{r['vdd']:.2f}.spice")
+                self.assertIn(r["netlist"], b2["staged"])
+                self.assertIn(".include \"sources/testbench/tb_regeneration.spice\"",
+                              (work / r["netlist"]).read_text())
+            for n, sha in probe_body_sha.items():
+                r = b2["requests"][n]
+                self.assertEqual(r["netlist"], f"body-v{r['vdd']:.2f}.spice")
+                self.assertEqual(r["netlist_sha256"], sha)  # carried from phase 1
+                self.assertEqual(_sha(work / r["netlist"]), sha)  # and still on disk
+                self.assertIn(".include \"sources/testbench/tb_vosprobe.spice\"",
+                              (work / r["netlist"]).read_text())
+                self.assertIn(".param dut_vcm=0.8", (work / r["netlist"]).read_text())
+            kr.verify_staged(work, b2, kr.names_from_bundle(b2))
 
     def test_the_record_names_the_widening(self):
         tb = htb.load(SIM / REGEN)

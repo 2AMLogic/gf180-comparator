@@ -1273,9 +1273,14 @@ def _request_groups(grid_by_vdd, phase: str, vos_by_corner: dict[str, float] | N
 
 
 def _emit_body_and_legs(out: Path, bench: str, tag: str, vdd: float, corners: list[hc.Corner], temps: list[float],
-                        body: list[str], legs: dict[str, dict], axis: dict | None = None) -> dict[str, dict]:
-    """Write the shared body and each leg's request, returning their bundle entries."""
-    netlist = out / f"body-{tag}.spice"
+                        body: list[str], legs: dict[str, dict], axis: dict | None = None,
+                        body_tag: str | None = None) -> dict[str, dict]:
+    """Write the shared body and each leg's request, returning their bundle entries.
+
+    `body_tag` names the body file separately from the requests (issue #556):
+    a `--pack-vos` main leg shares phase 1's `v<supply>` tag, and without its
+    own body name it would overwrite the probe body of the same supply."""
+    netlist = out / f"body-{body_tag or tag}.spice"
     netlist.write_text("\n".join(body))
     body_sha = sha256_file(netlist)
     process = [{"name": c.name, "sections": list(c.sections)} for c in corners]
@@ -1501,7 +1506,8 @@ def main() -> int:
     for tag, vdd, corners, leg_temps, vos in _request_groups(grid_by_vdd, phase, vos_by_corner, a.pack_vos):
         axis = packed_vos_axis(corners, leg_temps, vdd, vos_by_corner) if a.pack_vos else None
         requests.update(_emit_body_and_legs(out, a.bench, tag, vdd, corners, leg_temps,
-                                            body_for(vdd, 0.0 if axis else vos), legs, axis))
+                                            body_for(vdd, 0.0 if axis else vos), legs, axis,
+                                            body_tag=f"packed-{tag}" if axis else None))
 
     write_bundle(out, a.bench, tb, dut, binding, a.dut, staged, commit, dirty_paths, checked, {
         "corners": [c.name for c in corner_list], "temperatures_c": temps,
