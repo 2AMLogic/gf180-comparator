@@ -351,6 +351,46 @@ class PackagePinInputs(unittest.TestCase):
             self.assertEqual(corner_grid(SUPPLIES) - set(twin["derived"]), failed)
             self.assertTrue(all(p.startswith(("main-v",)) and "FAILED_UNIT" in p for p in twin["problems"]))
 
+    def test_not_measured_section_matches_the_records(self):
+        """The guide's list of what no record covers (issue #556)."""
+        guide = " ".join(GUIDE.split())
+
+        def provenance(twin):
+            return (twin.get("dut") or twin["context"])["dut_provenance"]
+
+        def common_mode(twin):
+            """The input common mode a record ran at, per supply, in volts."""
+            binding = dict.fromkeys(SUPPLIES, (twin.get("dut") or twin["context"])["dut_params"]["dut_vcm"])
+            return tuple(sorted((twin.get("operating_point") or {}).get("dut_vcm_v", binding).values()))
+
+        benches = ("comparator-offset-tran", "comparator-regeneration", "comparator-kickback-10k")
+        records = [(path, json.loads(path.read_text())) for bench in benches
+                   for path in sorted((ROOT / "sim" / bench / "records").glob("*.json"))]
+        measured = [(path, twin) for path, twin in records if provenance(twin) != "placeholder"]
+        self.assertCountEqual({common_mode(twin) for _path, twin in measured}, {
+            (0.7, 0.7, 0.7), (0.8, 0.8, 0.8), (1.65, 1.65, 1.65), (2.57, 2.90, 3.23), (2.67, 3.00, 3.33)})
+        for ref in ("o07", "ov03r"):
+            self.assertTrue(any(row["vos_3sig_total_cons_mv"] > 15 for row in record(ref)["derived"].values()))
+        in_bench = lambda bench: [twin for path, twin in measured if path.parent.parent.name == bench]  # noqa: E731
+        self.assertCountEqual({common_mode(twin) for twin in in_bench("comparator-regeneration")
+                               if provenance(twin) == "extracted"},
+                              {(1.65, 1.65, 1.65), (0.8, 0.8, 0.8), (2.57, 2.90, 3.23)})
+        self.assertEqual((45 - len(record("x08r")["derived"]), 45 - len(record("xv04r")["derived"])), (5, 4))
+        self.assertTrue(all(provenance(twin) == "schematic" for twin in in_bench("comparator-offset-tran")))
+        self.assertIn("adapts it cannot support the measurement**", " ".join(
+            (ROOT / "sim" / "comparator-offset-tran-extracted-feasibility" / "README.md").read_text().split()))
+        ten_kohm = [common_mode(twin) for twin in in_bench("comparator-kickback-10k")]
+        self.assertEqual(set(ten_kohm), {(1.65, 1.65, 1.65)})
+        self.assertEqual(len(ten_kohm), 2)
+        for phrase in (
+            "No whole-comparator record exists between 0.8 V and 1.65 V, between 1.65 V and VDD − 0.4 V, "
+            "below 0.7 V or above VDD − 0.3 V.",
+            "The lowest tested point, 0.7 V, and the highest, VDD − 0.3 V, both fail the spread test.",
+            "At 0.8 V five corners and at VDD − 0.4 V four have no ladder record (above).",
+            "Both 10 kΩ records are at 1.65 V.",
+        ):
+            self.assertIn(phrase, guide)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -323,13 +323,36 @@ The extracted trip point ranges from −21.488 to −1.807 mV. The 1 kΩ single-
   moves between decisions. The schematic differential settled error at 5 pF reaches +252 nV at
   `ss_-40c_2.97v`, where the two inputs settle 11.6 and 11.8 µV low.
 
+## Not measured
+
+The limits of the records above, for an integrator writing an error budget. Each is a
+missing record, neither a pass nor a fail.
+
+- **Between and beyond the tested common modes.** No whole-comparator record exists
+  between 0.8 V and 1.65 V, between 1.65 V and VDD − 0.4 V, below 0.7 V or above
+  VDD − 0.3 V. The lowest tested point, 0.7 V, and the highest, VDD − 0.3 V, both fail
+  the spread test.
+- **The extracted DUT at other common modes.** The delivered layout has ladder records at
+  1.65 V, 0.8 V and VDD − 0.4 V only. At 0.8 V five corners and at VDD − 0.4 V four have
+  no ladder record (above).
+- **Random spread on the extracted DUT.** The whole-comparator mismatch Monte Carlo has
+  no record on any extracted netlist. The production extraction adapter writes the MOS
+  devices in a form the PDK's mismatch models do not reach
+  ([`comparator-offset-tran-extracted-feasibility/`](comparator-offset-tran-extracted-feasibility/README.md)),
+  so the extracted trip shifts above are measured without random mismatch.
+- **Absolute accuracy at the pins.** Unknown (above): +1 mV from zero differential can
+  still give the wrong answer.
+- **10 kΩ behavior away from 1.65 V.** Both 10 kΩ records are at 1.65 V.
+- **10 kΩ with unlike or moving sources.** Mismatched source impedances, an input that
+  moves between decisions, and any input capacitance other than 100 fF and 5 pF (above).
+
 ## Consumer status
 
 - **Specification read:** `gf180-tiny10-mcu`
   [`spec/target-spec.md` at `b4faf0a`](https://github.com/2AMLogic/gf180-tiny10-mcu/blob/b4faf0a4c08ac495fcf3e0ae2efe7c1e824918e5/spec/target-spec.md),
-  the last commit to touch that file on its `main` (head `42a40f1d`), read 2026-12-26 and
-  re-read the same day after #578, #579 and #580; the file's blob is unchanged since the
-  `822e6d7` read. Its status line reads PARTIALLY RATIFIED
+  the last commit to touch that file on its `main` (head `cf6ba599`), read 2026-12-26 and
+  re-read the same day after #578, #579, #580 and #583; the file's blob is unchanged since
+  the `822e6d7` read. Its status line reads PARTIALLY RATIFIED
   on merge of its PR #11 (merged 2026-12-23), after the operator ratifies it, and
   proposed until then. The open rows O1 to O14 and every stretch entry are not
   ratified. Row A6 asks that the inputs are sampled on every I/O clock and the
@@ -340,9 +363,9 @@ The extracted trip point ranges from −21.488 to −1.807 mV. The 1 kΩ single-
   a 10 kΩ load; the 10 kΩ bench above is this block's own choice.
 - **Registry read:** the `gf180-tiny10-mcu` entry in
   [`repos.yml` at `279d6393`](https://github.com/2AMLogic/.loom/blob/279d63931e2dfd878c4048993370562a09fe1276/repos.yml#L2207-L2215)
-  (head of `.loom` `main`, re-read 2026-12-26 after #580, previously `9afd1085`) lists no
-  `consumes` edge to this block, so [`spec/consumers.md`](../spec/consumers.md) has no
-  section for it.
+  (head of `.loom` `main`, re-read 2026-12-26 after #580 and #583, previously `9afd1085`)
+  lists no `consumes` edge to this block, so [`spec/consumers.md`](../spec/consumers.md)
+  has no section for it.
 
 [o07]: comparator-offset-tran/records/20261226-125646495312-7ecfad8.md
 [ov03]: comparator-offset-tran/probes/20261226-7ecfad8-vdd03-spread.md
