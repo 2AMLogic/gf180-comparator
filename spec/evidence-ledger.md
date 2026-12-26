@@ -80,12 +80,21 @@ all 45 corners: the scored total is 3.175–13.901 mV 3σ, within the 15 mV comp
 latch term 3.36 mV 1σ there). The three schematic points with passing spread and
 timing records are 0.8 V, 1.65 V and VDD − 0.4 V.
 
-**Both common-mode limits remain open.** At VDD − 0.3 V the spread campaign returned
-30 of 45 corners from the 3.30 V and 3.63 V supplies. One of 200 draws at
-`ss_-40c_3.30v` never tripped within the widened staircase. The bench classifies
-the corner as `INCOMPLETE_POPULATION` and derives no σ for it. The 2.97 V leg did
-not run. VDD − 0.4 V is the highest verified passing point. Below 0.8 V, the 0.7 V
-point has only a timing record.
+**Both common-mode limits are now bracketed to 0.1 V (issue #556, unscored).** At 0.7 V, on a
+staircase widened 20x to ±100.8 mV, a record
+([`sim/comparator-offset-tran/records/20261226-125646495312-7ecfad8.md`](../sim/comparator-offset-tran/records/20261226-125646495312-7ecfad8.md),
+commit `7ecfad8`, N = 200, seed 20260909) has a complete population at all 45 corners: the
+scored total is 3.541 to 59.506 mV 3σ, over the 15 mV comparison at 6 of 45 corners
+(`ss_-40c` and `sf_-40c` at each supply, worst `ss_-40c_2.97v`, where the preamplifier gain
+is 0.62), within 15 mV at 39/45 and within the 8 mV stretch at 33/45. At VDD − 0.3 V, on a
+staircase widened 10x to ±50.4 mV, the 2.97 V and 3.30 V supply legs returned
+([evidence](../sim/comparator-offset-tran/probes/20261226-7ecfad8-vdd03-spread.md)): 29 of
+the 30 corners have 200 draws each, with a scored total of 3.613 to 25.343 mV 3σ, and two
+are over 15 mV (`ss_-40c_3.30v` and `ss_27c_2.97v`). `ss_-40c_2.97v` returned 189 of 200
+draws, 5 below and 6 above the staircase, so the bench derives no σ there. The 3.63 V supply
+leg did not run. The verified schematic range is therefore 0.8 V to VDD − 0.4 V: the lower
+edge lies between 0.7 V and 0.8 V, the upper edge between VDD − 0.4 V and VDD − 0.3 V. The
+10x and 20x staircases were not re-checked at 1.65 V.
 
 The re-extracted DUT netlist (`9685506d…`) has the same devices, capacitances and
 per-net resistance totals as the earlier extraction (`796431fd…`). The distribution
@@ -114,6 +123,17 @@ VDD − 0.4 V, worst `ss_125c_2.97v` at both. A record at 0.7 V
 commit `a9a89b3`, 45/45, no wrong decision) also decides correctly at every corner: within
 1.556 ns at 1 mV overdrive and 1.184 ns at 50 mV, worst `ss_125c_2.97v`. No bound is
 ratified at any of these common modes; the 1.5 ns figure is shown for reference only.
+**Extracted, on the current netlist (issue #556, unscored):** the delivered layout
+re-extracted with the current klt gives DUT netlist `9685506d…`, and no trip-referred timing
+ladder has run on it. The two-phase campaigns at 1.65 V, 0.8 V and VDD − 0.4 V each gathered
+at most two of their three probe legs. The probes found a trip shift of −21.488 to
+−1.807 mV at 1.65 V (the 10 kΩ record's probe, below); at 0.8 V, −31.107 to −11.038 mV at
+the 21 of 30 probed corners that switched inside the probe's −32 to +40 mV window and no
+switch in that window at the other 9
+([evidence](../sim/comparator-regeneration/probes/20261226-7ecfad8-0p8v-probe.md)); and at
+VDD − 0.4 V, −21.388 to −6.118 mV at the 15 corners of the 3.63 V supply
+([evidence](../sim/comparator-regeneration/probes/20261226-7ecfad8-vdd04-probe.md)). The
+1.65 V record on the older netlist above remains the only extracted timing record.
 
 ## Kickback
 
