@@ -71,6 +71,26 @@ library and ngspice version, so that difference is not assigned to the staircase
 each common mode are collected in
 [`sim/package-pin-inputs.md`](../sim/package-pin-inputs.md), which also says which have
 not been run. No bound is ratified away from 1.65 V and none is relaxed.
+**VDD − 0.4 V (issue #556, unscored):** a record at VDD − 0.4 V
+([`sim/comparator-offset-tran/records/20261226-102837684741-a9a89b3.md`](../sim/comparator-offset-tran/records/20261226-102837684741-a9a89b3.md),
+commit `a9a89b3`, staircase ×5, N = 200, seed 20260909) gives a complete population at
+all 45 corners: the scored total is 3.175–13.901 mV 3σ, within the 15 mV comparison at
+45/45 and the 8 mV stretch at 44/45, worst `ss_-40c_2.97v` (10.35 mV simulated; gain 3.5,
+latch term 3.36 mV 1σ there). With its timing record it passes both tests, and the usable
+common-mode grid on `sim/package-pin-inputs.md` grows to 0.8 V, 1.65 V and VDD − 0.4 V.
+**Upper edge, partial (no record):** the spread campaign at VDD − 0.3 V was submitted at
+the same commit; the fleet admitted its 3.30 V and 3.63 V supply legs (30 of 45 corners)
+and not its 2.97 V leg, so no record was minted. At 29 of those corners the 3σ spread
+reads 2.9 to 4.2 mV; at `ss_-40c_3.30v` the 200 draws spread over the whole widened
+staircase (−21.6 to +18.4 mV, 3σ 19.6 mV before the quantisation and load-resistor terms)
+and one draw never tripped, which the bench treats as an incomplete population with no
+sigma. One failing corner excludes the point from the usable set whatever the 2.97 V leg
+would show; the committed statement of it waits for the record. The delivered layout was
+also re-extracted with the current klt (DUT netlist sha256 `9685506d…`, was `796431fd…`;
+same devices, capacitances and per-net resistance totals, a different split across each
+net's star legs), and `layout/lvs/comparator.extract-rc.json` is re-generated with it; the
+older extracted records keep the netlist they ran.
+is re-generated with it; the committed extracted records keep the netlist they ran.
 
 ## Input-referred noise
 
@@ -85,12 +105,15 @@ Target: ≤ 1.5 ns at 50 mV overdrive, 3.3 V — Stretch: ≤ 0.8 ns at 50 mV ov
 Transient decision-time-vs-overdrive sweep, methodology mirroring `gf180-sar-adc`'s [`sim/comparator-regeneration/`](https://github.com/2AMLogic/gf180-sar-adc/tree/main/sim/comparator-regeneration) (schematic-level sweep, plus a separate bespoke extracted-netlist script for post-layout margin once layout exists here). `gf180-sar-adc`'s DR-0015 provided the topology-class rationale this repo's own [DR-0001](decision-records/DR-0001-comparator-topology.md) re-derives independently. **First measurement of this repo's own design (historical — superseded as the bench's current same-DUT record by the #158 reverse-polarity re-run)**: [`sim/comparator-regeneration/records/20260910-125206-4805118.md`](../sim/comparator-regeneration/records/20260910-125206-4805118.md) reports 0.708 ns at nominal (`tt_27c_3.30v` 0.708061 ns), 0.464–1.237 ns across the grid (worst-case `ss_125c_2.97v`) — meets the target at every corner, misses the ≤ 0.8 ns stretch at 16 of 45 corners (slow/hot/low-supply slices of the grid). **Post-layout measurement** (#23): [`sim/comparator-regeneration/records/20261002-202641-baeffe5.md`](../sim/comparator-regeneration/records/20261002-202641-baeffe5.md) — the parasitic-extracted DUT (offset-referred ladder, per the methodology mirroring noted above) reports 1.158 ns at nominal (+63.6 % over schematic) and 2.034 ns worst-case at `ss_125c_2.97v` — the post-layout decision time MISSES this row's 1.5 ns target at 7 of 45 corners (1.553–2.034 ns, all slow/hot/low-supply; nominal 1.15807 ns stays inside), and the record's delta table documents the systematic layout trip-point offset (−1.8 to −21.6 mV across PVT) the extraction's routing asymmetry introduces. **Verdict — misses the ratified target at 7 of 45 post-layout corners; recorded miss, accepted as known at ratification** (scored against the ratified bound per [DR-0002](decision-records/DR-0002-target-spec-ratification.md), scoring pass tracked as [#75](https://github.com/2AMLogic/gf180-comparator/issues/75)): the schematic record meets the ≤ 1.5 ns target at all 45 corners (worst 1.237 ns) but misses the ≤ 0.8 ns stretch at 16 of 45; the post-layout record misses the ≤ 1.5 ns target at 7 of 45 corners (worst 2.034 ns) and the ≤ 0.8 ns stretch at 44 of 45 — the known gap DR-0002's Option A accepted at ratification ("accept the gap, record it as known", per that record's Consequences); this verdict records the miss against the ratified bound and relaxes nothing.
 **Away from 1.65 V (issue #556, unscored):** an earlier record at a 0.8 V input common
 mode ([`sim/comparator-regeneration/records/20261226-054346607220-748637d.md`](../sim/comparator-regeneration/records/20261226-054346607220-748637d.md))
-and one at VDD − 0.4 V
+and an earlier one at VDD − 0.4 V
 ([`sim/comparator-regeneration/records/20261226-062318757690-748637d.md`](../sim/comparator-regeneration/records/20261226-062318757690-748637d.md))
 each decide correctly at 45/45 corners on the schematic: within 1.509 ns at 1 mV
 overdrive and 1.150 ns at 50 mV at 0.8 V, and within 1.705 ns and 1.361 ns at
-VDD − 0.4 V, worst `ss_125c_2.97v` at both. No bound is ratified at
-either common mode; the 1.5 ns figure is shown for reference only.
+VDD − 0.4 V, worst `ss_125c_2.97v` at both. A record at 0.7 V
+([`sim/comparator-regeneration/records/20261226-100414759673-a9a89b3.md`](../sim/comparator-regeneration/records/20261226-100414759673-a9a89b3.md),
+commit `a9a89b3`, 45/45, no wrong decision) also decides correctly at every corner: within
+1.556 ns at 1 mV overdrive and 1.184 ns at 50 mV, worst `ss_125c_2.97v`. No bound is
+ratified at any of these common modes; the 1.5 ns figure is shown for reference only.
 
 ## Kickback
 
@@ -109,6 +132,18 @@ from 1312.4 to 1437.4 ns: with 100 fF per input the inputs recover to within −
 +1.5 nV, with a full-cycle maximum of 8.6 to 17.7 mV by corner; with 5 pF the full-cycle
 maximum is only 0.35 to 0.71 mV but a −17.9 to −7.5 µV settled error remains. Both
 instances decide correctly at 45/45 corners. No bound is ratified for this condition.
+**Extracted (issue #556, unscored):** a record on the re-extracted netlist `9685506d…`
+([`sim/comparator-kickback-10k/records/20261226-102800545992-a9a89b3.md`](../sim/comparator-kickback-10k/records/20261226-102800545992-a9a89b3.md),
+commit `a9a89b3`, 1.65 V, each input held 1 mV above the DUT's own probed trip point,
+−21.488 to −1.807 mV over the grid) measures, with 100 fF per input, a settled error of
+−10.5 to −0.31 µV per input and +0.17 to +1.62 µV differentially, with a full-cycle
+maximum of 12.2 to 21.9 mV per input and 0.49 to 0.95 mV differentially; with 5 pF,
+−18.1 to −5.6 µV per input, −0.42 to +0.28 µV differentially, and a full-cycle maximum of
+0.47 to 0.87 mV per input and 25 to 44 µV differentially. The settled error at 100 fF is
+microvolts where the schematic reads nanovolts, because the extracted input nodes carry
+the routing capacitance on top of the 100 fF; at 5 pF the two agree. Both instances decide
+correctly at 45/45 corners; the largest convergence residual is 0.92 nV. No bound is
+ratified for this condition.
 
 ## Supply / power
 
