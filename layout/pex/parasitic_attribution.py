@@ -106,10 +106,9 @@ from pex_netlist import (  # noqa: E402
 )
 from pex_stage import (  # noqa: E402
     CITED_MEASURE, CORNER_IDS, EXTRACTED_DUT, PROCESSES, SCHEMATIC_DUT, TEMP_C, VDD_V,
-    budget_ladder_deck, budget_ladder_request, budget_points, budget_probe_request,
-    cell_ok, check_bench, common_source_sha256, corner_cell, count_requests, file_sha,
-    load_extracted, pid, probe_deck, run_stage, sha, stage_controls,
-    stage_values, unresolved_rungs, verify_stage, write_stage_analysis,
+    budget_points, cell_ok, check_bench, common_source_sha256, corner_cell, count_requests,
+    file_sha, load_extracted, pid, probe_deck, run_stage, sha, stage_controls, stage_values,
+    unresolved_rungs, verify_stage, write_stage_analysis,
 )
 
 # Compatibility imports for callers of the original attribution module.
@@ -173,21 +172,6 @@ def variants(text: str) -> list[dict]:
         if x["dut"] == text and x["id"] not in ("ctrl", "ctrl-ctr0"):
             raise ValueError(f"variant {x['id']} did not change the netlist")
     return v
-
-
-def ladder_deck(dut: str, side: str, process: str, centre: str, vos_here: float | None) -> str:
-    """The cited ladder deck shape. Points this study does not run keep the
-    cited trip points (extracted) or 0 V (schematic, the cited convention);
-    the studied point carries this variant's own centring."""
-    return budget_ladder_deck(dut, side, process, centre, {(TEMP_C, VDD_V): vos_here})
-
-
-def probe_request(processes) -> dict:
-    return budget_probe_request("probe", processes, TEMP_C, VDD_V)
-
-
-def ladder_request(process: str) -> dict:
-    return budget_ladder_request(f"ladder-{process}", (process, TEMP_C, VDD_V))
 
 
 def _probe_tag_229(_t, _v) -> str:
