@@ -123,6 +123,16 @@ MC_BENCHES = ("comparator-offset-mc", "comparator-offset-tran", "comparator-offs
 VOS_PARAM = "dut_vos"
 PROBE_RESULTS_SCHEMA = "probe-results/1"
 PROBE_RESULTS_NAME = "probe-results.json"
+#: Supplemental measurements an EXTRACTED main leg declares `on_unreached:
+#: "null"` (issue #556, after #164): klt grades the unreached card
+#: `not_reached` instead of erroring the unit, so the scored forward rungs
+#: of a unit whose supplemental card did not cross are still a point. Both
+#: cards are supplemental reverse-ladder timings (1 mV and 0.1 mV). On an
+#: extracted DUT the strobed trip point sits 0.1 to 0.3 mV above the probed
+#: one (#164), so the reverse 0.1 mV rung's first strobe can decide LOW and
+#: leave no falling edge to time. The schematic binding keeps `error`: there
+#: dut_vos is 0 and the rung crosses at every corner.
+UNREACHED_NULL_MEASURES = {"comparator-regeneration": ("tdr_b", "tdr_c")}
 #: The ramp inversion the probe results carry (vspan/tramp are parsed from the
 #: staged deck itself; see `probe_deck_spans`).
 PROBE_VOS_FORMULA = "-vspan + 2*vspan*t_flip/tramp"
@@ -1503,6 +1513,10 @@ def main() -> int:
                 probe_section["probe_reports"] = results["probe_reports"]
 
     legs = probe_legs(tb, probe_factor) if is_probe else legs_for(a.bench, legs_tb, a.mc_n)
+    if not is_probe and dut.provenance == "extracted":
+        for m in legs["main"]["measurements"]:
+            if m["name"] in UNREACHED_NULL_MEASURES.get(a.bench, ()):
+                m["on_unreached"] = "null"
     for tag, vdd, corners, leg_temps, vos in _request_groups(grid_by_vdd, phase, vos_by_corner, a.pack_vos):
         axis = packed_vos_axis(corners, leg_temps, vdd, vos_by_corner) if a.pack_vos else None
         requests.update(_emit_body_and_legs(out, a.bench, tag, vdd, corners, leg_temps,

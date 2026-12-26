@@ -192,6 +192,27 @@ REVERSE_PROOF_FIRST = ("dout_od50_rev_first", "dout_od1_rev_first", "dout_od01_r
 REVERSE_PROOF_END = ("dout_od50_rev_end", "dout_od1_rev_end", "dout_od01_rev_end")
 
 
+def reverse_proven(d: dict, i: int) -> bool:
+    """Whether rung `i` of REVERSE_RUNGS went HIGH then LOW: its own proof."""
+    return d.get(REVERSE_PROOF_FIRST[i], 0.0) >= 0.9 and d.get(REVERSE_PROOF_END[i], 1.0) <= 0.1
+
+
+#: Reverse-ladder quantities that are a HIGH->LOW decision time (or derived
+#: from one) only if the listed rungs (REVERSE_RUNGS indices) are proven.
+REVERSE_GATED = {
+    "td_od50_rev_ns": (0,), "dtd_od50_rev_ps": (0,),
+    "td_od1_rev_ns": (1,), "dtd_od1_rev_ps": (1,),
+    "td_od01_rev_ns": (2,), "dtd_od01_rev_ps": (2,),
+    "tau_rev_ps": (1, 2), "dtau_rev_ps": (1, 2),
+}
+
+
+def gate_reverse(d: dict) -> dict:
+    """Drop every reverse quantity whose rung lacks its polarity proof."""
+    return {k: v for k, v in d.items()
+            if all(reverse_proven(d, i) for i in REVERSE_GATED.get(k, ()))}
+
+
 def reverse_polarity_summary(derived: dict) -> dict | None:
     """Per-direction binding corners and direction deltas (issue #158).
 
@@ -202,16 +223,24 @@ def reverse_polarity_summary(derived: dict) -> dict | None:
     delta is reverse minus forward in ps (positive = reverse slower). The
     polarity proof lists every corner whose mirrored sequence did not go
     HIGH (first strobe, >= 0.9) then LOW (second strobe, <= 0.1) -- such a
-    corner's reverse delay is not a HIGH->LOW decision time."""
-    rows = [d for d in derived.values() if "td_od50_rev_ns" in d]
+    corner's reverse delay is not a HIGH->LOW decision time.
+
+    Per rung, `established` counts the corners whose reverse delay was
+    timed and `unavailable` names the rest (issue #556): a rung whose card
+    the completed analysis never reached is a rung not established at that
+    corner, and no delay is inferred for it."""
+    rows = [d for d in derived.values() if "dout_od50_rev_first" in d]
     if not rows:
         return None
     rungs = []
-    for label, fwd, rev, delta in REVERSE_RUNGS:
+    for i, (label, fwd, rev, delta) in enumerate(REVERSE_RUNGS):
         f = {cid: d[fwd] for cid, d in derived.items() if fwd in d}
-        r = {cid: d[rev] for cid, d in derived.items() if rev in d}
-        dl = {cid: d[delta] for cid, d in derived.items() if delta in d}
+        r = {cid: d[rev] for cid, d in derived.items() if rev in d and reverse_proven(d, i)}
+        dl = {cid: d[delta] for cid, d in derived.items() if delta in d and cid in r}
+        unavailable = sorted(set(derived) - set(r))
         if not (f and r and dl):
+            rungs.append({"rung": label, "forward": fwd, "reverse": rev, "delta": delta,
+                          "established": len(r), "expected": len(derived), "unavailable": unavailable})
             continue
         fw, rw = max(f, key=f.get), max(r, key=r.get)
         lo, hi = min(dl, key=dl.get), max(dl, key=dl.get)
@@ -221,17 +250,20 @@ def reverse_polarity_summary(derived: dict) -> dict | None:
             "reverse_binding": {"corner": rw, "ns": r[rw]},
             "delta_ps": {"min": dl[lo], "min_corner": lo, "max": dl[hi], "max_corner": hi},
             "slower_direction_at_binding": "reverse" if r[rw] > f[fw] else "forward",
+            "established": len(r), "expected": len(derived), "unavailable": unavailable,
         })
     bad = sorted(
         cid for cid, d in derived.items()
         if any(d.get(k, 0.0) < 0.9 for k in REVERSE_PROOF_FIRST)
         or any(d.get(k, 1.0) > 0.1 for k in REVERSE_PROOF_END)
     )
-    tau = {cid: d["tau_rev_ps"] for cid, d in derived.items() if "tau_rev_ps" in d}
+    tau = {cid: d["tau_rev_ps"] for cid, d in derived.items()
+           if "tau_rev_ps" in d and reverse_proven(d, 1) and reverse_proven(d, 2)}
     out = {"scored": False, "rungs": rungs, "polarity_proof_failing_corners": bad}
     if tau:
         w = max(tau, key=tau.get)
-        out["tau_rev_binding"] = {"corner": w, "ps": tau[w]}
+        out["tau_rev_binding"] = {"corner": w, "ps": tau[w], "established": len(tau),
+                                  "expected": len(derived)}
     return out
 
 
@@ -246,6 +278,12 @@ def reverse_polarity_lines(summary: dict | None) -> list[str]:
         "DR-0005 metric reads these columns.",
     ]
     for r in summary["rungs"]:
+        est, exp, una = r["established"], r["expected"], r["unavailable"]
+        if not est or "forward_binding" not in r:
+            lines.append(f"  - {r['rung']}: not established at any of the {exp} corners "
+                         f"(`{r['reverse']}` never reached or its HIGH-then-LOW proof failed); "
+                         "no reverse delay is inferred.")
+            continue
         lines.append(
             f"  - {r['rung']}: forward binding `{r['forward']}` {r['forward_binding']['ns']:.6g} ns "
             f"@ `{r['forward_binding']['corner']}`; reverse binding `{r['reverse']}` "
@@ -253,10 +291,15 @@ def reverse_polarity_lines(summary: dict | None) -> list[str]:
             f"`{r['delta']}` (reverse - forward) {r['delta_ps']['min']:.4g} ps "
             f"@ `{r['delta_ps']['min_corner']}` .. {r['delta_ps']['max']:.4g} ps "
             f"@ `{r['delta_ps']['max_corner']}`; slower direction at binding: {r['slower_direction_at_binding']}."
+            f" Established at {est} of {exp} corners."
+            + (f" Unavailable at {len(una)}: {', '.join(f'`{c}`' for c in una)}."
+               f" At each, `{r['reverse']}` was never reached inside the window or the rung's "
+               "HIGH-then-LOW proof failed, so no HIGH->LOW delay is inferred there." if una else "")
         )
     if "tau_rev_binding" in summary:
         t = summary["tau_rev_binding"]
-        lines.append(f"  - `tau_rev_ps` max {t['ps']:.6g} ps @ `{t['corner']}`.")
+        lines.append(f"  - `tau_rev_ps` max {t['ps']:.6g} ps @ `{t['corner']}`, "
+                     f"at {t['established']} of {t['expected']} corners.")
     bad = summary["polarity_proof_failing_corners"]
     lines.append(
         "  - Reverse-sequence polarity proof (`dout_*_rev_first` >= 0.9 then "
@@ -309,7 +352,14 @@ def decision_correctness(bench: str, tb, derived: dict, expected_ids) -> dict | 
     required = DECISION_CHECKS.get(bench)
     if required is None:
         return None
-    extra = sorted(n for n in tb.checks if n.startswith("dout_") and n not in required)
+    # The reverse-polarity proof pairs (issue #158) are rung-establishment
+    # proofs of the supplemental ladder, not DUT functional checks: a rung
+    # whose mirrored instance never went HIGH has no HIGH->LOW decision to
+    # time, and `reverse_polarity_summary` names it (issue #164). On an
+    # extracted DUT the strobed trip point sits above the probed one, so the
+    # 0.1 mV rung's first strobe can legitimately decide LOW (issue #556).
+    supplemental = set(REVERSE_PROOF_FIRST) | set(REVERSE_PROOF_END)
+    extra = sorted(n for n in tb.checks if n.startswith("dout_") and n not in required and n not in supplemental)
     names = list(required) + extra
     bounds = {n: {k: (tb.checks.get(n) or {})[k] for k in ("min", "max") if k in (tb.checks.get(n) or {})}
               for n in names}
