@@ -8,9 +8,17 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 GUIDE = (ROOT / "sim/package-pin-inputs.md").read_text()
+NOT_MEASURED = " ".join(GUIDE.partition("\n## Not measured\n")[2].partition("\n## ")[0].split())
 LEDGER = (ROOT / "spec/evidence-ledger.md").read_text()
 REFERENCES = dict(re.findall(r"^\[([^\]]+)\]: (\S+)$", GUIDE, re.MULTILINE))
 SUPPLIES = ("2.97", "3.30", "3.63")
+COMMON_MODES = {
+    "0.7 V": dict.fromkeys(SUPPLIES, 0.7),
+    "0.8 V": dict.fromkeys(SUPPLIES, 0.8),
+    "1.65 V": dict.fromkeys(SUPPLIES, 1.65),
+    "VDD − 0.4 V": {"2.97": 2.57, "3.30": 2.90, "3.63": 3.23},
+    "VDD − 0.3 V": {"2.97": 2.67, "3.30": 3.00, "3.63": 3.33},
+}
 
 
 def corner_grid(supplies):
@@ -74,15 +82,10 @@ class PackagePinInputs(unittest.TestCase):
         return twin
 
     def test_schematic_points_match_their_spread_and_timing_records(self):
-        common_modes = {
-            "0.7 V": dict.fromkeys(SUPPLIES, 0.7),
-            "0.8 V": dict.fromkeys(SUPPLIES, 0.8),
-            "1.65 V": dict.fromkeys(SUPPLIES, 1.65),
-            "VDD − 0.4 V": {"2.97": 2.57, "3.30": 2.90, "3.63": 3.23},
-        }
         rows = {row[0]: row for row in table_rows_first(GUIDE, "input common mode") if row[1] == "schematic"}
-        self.assertEqual(rows.keys(), common_modes.keys() | {"VDD − 0.3 V"})
-        for voltage, expected_vcm in common_modes.items():
+        self.assertEqual(rows.keys(), COMMON_MODES.keys())
+        for voltage in ("0.7 V", "0.8 V", "1.65 V", "VDD − 0.4 V"):
+            expected_vcm = COMMON_MODES[voltage]
             with self.subTest(voltage=voltage):
                 spread = self.schematic_record(rows[voltage][2], expected_vcm, "vos_3sig_total_cons_mv", "mV")
                 corners = spread["derived"].values()
@@ -181,7 +184,7 @@ class PackagePinInputs(unittest.TestCase):
 
     def test_upper_edge_point_decides_correctly_within_the_strobe_phase(self):
         twin = record("rsv03")
-        self.assert_grid_and_common_mode(twin, {"2.97": 2.67, "3.30": 3.00, "3.63": 3.33})
+        self.assert_grid_and_common_mode(twin, COMMON_MODES["VDD − 0.3 V"])
         self.assertEqual(twin["decision_correctness"]["status"], "pass")
         self.assertTrue(all(row["td_od1_ns"] <= 62.5 for row in twin["derived"].values()))
         row = next(line for line in GUIDE.splitlines() if line.startswith("| VDD − 0.3 V | schematic |"))
@@ -272,9 +275,17 @@ class PackagePinInputs(unittest.TestCase):
         self.assertTrue(all(wide[corner] < 1000 * nominal[corner] for corner in wide))
         old = table_rows_first((ROOT / "sim" / REFERENCES["p08"]).read_text(), "corner-id")
         missed = [name.strip("`") for name, _s, t, _trip, status in old if status == "error"]
-        self.assertEqual(len(missed), 9)
-        self.assertLessEqual(max(wide[corner] for corner in missed), -0.032)  # below the old search start
-        self.assertIn("The nine that had no crossing all switch, at −32.7 to −71.2 mV", " ".join(GUIDE.split()))
+        missed_mv = [wide[corner] for corner in missed]
+        self.assertLess(max(missed_mv), -32)  # the trip-point column is in mV
+        unrun = wide.keys() - {row[0].strip("`") for row in old}
+        self.assertEqual(unrun, corner_grid(("3.63",)))
+        opening = " ".join(GUIDE.split("## Usable input common mode")[0].split())
+        self.assertIn("**At every corner the 0.8 V trip point is further below zero than at 1.65 V.**", opening)
+        self.assertIn(f"[±40 mV probe][p08] timed {len(old) - len(missed)} of the {len(old)} corners it ran", opening)
+        bounds = f"{min(missed_mv):.1f} and {max(missed_mv):.1f} mV".replace("-", "−")
+        self.assertIn(f"found the {len(missed)} missed crossings between {bounds}, "
+                      "below the original search start of −32 mV", opening)
+        self.assertIn(f"timed the {len(unrun)} previously unrun corners on the 3.63 V supply", opening)
 
     def test_extracted_forward_ladders_match_their_stored_summaries(self):
         grid = corner_grid(SUPPLIES)
@@ -350,6 +361,71 @@ class PackagePinInputs(unittest.TestCase):
             self.assertFalse(twin["complete"] or twin["reference"])
             self.assertEqual(corner_grid(SUPPLIES) - set(twin["derived"]), failed)
             self.assertTrue(all(p.startswith(("main-v",)) and "FAILED_UNIT" in p for p in twin["problems"]))
+
+    def test_not_measured_section_matches_the_records(self):
+        """The guide's list of what no record covers (issue #556)."""
+        def dut(twin):
+            return twin.get("dut") or twin["context"]
+
+        def common_mode(twin):
+            binding = dict.fromkeys(SUPPLIES, dut(twin)["dut_params"]["dut_vcm"])
+            applied = (twin.get("operating_point") or {}).get("dut_vcm_v", binding)
+            # A follow-up can request just one supply of a rail-relative common mode.
+            matches = [mode for mode, volts in COMMON_MODES.items() if applied.items() <= volts.items()]
+            self.assertEqual(len(matches), 1, f"Expected one published common mode matching {applied}")
+            return matches[0]
+
+        measured = {}
+        for bench in ("comparator-offset-tran", "comparator-regeneration", "comparator-kickback-10k"):
+            paths = (ROOT / "sim" / bench / "records").glob("*.json")
+            records = (json.loads(path.read_text()) for path in paths)
+            measured[bench] = [twin for twin in records if dut(twin)["dut_provenance"] != "placeholder"]
+        self.assertEqual({common_mode(twin) for records in measured.values() for twin in records}, COMMON_MODES.keys())
+        for ref in ("o07", "ov03r"):
+            self.assertTrue(any(row["vos_3sig_total_cons_mv"] > 15 for row in record(ref)["derived"].values()))
+
+        delivered_sha = record("xk10s")["dut"]["dut_netlist_sha256"]
+        covered = {}
+        for twin in measured["comparator-regeneration"]:
+            source = dut(twin)
+            if source["dut_provenance"] == "extracted" and source["dut_netlist_sha256"] == delivered_sha:
+                corners = covered.setdefault(common_mode(twin), set())
+                if "derived" in twin:
+                    corners.update(twin["derived"])
+                else:  # Older harness records keep a status per point.
+                    corners.update(p["corner_id"] for p in twin["points"] if p["status"] == "ok")
+        grid = corner_grid(SUPPLIES)
+        self.assertEqual(covered.keys(), {"1.65 V", "0.8 V", "VDD − 0.4 V"})
+        self.assertEqual(covered["1.65 V"], grid)
+        self.assertTrue(all(corners <= grid for corners in covered.values()))
+        self.assertIn(f"Of the {len(grid)} corners, {len(grid - covered['0.8 V'])} at 0.8 V and "
+                      f"{len(grid - covered['VDD − 0.4 V'])} at VDD − 0.4 V lack a ladder record.", NOT_MEASURED)
+
+        self.assertTrue(all(dut(twin)["dut_provenance"] == "schematic" for twin in measured["comparator-offset-tran"]))
+        self.assertCountEqual([common_mode(twin) for twin in measured["comparator-kickback-10k"]], ["1.65 V"] * 2)
+        for phrase in (
+            "No whole-comparator record exists between 0.8 V and 1.65 V, between 1.65 V and VDD − 0.4 V, "
+            "below 0.7 V or above VDD − 0.3 V.",
+            "The lowest tested point, 0.7 V, and the highest, VDD − 0.3 V, both fail the spread test.",
+            "The delivered layout has ladder records at 1.65 V, 0.8 V and VDD − 0.4 V only.",
+            "Both 10 kΩ records are at 1.65 V.",
+        ):
+            self.assertIn(phrase, NOT_MEASURED)
+
+    def test_extracted_mismatch_campaigns_are_experimental(self):
+        study = ROOT / "sim/comparator-offset-tran-extracted-feasibility"
+        control = study / "probes/20261010-standard-adapter-negative-control/standard-adapter-check.json"
+        self.assertEqual(json.loads(control.read_text())["code"], "ADAPTED_MOS_BYPASS_MISMATCH")
+        for run in ("20261010", "20261011"):
+            with self.subTest(run=run):
+                summary = json.loads((study / "campaign" / run / "campaign-summary.json").read_text())
+                self.assertTrue(summary["experimental"] and summary["complete"])
+                self.assertFalse(summary["mints_record"])
+                self.assertIsNone(summary["ratified_total_offset_verdict"])
+                self.assertEqual({corner: row["n"] for corner, row in summary["points"].items()},
+                                 dict.fromkeys(corner_grid(SUPPLIES), 200))
+        self.assertIn("Two experimental Monte Carlo campaigns used a separate mismatch-capable netlist. "
+                      "Each returned 200 valid draws at all 45 corners.", NOT_MEASURED)
 
 
 if __name__ == "__main__":
