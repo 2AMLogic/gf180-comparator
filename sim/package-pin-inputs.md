@@ -19,13 +19,17 @@ the largest absolute change from the [earlier netlist `796431fd…`][rl165n] is
 0.134526 mV at `sf_125c_3.30v`, from −11.362674 to −11.497200 mV. The random spread
 below is measured separately on the schematic.
 
-**At 0.8 V the trip point moves further below zero than at 1.65 V at all 21 corners
-with a measured crossing.** The [probe][p08] covered 30 corners at supplies of 2.97 V
-and 3.30 V. It found the trip point 11.0 to 31.1 mV below zero at the 21 that switched
-inside its −32 to +40 mV window. The 9 without a crossing are the `ss` and `sf` corners at −40 °C and 27 °C,
-plus `sf_125c_3.30v`. The probe cannot say whether they had already switched below −32 mV or
-never switched up to +40 mV. The 3.63 V supply was not run. 0.8 V therefore has no extracted
-timing verdict.
+**At 0.8 V the trip point moves further below zero than at 1.65 V, and at every corner
+it is further below zero than the ±40 mV probe could see.** The [±40 mV probe][p08] timed
+21 of 30 corners and found no crossing at 9. The [follow-up probe][p08w], with its ramp
+widened to ±100 mV at the same slew, timed all 45 corners: the trip point is −78.268 to
+−11.038 mV. The nine that had no crossing all switch, at −32.7 to −71.2 mV: they had
+already switched before the old search began at −32 mV. None failed to switch. With each
+rung referred to that trip point, the extracted comparator decides correctly at 1 mV and at
+50 mV at all 45 corners: in 0.966 to 2.483 ns at 1 mV, worst `ss_125c_2.97v`, and 0.765
+to 1.887 ns at 50 mV. **It still has no record.** klt marks a unit `error` when any
+measurement errors, and the supplemental reverse 0.1 mV rung never crossed at 44 of the 45
+units, so no point is derived from the main legs.
 
 **Absolute accuracy at the pins: unknown.** No record here measures a total error from
 zero differential at the pins. A 1 mV step past the trip point shows speed, not
@@ -45,34 +49,36 @@ A tested voltage counts as usable when all 45 PVT corners pass both tests:
    strobe, with 1 mV of overdrive from the DUT's own trip point.
 
 The adjacent failing test points are each 0.1 V from a passing point. At [0.7 V][o07],
-0.1 V below 0.8 V, 6 of 45 corners exceed 15 mV. At [VDD − 0.3 V][ov03], 0.1 V above
-VDD − 0.4 V, 2 of 29 corners with complete populations exceed 15 mV. One corner has
-no σ and the other 15 did not run.
+0.1 V below 0.8 V, 6 of 45 corners exceed 15 mV. At [VDD − 0.3 V][ov03r], 0.1 V above
+VDD − 0.4 V, 2 of the 44 corners with a complete population exceed 15 mV. One corner,
+`ss_-40c_2.97v`, has no σ: 11 of its 200 draws tripped outside the 10x staircase.
 
 Usability between the tested points is unknown. The gaps between passing points are
 0.85 V from 0.8 V to 1.65 V and 0.92, 1.25 or 1.58 V from 1.65 V to VDD − 0.4 V.
-The current extracted netlist has trip-shift measurements at 1.65 V and partial
-coverage at 0.8 V and VDD − 0.4 V. The extracted timing ladder has run only at
-1.65 V on the older netlist.
+The current extracted netlist has a measured trip point at all 45 corners at 1.65 V,
+0.8 V and VDD − 0.4 V, and a forward ladder at each that was read from the reports. None
+of the three has a record: the supplemental reverse 0.1 mV rung does not cross at 44 of
+45 units at each, which makes klt mark every such unit `error`. The older netlist's 1.65 V
+record remains the only extracted timing record.
 
 | input common mode | DUT | 3σ spread, total | 3σ spread, simulated only | mean offset | trip shift | delay at 1 mV | delay at 50 mV |
 |---|---|---|---|---|---|---|---|
 | 1.65 V | schematic | [2.994 to 3.795 mV][o165], worst `ff_125c_3.63v` | 2.808 to 3.515 mV | −0.126 to +0.118 mV | none | [0.580 to 1.673 ns][rs165], worst `ss_125c_2.97v` | 0.464 to 1.237 ns; within 1.5 ns at 45/45 |
-| 1.65 V | extracted | not measured | not measured | not measured | [−21.488 to −1.807 mV][xk10s] on netlist `9685506d…` ([−21.363 to −1.799 mV][rl165n] on `796431fd…`) | not run on `9685506d…`; [0.961 to 2.716 ns][rl165] on the older netlist, worst `ss_125c_2.97v` | 0.766 to 2.034 ns (older netlist); within 1.5 ns at 38/45 |
+| 1.65 V | extracted | not measured | not measured | not measured | [−21.508 to −1.797 mV][x165p] at all 45 corners on netlist `9685506d…` ([−21.488 to −1.807 mV][xk10s] by the 10 kΩ probe; [−21.363 to −1.799 mV][rl165n] on `796431fd…`) | [0.958 to 2.724 ns][x165p], worst `ss_125c_2.97v`; decisions correct at 45/45; read from the reports, no record on `9685506d…`. [0.961 to 2.716 ns][rl165] is the older netlist's record | 0.761 to 2.029 ns; within 1.5 ns at 38/45; read from the reports, no record (older netlist's record: 0.766 to 2.034 ns, 38/45) |
 | 0.8 V | schematic | [3.147 to 7.085 mV][o08], worst `ss_-40c_3.30v` | 2.940 to 7.044 mV | −0.156 to +0.360 mV | none | [0.585 to 1.509 ns][rs08], worst `ss_125c_2.97v` | 0.465 to 1.150 ns; within 1.5 ns at 45/45 |
-| 0.8 V | extracted | not measured | not measured | not measured | [−31.107 to −11.038 mV][p08] at the 21 of 30 probed corners that switched inside the probe's −32 to +40 mV window; no switch in that window at the other 9 | not run (the probe failed, so no ladder was built) | not run |
+| 0.8 V | extracted | not measured | not measured | not measured | [−78.268 to −11.038 mV][p08w] at all 45 corners on the widened ±100 mV ramp (the ±40 mV probe timed 21: [−31.107 to −11.038 mV][p08]) | [0.966 to 2.483 ns][p08w], worst `ss_125c_2.97v`; decisions correct at 45/45; read from the reports, no record | 0.765 to 1.887 ns; within 1.5 ns at 38/45; read from the reports, no record |
 | VDD − 0.4 V | schematic | [3.175 to 13.901 mV][ov04], worst `ss_-40c_2.97v`; within 15 mV at 45/45 | 2.816 to 10.349 mV | −0.112 to +0.304 mV | none | [0.579 to 1.705 ns][rsv04], worst `ss_125c_2.97v` | 0.466 to 1.361 ns; within 1.5 ns at 45/45 |
-| VDD − 0.4 V | extracted | not measured | not measured | not measured | [−21.388 to −6.118 mV][pxv04] at the 15 corners of the 3.63 V supply; the 2.97 V and 3.30 V supplies were not admitted | not run | not run |
+| VDD − 0.4 V | extracted | not measured | not measured | not measured | [−21.388 to −3.598 mV][pxv04r] at all 45 corners, by supply −14.488 to −3.598, −17.908 to −4.948 and −21.388 to −6.118 mV | [0.953 to 2.226 ns][pxv04r] at the 30 returned corners (3.30 V and 3.63 V), worst `ss_125c_3.30v`; decisions correct at 29/30 (`ss_-40c_3.30v` decides wrong at 1 mV); read from the reports, no record | 0.756 to 1.732 ns; within 1.5 ns at 28/30; read from the reports, no record |
 | 0.7 V | schematic | [3.541 to 59.506 mV][o07], worst `ss_-40c_2.97v`; **over 15 mV at 6/45 corners** | 2.897 to 59.502 mV | −0.320 to +2.560 mV | none | [0.599 to 1.556 ns][rs07], worst `ss_125c_2.97v`; decisions correct at 45/45 | 0.472 to 1.184 ns; within 1.5 ns at 45/45 |
-| VDD − 0.3 V | schematic | no σ at `ss_-40c_2.97v` (189 of 200 draws inside the staircase; [evidence][ov03]); **fails the spread test at 2 of the 29 corners with a σ** | 2.775 to 20.333 mV (29 corners) | −0.192 to +0.512 mV (29 corners) | none | not run to a record | no record |
+| VDD − 0.3 V | schematic | [3.485 to 25.343 mV][ov03r], worst `ss_-40c_3.30v`; **over 15 mV at 2/44 corners with a σ**; no σ at `ss_-40c_2.97v` (189 of 200 draws inside the 10x staircase; [93.750 mV on the 20x][ov03s20]) | 2.775 to 20.333 mV (44 corners) | −0.192 to +0.512 mV (44 corners) | none | [0.583 to 1.829 ns][rsv03], worst `ss_125c_2.97v`; decisions correct at 45/45 | 0.470 to 1.431 ns; within 1.5 ns at 45/45 |
 | VDD − 0.3 V | extracted | not run | not run | not run | not run | not run | not run |
 
 The table names the worst spread corner and the slowest 1 mV decision at each point.
 The slowest 1 mV decision occurs at `ss_125c_2.97v` at every point with a timing record.
 The widest spread occurs at `ss_-40c` at every point except 1.65 V.
 
-For comparison with the ratified 1.5 ns bound at 50 mV, all four schematic timing
-records (including 0.7 V) are within 1.5 ns at 45/45 corners. On the older extracted
+For comparison with the ratified 1.5 ns bound at 50 mV, all five schematic timing
+records (including 0.7 V and VDD − 0.3 V) are within 1.5 ns at 45/45 corners. On the older extracted
 netlist at 1.65 V, 38/45 corners are within 1.5 ns, with a maximum of 2.034 ns at
 `ss_125c_2.97v`.
 
@@ -86,7 +92,9 @@ Speed holds while accuracy goes: at 0.7 V the decision at 1 mV overdrive is stil
 all three supplies; the other 39 are within 15 mV and 33 within 8 mV. At VDD − 0.3 V the
 two corners over 15 mV are `ss_-40c_3.30v` (25.343 mV, gain 2.1, latch term 6.8 mV 1σ)
 and `ss_27c_2.97v` (20.718 mV, gain 2.1). At `ss_-40c_2.97v` the gain over the returned
-draws is 0.48 and 11 of 200 draws tripped outside ±50.4 mV, so no σ is derived there.
+draws is 0.48 and 11 of 200 draws tripped outside ±50.4 mV, so no σ is derived there on
+the 10x staircase. On the [20x staircase][ov03s20] all 200 draws of that corner trip
+inside ±100.8 mV: the gain is 0.54, the latch term 24.3 mV 1σ, and the 3σ is 93.750 mV.
 
 **The staircase at the edges.** The off-nominal records widen the input staircase,
 because the spread grows away from mid-supply. VDD − 0.4 V uses 5x (±25.2 mV in 0.8 mV
@@ -187,6 +195,39 @@ all three.
 The requests of every campaign that did not gather regenerate deterministically from
 `7ecfad8` with the commands in the bench READMEs under "Away from 1.65 V".
 
+**The third submission, after #579.** At commit `744c1c1` every request of the second
+submission regenerates byte-identically: the sources are unchanged, and the layout
+re-extracted on the worker to the same adapted netlist `9685506d…`. So each leg that had
+returned was fetched from the artifact store and hash-verified, and only the missing legs
+were sent. Each request was its own client waiting up to 600 s for capacity and
+resubmitting while refused. The fleet admitted 21 of the 22 jobs between 14:43 and 15:58
+UTC, with its shared vCPU budget reading +16 to −96 of 224 throughout and 4 to 7 launch
+reservations holding 128 to 224 vCPU, the oldest 36 to 38 hours old.
+
+- **VDD − 0.3 V now has both a spread record and a timing record on the schematic.**
+  The 10x spread [record][ov03r] covers 44 of 45 corners and fails at 2; the timing
+  [record][rsv03] passes at 45/45. The point passes test 2 and fails test 1, so it is
+  not usable. The corner without a σ reads 93.750 mV on the [20x staircase][ov03s20].
+- **The extracted trip point is measured at all 45 corners at 1.65 V, 0.8 V and VDD − 0.4 V**,
+  and a forward ladder ran at each. **None of the three minted a record.** At each, the
+  supplemental reverse-polarity 0.1 mV rung does not cross at 44 of 45 units, klt marks
+  those units `error`, and no point is derived. The forward delays are read from the
+  archived reports: [1.65 V][x165p], [0.8 V][p08w], [VDD − 0.4 V][pxv04r].
+- **The 0.8 V probe was rerun with its ramp widened to ±100 mV** and timed all 45 corners,
+  where the ±40 mV probe had timed 21 of 30. The wider ramp is a staged copy only; the
+  committed deck is unchanged.
+- **The VDD − 0.4 V main leg at 2.97 V** did not return inside the window; its 30
+  returned corners are in the [evidence][pxv04r].
+
+Why the reverse rung blocks a record. The reverse ladder times the HIGH→LOW decision
+0.1 mV below the probed trip point. Its first strobe sits 0.1 mV above that point, and at
+44 of 45 units that decision comes out LOW, so the output is already low when the rung
+should fall. The forward 0.1 mV rung, which flips the other way from a settled state,
+resolves at 45 of 45 at 1.65 V. On the schematic the reverse rung resolves at every
+corner, because there is no probed trip point to be 0.1 mV wrong. The bench has not
+decided whether an unreached supplemental rung should void a unit whose scored rungs
+resolved; until it does, no extracted ladder on this netlist can be a record.
+
 ## Kickback into 10 kΩ at 8 MHz
 
 [`comparator-kickback-10k/`](comparator-kickback-10k/) measures how far each input
@@ -235,7 +276,7 @@ The extracted trip point ranges from −21.488 to −1.807 mV. The 1 kΩ single-
 
 - **Specification read:** `gf180-tiny10-mcu`
   [`spec/target-spec.md` at `822e6d7`](https://github.com/2AMLogic/gf180-tiny10-mcu/blob/822e6d7e546e36cb63242fd6c3061c9877cbfe6e/spec/target-spec.md),
-  the head of its `main`, read 2026-12-26 and re-read the same day after #578, unchanged. Its status line reads PARTIALLY RATIFIED
+  the head of its `main`, read 2026-12-26 and re-read the same day after #578 and after #579, unchanged. Its status line reads PARTIALLY RATIFIED
   on merge of its PR #11 (merged 2026-12-23), after the operator ratifies it, and
   proposed until then. The open rows O1 to O14 and every stretch entry are not
   ratified. Row A6 asks that the inputs are sampled on every I/O clock and the
@@ -245,17 +286,23 @@ The extracted trip point ranges from −21.488 to −1.807 mV. The 1 kΩ single-
   effects, across input voltage and with a repeating 8 MHz strobe. O4 does not name
   a 10 kΩ load; the 10 kΩ bench above is this block's own choice.
 - **Registry read:** the `gf180-tiny10-mcu` entry in
-  [`repos.yml` at `1d5f1db9`](https://github.com/2AMLogic/.loom/blob/1d5f1db98a72697813768d05839142ef396049d8/repos.yml#L2207-L2215)
-  (head of `.loom` `main`, 2026-12-26; re-read 2026-12-26, previously `b62cdd5`) lists no
+  [`repos.yml` at `9afd1085`](https://github.com/2AMLogic/.loom/blob/9afd1085d9433b03301eddb6af22462d78e1fb06/repos.yml#L2207-L2215)
+  (head of `.loom` `main`, re-read 2026-12-26 after #579, previously `1d5f1db9`) lists no
   `consumes` edge to this block, so [`spec/consumers.md`](../spec/consumers.md) has no
   section for it.
 
 [o07]: comparator-offset-tran/records/20261226-125646495312-7ecfad8.md
 [ov03]: comparator-offset-tran/probes/20261226-7ecfad8-vdd03-spread.md
+[ov03r]: comparator-offset-tran/records/20261226-150159190886-744c1c1.md
+[ov03s20]: comparator-offset-tran/probes/20261226-d3e9c07-vdd03-spread20.md
+[rsv03]: comparator-regeneration/records/20261226-152728403688-744c1c1.md
 [p08]: comparator-regeneration/probes/20261226-7ecfad8-0p8v-probe.md
+[p08w]: comparator-regeneration/probes/20261226-360eebe-0p8v-wide.md
 [pxv04]: comparator-regeneration/probes/20261226-7ecfad8-vdd04-probe.md
+[pxv04r]: comparator-regeneration/probes/20261226-360eebe-vdd04.md
 [o165]: comparator-offset-tran/records/20261010-021500046481-d84e59d.md
 [rs165]: comparator-regeneration/records/20261009-194212777873-3617a0b.md
+[x165p]: comparator-regeneration/probes/20261226-360eebe-x165.md
 [rl165]: comparator-regeneration/records/20261002-202641-baeffe5.md
 [rl165n]: comparator-avg-power/records/20261116-203811672880-81544ac.md
 [rs08]: comparator-regeneration/records/20261226-054346607220-748637d.md
