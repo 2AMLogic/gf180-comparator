@@ -88,13 +88,22 @@ commit `7ecfad8`, N = 200, seed 20260909) has a complete population at all 45 co
 scored total is 3.541 to 59.506 mV 3σ, over the 15 mV comparison at 6 of 45 corners
 (`ss_-40c` and `sf_-40c` at each supply, worst `ss_-40c_2.97v`, where the preamplifier gain
 is 0.62), within 15 mV at 39/45 and within the 8 mV stretch at 33/45. At VDD − 0.3 V, on a
-staircase widened 10x to ±50.4 mV, the 2.97 V and 3.30 V supply legs returned
-([evidence](../sim/comparator-offset-tran/probes/20261226-7ecfad8-vdd03-spread.md)): 29 of
-the 30 corners have 200 draws each, with a scored total of 3.613 to 25.343 mV 3σ, and two
-are over 15 mV (`ss_-40c_3.30v` and `ss_27c_2.97v`). `ss_-40c_2.97v` returned 189 of 200
-draws, 5 below and 6 above the staircase, so the bench derives no σ there. The 3.63 V supply
-leg did not run. The spread verdicts apply to the 20x and 10x staircases used at these
-two points. Only the 5x staircase has a comparison at 1.65 V.
+staircase widened 10x to ±50.4 mV, a record
+([`sim/comparator-offset-tran/records/20261226-150159190886-744c1c1.md`](../sim/comparator-offset-tran/records/20261226-150159190886-744c1c1.md),
+commit `744c1c1`, N = 200, seed 20260909) has a complete population at 44 of 45 corners:
+the scored total is 3.485 to 25.343 mV 3σ, and two are over 15 mV (`ss_-40c_3.30v` and
+`ss_27c_2.97v`). The 15 corners of the 3.63 V supply are all within 15 mV, at most
+7.747 mV at `ss_-40c_3.63v`. `ss_-40c_2.97v` returned 189 of 200 draws, 5 below and 6
+above the staircase, so the bench derives no σ there and the record is a non-complete
+diagnostic, not reference evidence. The record's 2.97 V and 3.30 V legs are the two
+reports the second submission returned; their requests regenerate byte-identically, so
+only the 3.63 V leg ran again. On a staircase widened 20x, the 2.97 V supply leg alone gives
+that corner a complete population
+([evidence](../sim/comparator-offset-tran/probes/20261226-d3e9c07-vdd03-spread20.md)): 3σ
+93.750 mV with a preamplifier gain of 0.54 and a latch term of 24.3 mV 1σ. The same leg reads
+4.468 mV at `fs_-40c_2.97v` on the 10x staircase and 15.603 mV on the 20x one, so the spread
+at this common mode depends on the step. The spread verdicts apply to the 20x and 10x staircases
+used at these two points. Only the 5x staircase has a comparison at 1.65 V.
 
 The re-extracted DUT netlist (`9685506d…`) has the same devices, capacitances and
 per-net resistance totals as the earlier extraction (`796431fd…`). The distribution
@@ -121,19 +130,31 @@ overdrive and 1.150 ns at 50 mV at 0.8 V, and within 1.705 ns and 1.361 ns at
 VDD − 0.4 V, worst `ss_125c_2.97v` at both. A record at 0.7 V
 ([`sim/comparator-regeneration/records/20261226-100414759673-a9a89b3.md`](../sim/comparator-regeneration/records/20261226-100414759673-a9a89b3.md),
 commit `a9a89b3`, 45/45, no wrong decision) also decides correctly at every corner: within
-1.556 ns at 1 mV overdrive and 1.184 ns at 50 mV, worst `ss_125c_2.97v`. No bound is
+1.556 ns at 1 mV overdrive and 1.184 ns at 50 mV, worst `ss_125c_2.97v`. A record at VDD − 0.3 V
+([`sim/comparator-regeneration/records/20261226-152728403688-744c1c1.md`](../sim/comparator-regeneration/records/20261226-152728403688-744c1c1.md),
+commit `744c1c1`, 45/45, no wrong decision) also decides correctly at every corner: within
+1.829 ns at 1 mV overdrive and 1.431 ns at 50 mV, worst `ss_125c_2.97v`. No bound is
 ratified at any of these common modes; the 1.5 ns figure is shown for reference only.
 **Extracted, on the current netlist (issue #556, unscored):** the delivered layout
-re-extracted with the current klt gives DUT netlist `9685506d…`, and no trip-referred timing
-ladder has run on it. The two-phase campaigns at 1.65 V, 0.8 V and VDD − 0.4 V each gathered
-at most two of their three probe legs. The probes found a trip shift of −21.488 to
-−1.807 mV at 1.65 V (the 10 kΩ record's probe, below); at 0.8 V, −31.107 to −11.038 mV at
-the 21 of 30 probed corners that switched inside the probe's −32 to +40 mV window and no
-switch in that window at the other 9
-([evidence](../sim/comparator-regeneration/probes/20261226-7ecfad8-0p8v-probe.md)); and at
-VDD − 0.4 V, −21.388 to −6.118 mV at the 15 corners of the 3.63 V supply
-([evidence](../sim/comparator-regeneration/probes/20261226-7ecfad8-vdd04-probe.md)). The
-1.65 V record on the older netlist above remains the only extracted timing record.
+re-extracted with the current klt gives DUT netlist `9685506d…`. Its trip point is probed at
+all 45 corners at 1.65 V, 0.8 V and VDD − 0.4 V, and a forward ladder ran at each, but no
+record was minted at any of them. At 1.65 V and 0.8 V the supplemental reverse-polarity
+0.1 mV rung does not cross at 44 of 45 units, and at VDD − 0.4 V at 42 of 45; klt marks
+those units `error`, and no point is derived. The forward delays are read from the archived reports
+([1.65 V](../sim/comparator-regeneration/probes/20261226-360eebe-x165.md),
+[0.8 V](../sim/comparator-regeneration/probes/20261226-360eebe-0p8v-wide.md),
+[VDD − 0.4 V](../sim/comparator-regeneration/probes/20261226-88033b6-vdd04.md)). At 1.65 V
+the trip point is −21.508 to −1.797 mV and every corner decides correctly at 50 mV and at
+1 mV overdrive: within 2.029 ns at 50 mV (38 of 45 within 1.5 ns) and 2.724 ns at 1 mV, worst
+`ss_125c_2.97v`, agreeing with the older netlist's record above to within 39 ps per corner.
+At 0.8 V the trip point is −78.268 to −11.038 mV, measured with the probe's ramp widened to
+±100 mV because the committed ±40 mV ramp found no crossing at 9 of its 30 corners; all
+nine switch at −32.7 to −71.2 mV. Every corner decides correctly at 1 mV and 50 mV, within
+2.483 ns and 1.887 ns. At VDD − 0.4 V the trip point is −21.388 to −3.598 mV at all 45
+corners; 45 of 45 decide correctly at 50 mV, within 2.092 ns, and 43 of 45 at 1 mV, within
+2.676 ns. At `ss_-40c_2.97v` and `ss_-40c_3.30v` the first strobe at 1 mV below the probed
+trip point decides HIGH, so the 1 mV decision is wrong there and its timing is unverified.
+The 1.65 V record on the older netlist above remains the only extracted timing record.
 
 ## Kickback
 

@@ -926,12 +926,15 @@ on `feature/issue-461` passed all 80 checks. A later envelope came from
 DUT fragment scan. [Selftest run 45146302274](https://github.com/2AMLogic/gf180-comparator/actions/runs/45146302274)
 
 Issue #556 added the `comparator-kickback-10k` bench and
-`sim/harness/tests/test_input_common_mode.py` to the inventory. The current envelope is the
-unmodified artifact of [selftest run 51274557100](https://github.com/2AMLogic/gf180-comparator/actions/runs/51274557100)
-on `feature/issue-556` at `a84e567`.
+`sim/harness/tests/test_input_common_mode.py` to the inventory.
+[Selftest run 51274557100](https://github.com/2AMLogic/gf180-comparator/actions/runs/51274557100)
+attested those additions at `a84e567`.
+After the PDK identity test started checking both archived report revisions,
+all 85 checks passed at `a8587d6`. The current envelope is the unmodified
+artifact of [selftest run 51976283945](https://github.com/2AMLogic/gf180-comparator/actions/runs/51976283945).
 
 The manifest pins the inventory hash, and `signoff.yml` re-runs `--check` for
-items 1, 9 and 10. For item 9, the PDK-free check verifies the 77 files and
+items 1, 9 and 10. For item 9, the PDK-free check verifies the 82 files and
 the two pins. It carries forward the passing cold-start result from
 `selftest.yml`, which runs the `local_only` command `./sim/selftest.sh`. If an
 inventoried file changes, `--check` exits 3 until the envelope is re-produced
@@ -953,4 +956,6 @@ the inventoried `.github/workflows/signoff.yml` (the produce-and-upload
 steps above); 16/16 checks pass, the inventory is unchanged so the manifest
 pin is untouched, and the report was re-graded. The same local procedure
 refreshed the attestation for #568 after the README and item-3 verifier
-changed. All 16 checks passed.
+changed. For #556, the workflow edit that keeps harness failures visible
+required another refresh. All 16 checks passed, and the envelope matched
+the artifact from [signoff run 51976282430](https://github.com/2AMLogic/gf180-comparator/actions/runs/51976282430) byte for byte.

@@ -2,6 +2,7 @@
 import json
 import re
 import unittest
+from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
 
 
@@ -22,13 +23,30 @@ def corner_grid(supplies):
 
 
 def table_rows(markdown, first_column):
-    lines = iter(markdown.splitlines())
-    next(line for line in lines if line.startswith(f"| {first_column} |"))
-    next(lines)  # Markdown header separator
-    for line in lines:
-        if not line.startswith("|"):
-            break
-        yield [cell.strip() for cell in line.strip("|").split("|")]
+    """Every table whose header starts with `| first_column |`, as lists of cells."""
+    tables, current = [], None
+    for line in markdown.splitlines():
+        if line.startswith(f"| {first_column} |"):
+            current = []
+            tables.append(current)
+            continue  # the header itself is not a row; the separator follows
+        if line.startswith("|---"):
+            continue
+        if current is not None and line.startswith("|"):
+            current.append([cell.strip() for cell in line.strip("|").split("|")])
+        else:
+            current = None
+    return [table for table in tables if table]
+
+
+def table_rows_first(markdown, first_column):
+    """The first table whose header starts with `| first_column |`, as lists of cells."""
+    return table_rows(markdown, first_column)[0]
+
+
+def _3(value):
+    """Three decimals, half up: the summaries carry four."""
+    return str(Decimal(repr(value)).quantize(Decimal("0.001"), rounding=ROUND_HALF_UP))
 
 
 def record(reference):
@@ -62,7 +80,7 @@ class PackagePinInputs(unittest.TestCase):
             "1.65 V": dict.fromkeys(SUPPLIES, 1.65),
             "VDD − 0.4 V": {"2.97": 2.57, "3.30": 2.90, "3.63": 3.23},
         }
-        rows = {row[0]: row for row in table_rows(GUIDE, "input common mode") if row[1] == "schematic"}
+        rows = {row[0]: row for row in table_rows_first(GUIDE, "input common mode") if row[1] == "schematic"}
         self.assertEqual(rows.keys(), common_modes.keys() | {"VDD − 0.3 V"})
         for voltage, expected_vcm in common_modes.items():
             with self.subTest(voltage=voltage):
@@ -131,44 +149,82 @@ class PackagePinInputs(unittest.TestCase):
         self.assertIn("The corners over 15 mV at 0.7 V are `ss_-40c` and `sf_-40c` at all three supplies", guide)
 
     def test_upper_edge_point_counts_match_its_stored_evidence(self):
-        summary = (ROOT / "sim" / REFERENCES["ov03"]).read_text()
-        rows = list(table_rows(summary, "corner-id"))
-        self.assertCountEqual([row[0].strip("`") for row in rows], corner_grid(SUPPLIES[:2]))
-        failed, incomplete = set(), set()
-        for name, draws, total, simulated, _mean, _gain, _latch, flag in rows:
-            corner = name.strip("`")
-            with self.subTest(corner=corner):
-                if draws == "200":
-                    value = float(total)
-                    self.assertGreaterEqual(value, 0)
-                    over = value > 15
-                    self.assertEqual(flag, "yes" if over else "no")
-                    if over:
-                        failed.add(corner)
-                else:
-                    incomplete.add(corner)
-                    self.assertEqual((draws, total, simulated, flag),
-                                     ("189 of 200", "no σ", "no σ", "not verified"))
-        self.assertEqual(incomplete, {"ss_-40c_2.97v"})
+        twin = record("ov03r")
+        self.assertEqual(twin["operating_point"]["stair_scale"], 10)
+        self.assertEqual((twin["complete"], twin["citable"]), (False, True))
+        self.assertFalse(twin["reference"])
+        # 44 of 45 corners carry a sigma, each on a complete population of 200 draws.
+        self.assertEqual(set(corner_grid(SUPPLIES)) - set(twin["derived"]), {"ss_-40c_2.97v"})
+        self.assertEqual(twin["dropped_points"], {"ss_-40c_2.97v": {
+            "requested": 200, "usable": 189, "trip_below_range": 5, "trip_above_range": 6, "other": 0}})
+        self.assertTrue(all(row["n_samples"] == 200 for row in twin["derived"].values()))
+        failed = {corner for corner, row in twin["derived"].items() if row["vos_3sig_total_cons_mv"] > 15}
         self.assertEqual(failed, {"ss_-40c_3.30v", "ss_27c_2.97v"})
-        complete = len(rows) - len(incomplete)
-        failure_ids = " and ".join(f"`{corner}`" for corner in sorted(failed))
+        complete = len(twin["derived"])
         guide = " ".join(GUIDE.split())
-        self.assertIn(f"At [VDD − 0.3 V][ov03], 0.1 V above VDD − 0.4 V, {len(failed)} of {complete} "
-                      "corners with complete populations exceed 15 mV. One corner has no σ "
-                      "and the other 15 did not run.", guide)
+        self.assertIn(f"At [VDD − 0.3 V][ov03r], 0.1 V above VDD − 0.4 V, {len(failed)} of the {complete} "
+                      "corners with a complete population exceed 15 mV. One corner, `ss_-40c_2.97v`, "
+                      "has no σ: 11 of its 200 draws tripped outside the 10x staircase.", guide)
         row = next(line for line in GUIDE.splitlines() if line.startswith("| VDD − 0.3 V | schematic |"))
-        self.assertIn(f"fails the spread test at {len(failed)} of the {complete} corners with a σ", row)
-        self.assertIn(f"{complete} of the {len(rows)} returned corners have 200 draws each; "
-                      f"{failure_ids} are over 15 mV.", guide)
+        self.assertIn(f"**over 15 mV at {len(failed)}/{complete} corners with a σ**", row)
+        total = [v["vos_3sig_total_cons_mv"] for v in twin["derived"].values()]
+        self.assertIn(f"[{min(total):.3f} to {max(total):.3f} mV][ov03r], worst `ss_-40c_3.30v`", row)
+        # The 20x staircase gives the dropped corner a complete population.
+        wide = table_rows_first((ROOT / "sim" / REFERENCES["ov03s20"]).read_text(), "corner-id")
+        self.assertEqual(len(wide), 15)
+        dropped = next(row for row in wide if row[0] == "`ss_-40c_2.97v`")
+        self.assertEqual(dropped[1], "200")
+        self.assertIn(f"[{float(dropped[2]):.3f} mV on the 20x][ov03s20]", row)
+        # A record on the 10x staircase, so its spread verdict is the 10x one.
+        self.assertIn("The VDD − 0.3 V spread verdict rests on the 10x record",
+                      (ROOT / "sim" / REFERENCES["ov03s20"]).read_text())
+
+    def test_upper_edge_point_decides_correctly_within_the_strobe_phase(self):
+        twin = record("rsv03")
+        self.assert_grid_and_common_mode(twin, {"2.97": 2.67, "3.30": 3.00, "3.63": 3.33})
+        self.assertEqual(twin["decision_correctness"]["status"], "pass")
+        self.assertTrue(all(row["td_od1_ns"] <= 62.5 for row in twin["derived"].values()))
+        row = next(line for line in GUIDE.splitlines() if line.startswith("| VDD − 0.3 V | schematic |"))
+        one = [v["td_od1_ns"] for v in twin["derived"].values()]
+        fifty = [v["td_od50_ns"] for v in twin["derived"].values()]
+        self.assertIn(f"[{min(one):.3f} to {max(one):.3f} ns][rsv03], worst `ss_125c_2.97v`; decisions correct at 45/45", row)
+        self.assertIn(f"{min(fifty):.3f} to {max(fifty):.3f} ns; within 1.5 ns at 45/45", row)
+
+    def forward_ladder(self, ref):
+        """Per-corner forward-rung cells of an extracted campaign's stored summary."""
+        rows = [row for table in table_rows((ROOT / "sim" / REFERENCES[ref]).read_text(), "corner-id")
+                for row in table if len(row) == 9]
+        self.assertTrue(rows, ref)
+        return {row[0].strip("`"): row for row in rows}
+
+    def assert_forward_ladder_claims(self, ref, voltage, corners):
+        rows = self.forward_ladder(ref)
+        self.assertCountEqual(rows, corners)
+        delay = lambda cell: None if cell == "—" else float(cell)  # noqa: E731
+        timed = lambda k: [delay(row[k]) for row in rows.values() if delay(row[k]) is not None]  # noqa: E731
+        fifty, one = timed(2), timed(3)
+        # every timed delay is inside the 62.5 ns high phase and the 35 ns window
+        self.assertLessEqual(max(fifty + one), 35.0)
+        self.assertEqual(len(fifty), len(rows))  # 50 mV resolves everywhere
+        row = next(line for line in GUIDE.splitlines() if line.startswith(f"| {voltage} | extracted |"))
+        # the summary carries 4 decimals; the guide's 3 come from the raw reports
+        rng = lambda vals: f"{_3(min(vals))} to {_3(max(vals))}"  # noqa: E731
+        self.assertIn(f"[{rng(one)} ns][{ref}]", row)
+        self.assertIn(f"{rng(fifty)} ns; within 1.5 ns at {sum(1 for v in fifty if v <= 1.5)}/{len(rows)}", row)
+        # a 1 mV decision that never rose is the one the guide calls wrong; the rest are correct
+        self.assertIn(f"decisions correct at {len(one)}/{len(rows)}", row)
+        # the supplemental reverse 0.1 mV rung resolves at three units at most: its failure
+        # elsewhere is what keeps these reports from a record
+        self.assertLessEqual(sum(1 for row in rows.values() if delay(row[8]) is not None), 3)
+        return rows
 
     def test_extracted_probe_ranges_use_the_same_corners_at_both_common_modes(self):
         nominal = record("xk10s")["dut_vos_referral"]["vos_by_corner"]
-        for ref, voltage, supplies, switched in (("p08", "0.8 V", SUPPLIES[:2], 21),
-                                                 ("pxv04", "VDD − 0.4 V", ("3.63",), 15)):
-            with self.subTest(voltage=voltage):
+        # the committed +-40 mV probes, kept as the record of what they could and could not see
+        for ref, supplies, switched in (("p08", SUPPLIES[:2], 21), ("pxv04", ("3.63",), 15)):
+            with self.subTest(probe=ref):
                 summary = (ROOT / "sim" / REFERENCES[ref]).read_text()
-                rows = list(table_rows(summary, "corner-id"))
+                rows = table_rows_first(summary, "corner-id")
                 self.assertCountEqual([row[0].strip("`") for row in rows], corner_grid(supplies))
                 trips = {}
                 for name, supply, t_flip, trip, status in rows:
@@ -180,15 +236,68 @@ class PackagePinInputs(unittest.TestCase):
                         self.assertEqual((t_flip, trip, status), ("", "", "error"))
                 self.assertEqual(len(trips), switched)
                 measured = f"{min(trips.values()):.3f} to {max(trips.values()):.3f} mV".replace("-", "−")
-                row = next(line for line in GUIDE.splitlines() if line.startswith(f"| {voltage} | extracted |"))
-                coverage = (f"{switched} of {len(rows)} probed corners" if ref == "p08"
-                            else f"{switched} corners of the 3.63 V supply")
-                self.assertIn(f"[{measured}][{ref}] at the {coverage}", row)
+                # the guide still cites what the committed ramp saw, beside the complete probe
+                self.assertIn(measured, " ".join(GUIDE.split()))
+                self.assertIn(f"][{ref}]", " ".join(GUIDE.split()))
                 paired = [1000 * nominal[corner] for corner in trips]
                 baseline = f"{min(paired):.3f} to {max(paired):.3f} mV".replace("-", "−")
                 self.assertIn(baseline, " ".join(summary.split()))
                 if ref == "p08":
                     self.assertTrue(all(trip < 1000 * nominal[corner] for corner, trip in trips.items()))
+        # the complete probes on the current netlist, one ramp per common mode
+        for ref, voltage, missing in (("p08w", "0.8 V", set()), ("x165p", "1.65 V", set()),
+                                      ("pxv04r", "VDD − 0.4 V", set())):
+            with self.subTest(voltage=voltage):
+                summary = (ROOT / "sim" / REFERENCES[ref]).read_text()
+                trips = {}
+                for name, supply, _t_flip, trip in (row for table in table_rows(summary, "corner-id") for row in table if len(row) == 4):
+                    corner = name.strip("`")
+                    self.assertTrue(corner.endswith(f"_{supply}v"))
+                    trips[corner] = float(trip.replace("−", "-"))
+                self.assertCountEqual(trips, corner_grid(SUPPLIES) - missing)
+                measured = f"{min(trips.values()):.3f} to {max(trips.values()):.3f} mV".replace("-", "−")
+                row = next(line for line in GUIDE.splitlines() if line.startswith(f"| {voltage} | extracted |"))
+                self.assertIn(f"[{measured}][{ref}]", row)
+                self.assertIn(f"{len(trips)} corners", row)
+                paired = [1000 * nominal[corner] for corner in trips]
+                self.assertIn(f"{min(paired):.3f} to {max(paired):.3f} mV".replace("-", "−"),
+                              " ".join(summary.split()))
+                if voltage != "1.65 V":  # at 1.65 V the probe and the 10 kohm record are the same measurement
+                    self.assertLess(max(trips.values()), 0)
+        # at 0.8 V every trip is further below zero than at 1.65 V, and the nine the +-40 mV
+        # ramp missed all switch below where its search began
+        wide = {name.strip("`"): float(trip.replace("−", "-")) for name, _s, _t, trip in
+                (row for table in table_rows((ROOT / "sim" / REFERENCES["p08w"]).read_text(), "corner-id")
+                 for row in table if len(row) == 4)}
+        self.assertTrue(all(wide[corner] < 1000 * nominal[corner] for corner in wide))
+        old = table_rows_first((ROOT / "sim" / REFERENCES["p08"]).read_text(), "corner-id")
+        missed = [name.strip("`") for name, _s, t, _trip, status in old if status == "error"]
+        self.assertEqual(len(missed), 9)
+        self.assertLessEqual(max(wide[corner] for corner in missed), -0.032)  # below the old search start
+        self.assertIn("The nine that had no crossing all switch, at −32.7 to −71.2 mV", " ".join(GUIDE.split()))
+
+    def test_extracted_forward_ladders_match_their_stored_summaries(self):
+        grid = corner_grid(SUPPLIES)
+        for ref, voltage in (("x165p", "1.65 V"), ("p08w", "0.8 V"), ("pxv04r", "VDD − 0.4 V")):
+            with self.subTest(voltage=voltage):
+                rows = self.assert_forward_ladder_claims(ref, voltage, grid)
+        # the slowest corner and the one wrong 1 mV decision the guide names
+        self.assertIn("worst `ss_125c_2.97v`", next(line for line in GUIDE.splitlines() if line.startswith("| 1.65 V | extracted |")))
+        upper = self.forward_ladder("pxv04r")
+        for corner, fifty in (("ss_-40c_2.97v", "2.0597"), ("ss_-40c_3.30v", "1.3541")):
+            self.assertEqual(upper[corner][3], "—")  # 1 mV: no rising edge, already HIGH
+            self.assertEqual(upper[corner][2], fifty)  # 50 mV still resolves
+        self.assertIn("(`ss_-40c_2.97v` and `ss_-40c_3.30v` decide wrong at 1 mV)",
+                      next(line for line in GUIDE.splitlines() if line.startswith("| VDD − 0.4 V | extracted |")))
+        # the older netlist's record and the current forward ladder agree to within 39 ps at 1 mV
+        older = {point["corner_id"]: point["measurements"] for point in record("rl165")["points"]}
+        now = self.forward_ladder("x165p")
+        worst_ps = max(abs(float(now[corner][3]) - older[corner]["td_od1_ns"]) * 1000 for corner in now)
+        self.assertLess(worst_ps, 39)
+        self.assertIn("agreeing with the older netlist's record above to within 39 ps per corner", " ".join(LEDGER.split()))
+        # no extracted ladder on the current netlist is a record
+        for ref in ("x165p", "p08w", "pxv04r"):
+            self.assertIn("/probes/", REFERENCES[ref])
 
 
 if __name__ == "__main__":

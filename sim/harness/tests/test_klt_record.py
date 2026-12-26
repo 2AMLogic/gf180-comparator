@@ -2017,11 +2017,15 @@ class PdkQualificationIngest(_IngestMatrix):
                 self.assertIn("every leg matched", line)
 
     def test_committed_fleet_report_shape_parses(self):
-        rep = json.loads(next((SIM / "comparator-offset-tran/corners").glob("*/report-main-v3.30.json")).read_text())
-        # Shape test over append-only evidence taken under the pre-#349 pin:
-        # it asserts what the committed report says, not the live pin.
-        self.assertEqual(kr.report_pdk_identity(rep),
-                         ("gf180mcuD", "c6d73a35f524070e85faff4a6a9eef49553ebc2b", []))
+        # Each archived report carries the PDK revision used for that run.
+        corners = SIM / "comparator-offset-tran" / "corners"
+        for run_id, revision in (
+            ("20261010-013540611508-4a4df37", "c6d73a35f524070e85faff4a6a9eef49553ebc2b"),
+            ("20261226-150159190886-744c1c1", "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7"),
+        ):
+            with self.subTest(run_id=run_id):
+                report = json.loads((corners / run_id / "report-main-v3.30.json").read_text())
+                self.assertEqual(kr.report_pdk_identity(report), ("gf180mcuD", revision, []))
 
 
 def _edit_snapshot(work: Path, **kw) -> None:
