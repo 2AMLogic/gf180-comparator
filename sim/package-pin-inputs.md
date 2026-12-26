@@ -19,11 +19,23 @@ the largest absolute change from the [earlier netlist `796431fd…`][rl165n] is
 0.134526 mV at `sf_125c_3.30v`, from −11.362674 to −11.497200 mV. The random spread
 below is measured separately on the schematic.
 
+**At 0.8 V the trip point moves further below zero than at 1.65 V at all 21 corners
+with a measured crossing.** The [probe][p08] covered 30 corners at supplies of 2.97 V
+and 3.30 V. It found the trip point 11.0 to 31.1 mV below zero at the 21 that switched
+inside its −32 to +40 mV window. The 9 without a crossing are the `ss` and `sf` corners at −40 °C and 27 °C,
+plus `sf_125c_3.30v`. The probe cannot say whether they had already switched below −32 mV or
+never switched up to +40 mV. The 3.63 V supply was not run. 0.8 V therefore has no extracted
+timing verdict.
+
 **Absolute accuracy at the pins: unknown.** No record here measures a total error from
 zero differential at the pins. A 1 mV step past the trip point shows speed, not
 accuracy: +1 mV from zero can still give the wrong answer.
 
 ## Usable input common mode
+
+**The schematic passes both tests at 0.8 V, 1.65 V and VDD − 0.4 V across all 45
+corners.** The rail-relative point is 2.57, 2.90 or 3.23 V at supplies of
+2.97, 3.30 or 3.63 V, respectively.
 
 A tested voltage counts as usable when all 45 PVT corners pass both tests:
 
@@ -32,44 +44,92 @@ A tested voltage counts as usable when all 45 PVT corners pass both tests:
 2. **Timing.** The decision is correct within the 62.5 ns high phase of an 8 MHz
    strobe, with 1 mV of overdrive from the DUT's own trip point.
 
-**Three tested schematic points pass both tests at all 45 corners.** They are
-0.8 V, 1.65 V and VDD − 0.4 V. The highest verified point is 2.57, 2.90 or 3.23 V
-at supplies of 2.97, 3.30 or 3.63 V, respectively. Both common-mode limits remain
-open. At 0.7 V only timing is verified. At VDD − 0.3 V one corner has an incomplete
-population and a supply leg is missing.
+The adjacent failing test points are each 0.1 V from a passing point. At [0.7 V][o07],
+0.1 V below 0.8 V, 6 of 45 corners exceed 15 mV. At [VDD − 0.3 V][ov03], 0.1 V above
+VDD − 0.4 V, 2 of 29 corners with complete populations exceed 15 mV. One corner has
+no σ and the other 15 did not run.
+
+Usability between the tested points is unknown. The gaps between passing points are
+0.85 V from 0.8 V to 1.65 V and 0.92, 1.25 or 1.58 V from 1.65 V to VDD − 0.4 V.
+The current extracted netlist has trip-shift measurements at 1.65 V and partial
+coverage at 0.8 V and VDD − 0.4 V. The extracted timing ladder has run only at
+1.65 V on the older netlist.
 
 | input common mode | DUT | 3σ spread, total | 3σ spread, simulated only | mean offset | trip shift | delay at 1 mV | delay at 50 mV |
 |---|---|---|---|---|---|---|---|
 | 1.65 V | schematic | [2.994 to 3.795 mV][o165], worst `ff_125c_3.63v` | 2.808 to 3.515 mV | −0.126 to +0.118 mV | none | [0.580 to 1.673 ns][rs165], worst `ss_125c_2.97v` | 0.464 to 1.237 ns; within 1.5 ns at 45/45 |
-| 1.65 V | extracted | not measured | not measured | not measured | [−21.488 to −1.807 mV][xk10s] on netlist `9685506d…` ([−21.363 to −1.799 mV][rl165n] on `796431fd…`) | [0.961 to 2.716 ns][rl165] (older netlist), worst `ss_125c_2.97v` | 0.766 to 2.034 ns (older netlist); within 1.5 ns at 38/45 |
+| 1.65 V | extracted | not measured | not measured | not measured | [−21.488 to −1.807 mV][xk10s] on netlist `9685506d…` ([−21.363 to −1.799 mV][rl165n] on `796431fd…`) | not run on `9685506d…`; [0.961 to 2.716 ns][rl165] on the older netlist, worst `ss_125c_2.97v` | 0.766 to 2.034 ns (older netlist); within 1.5 ns at 38/45 |
 | 0.8 V | schematic | [3.147 to 7.085 mV][o08], worst `ss_-40c_3.30v` | 2.940 to 7.044 mV | −0.156 to +0.360 mV | none | [0.585 to 1.509 ns][rs08], worst `ss_125c_2.97v` | 0.465 to 1.150 ns; within 1.5 ns at 45/45 |
-| 0.8 V | extracted | not run | not run | not run | not run | not run | not run |
+| 0.8 V | extracted | not measured | not measured | not measured | [−31.107 to −11.038 mV][p08] at the 21 of 30 probed corners that switched inside the probe's −32 to +40 mV window; no switch in that window at the other 9 | not run (the probe failed, so no ladder was built) | not run |
 | VDD − 0.4 V | schematic | [3.175 to 13.901 mV][ov04], worst `ss_-40c_2.97v`; within 15 mV at 45/45 | 2.816 to 10.349 mV | −0.112 to +0.304 mV | none | [0.579 to 1.705 ns][rsv04], worst `ss_125c_2.97v` | 0.466 to 1.361 ns; within 1.5 ns at 45/45 |
-| VDD − 0.4 V | extracted | not run | not run | not run | not run (trip probe returned at 1 of 3 supplies; no record) | not run | not run |
-| 0.7 V | schematic | not run to a record (submitted, not admitted) | not run to a record | not run to a record | none | [0.599 to 1.556 ns][rs07], worst `ss_125c_2.97v`; decisions correct at 45/45 | 0.472 to 1.184 ns; within 1.5 ns at 45/45 |
-| VDD − 0.3 V | schematic | `INCOMPLETE_POPULATION` at `ss_-40c_3.30v` (199 of 200 draws tripped, 30 of 45 corners returned) | no σ for that corner | no record | none | campaign not admitted | no record |
+| VDD − 0.4 V | extracted | not measured | not measured | not measured | [−21.388 to −6.118 mV][pxv04] at the 15 corners of the 3.63 V supply; the 2.97 V and 3.30 V supplies were not admitted | not run | not run |
+| 0.7 V | schematic | [3.541 to 59.506 mV][o07], worst `ss_-40c_2.97v`; **over 15 mV at 6/45 corners** | 2.897 to 59.502 mV | −0.320 to +2.560 mV | none | [0.599 to 1.556 ns][rs07], worst `ss_125c_2.97v`; decisions correct at 45/45 | 0.472 to 1.184 ns; within 1.5 ns at 45/45 |
+| VDD − 0.3 V | schematic | no σ at `ss_-40c_2.97v` (189 of 200 draws inside the staircase; [evidence][ov03]); **fails the spread test at 2 of the 29 corners with a σ** | 2.775 to 20.333 mV (29 corners) | −0.192 to +0.512 mV (29 corners) | none | not run to a record | no record |
 | VDD − 0.3 V | extracted | not run | not run | not run | not run | not run | not run |
 
-The spacing between the three passing points is 0.85 V from 0.8 V to 1.65 V, then
-0.92, 1.25 or 1.58 V to VDD − 0.4 V, depending on supply. Usability between
-these points remains unknown. The table names the worst spread corner at each point. The slowest
-1 mV decision occurs at `ss_125c_2.97v` at all three.
+The table names the worst spread corner and the slowest 1 mV decision at each point.
+The slowest 1 mV decision occurs at `ss_125c_2.97v` at every point with a timing record.
+The widest spread occurs at `ss_-40c` at every point except 1.65 V.
 
 For comparison with the ratified 1.5 ns bound at 50 mV, all four schematic timing
-records (including 0.7 V) are within 1.5 ns at 45/45 corners. On the older extracted netlist
-at 1.65 V, 38/45 corners are within 1.5 ns, with a maximum of 2.034 ns at
+records (including 0.7 V) are within 1.5 ns at 45/45 corners. On the older extracted
+netlist at 1.65 V, 38/45 corners are within 1.5 ns, with a maximum of 2.034 ns at
 `ss_125c_2.97v`.
 
-**Three campaigns produced records on 2026-12-26.** The remaining schematic campaigns
-(spread at 0.7 V, VDD − 0.4 V and VDD − 0.3 V, timing at 0.7 V and VDD − 0.3 V)
-and the extracted ones (10 kΩ kickback at 1.65 V, regeneration at 1.65 V, 0.8 V
-and VDD − 0.4 V) were submitted at commit
-`a9a89b3` as 36 fleet jobs. The fleet admitted 14 of them between 08:34 and 10:28 UTC,
-one every 2 to 28 minutes: its shared vCPU budget read −112 to −304 of 224 throughout,
-with 10 to 14 launch reservations holding 320 to 448 vCPU, the oldest 31 hours old. Three
-campaigns gathered all their jobs and are records; every other campaign did not, so no
-other record was minted, and its requests regenerate deterministically from `a9a89b3`
-with the commands in the three bench READMEs.
+**Why the spread increases away from 1.65 V.** The NMOS input pair has less gain at
+the outer test points. The decision stage's own offset reaches the input divided by
+that gain. At 1.65 V the preamplifier gain is 11.5 to 26.7 over the grid; at 0.8 V it is
+4.2 to 15.9, at VDD − 0.4 V 3.5 to 22.4, and at 0.7 V 0.62 to 9.1. At `ss_-40c_2.97v`
+the latch term reads 0.18 mV 1σ at 1.65 V, 2.13 mV at 0.8 V and 19.8 mV at 0.7 V.
+Speed holds while accuracy goes: at 0.7 V the decision at 1 mV overdrive is still within
+1.56 ns at every corner. The corners over 15 mV at 0.7 V are `ss_-40c` and `sf_-40c` at
+all three supplies; the other 39 are within 15 mV and 33 within 8 mV. At VDD − 0.3 V the
+two corners over 15 mV are `ss_-40c_3.30v` (25.343 mV, gain 2.1, latch term 6.8 mV 1σ)
+and `ss_27c_2.97v` (20.718 mV, gain 2.1). At `ss_-40c_2.97v` the gain over the returned
+draws is 0.48 and 11 of 200 draws tripped outside ±50.4 mV, so no σ is derived there.
+
+**The staircase at the edges.** The off-nominal records widen the input staircase,
+because the spread grows away from mid-supply. VDD − 0.4 V uses 5x (±25.2 mV in 0.8 mV
+steps), VDD − 0.3 V 10x (±50.4 mV in 1.6 mV steps) and 0.7 V 20x (±100.8 mV in 3.2 mV
+steps). Every one of the 9,000 draws at 0.7 V tripped inside its staircase; the largest
+trip is 64.0 mV. Both spread columns use the same quantized trip points and subtract
+the step's quantization variance (step²/12) before computing 3σ. At VDD − 0.3 V,
+`ss_27c_2.97v` gives 20.718 mV total and 15.551 mV simulated-only on the 10x
+staircase. The two failures at VDD − 0.3 V and the six at 0.7 V apply to the 10x
+and 20x staircases, respectively. Their sensitivity to step size is unmeasured.
+Only the 5x staircase was compared with the original at 1.65 V.
+
+**At 0.8 V the speed holds and the spread grows.** The latch's own contribution, 0.15 to
+0.67 mV 1σ at 1.65 V, reaches the input less divided and reads 0.36 to 2.14 mV 1σ. The
+whole-comparator 3σ spread roughly doubles at the slow corners: 7.09 mV at
+`ss_-40c_3.30v` against 3.38 mV there at 1.65 V. It is still inside 15 mV at every
+corner, and inside the 8 mV stretch at every corner. Every one of the 45 populations is
+complete: all 9,000 draws tripped inside the widened staircase, none was lost. The mean
+offset moves to −0.16 to +0.36 mV. Decision time is within 1.51 ns at 1 mV overdrive at
+the worst corner, against 1.67 ns at 1.65 V, so the lower gain has not cost speed.
+
+**The wider staircase is checked at 1.65 V.** Run at 1.65 V on the same seed, the 5x
+staircase reproduces the committed ±5.04 mV record
+([`20261010-021500046481-d84e59d`][o165]) at every corner
+([record `20261226-063534694188-748637d`][o165s5]): the simulated 3σ agrees
+within −3.9 % to +3.5 % per corner (2.779 to 3.501 mV against 2.808 to 3.515 mV),
+inside the 5 % precision of N = 200. The binding corner is the same. The scored total
+including the derived load-resistor term was observed to read 1.9 % higher on average
+(3.035 to 3.854 mV against 2.994 to 3.795 mV). The two runs also differ in toolchain
+(at 3.30 V the reports record different model-library hashes and ngspice 46 against 47),
+so this comparison alone does not assign that difference to the wider staircase. The
+ratified 1.65 V row keeps its original record.
+
+**Three campaigns produced records in the first submission on 2026-12-26.** The
+remaining schematic campaigns (spread at 0.7 V, VDD − 0.4 V and VDD − 0.3 V, timing at
+0.7 V and VDD − 0.3 V) and the extracted ones (10 kΩ kickback at 1.65 V, regeneration at
+1.65 V, 0.8 V and VDD − 0.4 V) were submitted at commit `a9a89b3` as 36 fleet jobs. The
+fleet admitted 14 of them between 08:34 and 10:28 UTC, one every 2 to 28 minutes: its
+shared vCPU budget read −112 to −304 of 224 throughout, with 10 to 14 launch
+reservations holding 320 to 448 vCPU, the oldest 31 hours old. Three campaigns gathered
+all their jobs and are records; every other campaign did not, so no other record was
+minted, and its requests regenerate deterministically from `a9a89b3` with the commands in
+the three bench READMEs.
 
 - **VDD − 0.4 V has a [3σ spread of 3.175 to 13.901 mV][ov04].** Every one of
   the 9,000 draws tripped inside the widened staircase. At `ss_-40c_2.97v` the
@@ -77,12 +137,11 @@ with the commands in the three bench READMEs.
   term. There the preamplifier gain has
   fallen to 3.5 and the latch term reads 3.36 mV 1σ. It is inside the 15 mV test at
   every corner and outside the 8 mV stretch at that one.
-- **VDD − 0.3 V has no spread verdict.** The fleet returned 30 of 45 corners at
-  the 3.30 V and 3.63 V supplies. At `ss_-40c_3.30v` one of 200 draws never
-  tripped within the widened staircase. The bench drops that corner before deriving
-  σ. The 2.97 V supply leg did not run.
+- **VDD − 0.3 V returned 30 of 45 corners at the 3.30 V and 3.63 V supplies**, with
+  one of 200 draws at `ss_-40c_3.30v` outside the 5x staircase, so that corner had no
+  σ. The second submission below re-ran it on a 10x staircase.
 - **0.7 V passes [timing][rs07] at all 45 corners.** Its spread campaign was not
-  admitted, so the lower limit below 0.8 V remains undetermined.
+  admitted in this submission; the second one below ran it.
 - **The extracted DUT has a 10 kΩ record (below) and no regeneration record.** The
   regeneration probes at 1.65 V and VDD − 0.4 V each returned one supply; no main leg
   was admitted.
@@ -97,36 +156,36 @@ with the commands in the three bench READMEs.
   −1.799 mV on `796431fd…`. The committed extraction report is re-generated with it; the
   older records keep theirs.
 
-**At 0.8 V the speed holds and the spread grows.** The preamplifier's gain falls from
-11 to 27 at 1.65 V to 4.2 to 16 at 0.8 V. The latch's own contribution, 0.15 to 0.67 mV
-1σ at 1.65 V, reaches the input less divided and reads 0.36 to 2.14 mV 1σ. The
-whole-comparator 3σ spread roughly doubles at the slow corners: 7.09 mV at
-`ss_-40c_3.30v` against 3.38 mV there at 1.65 V. It is still inside 15 mV at every
-corner, and inside the 8 mV stretch at every corner. Every one of the 45 populations is
-complete: all 9,000 draws tripped inside the widened staircase, none was lost. The mean
-offset moves to −0.16 to +0.36 mV. Decision time is within 1.51 ns at 1 mV overdrive at
-the worst corner, against 1.67 ns at 1.65 V, so the lower gain has not cost speed.
+**The second submission, after #578.** At commit `7ecfad8`, 18 fleet jobs were sent for
+six campaigns: spread at 0.7 V and VDD − 0.3 V, timing at VDD − 0.3 V, and the extracted
+probe-and-ladder flow at 1.65 V, 0.8 V and VDD − 0.4 V. The fleet admitted 10 of
+them between 11:55 and 13:08 UTC, one every 2 to 10 minutes and not in submission
+order. Its shared vCPU budget read −16 to −304 of 224 throughout, with two
+durable requests of finished jobs holding 64 vCPU (2am#10251) and up to 14 launch
+reservations outstanding. The three extracted campaigns and the two spread campaigns
+each need every supply leg before a record can be minted; only the 0.7 V spread gathered
+all three.
 
-**The wider staircase is checked at 1.65 V.** The off-nominal records use a staircase
-widened 5x, to ±25.2 mV in 0.8 mV steps, because the spread grows away from mid-supply.
-Run at 1.65 V on the same seed, it reproduces the committed ±5.04 mV record
-([`20261010-021500046481-d84e59d`][o165]) at every corner
-([record `20261226-063534694188-748637d`][o165s5]): the simulated 3σ agrees
-within −3.9 % to +3.5 % per corner (2.779 to 3.501 mV against 2.808 to 3.515 mV),
-inside the 5 % precision of N = 200. The binding corner is the same. The scored total
-including the derived load-resistor term was observed to read 1.9 % higher on average
-(3.035 to 3.854 mV against 2.994 to 3.795 mV). The two runs also differ in toolchain
-(at 3.30 V the reports record different model-library hashes and ngspice 46 against 47),
-so this comparison alone does not assign that difference to the wider staircase. The
-ratified 1.65 V row keeps its original record.
+- **0.7 V fails the spread test** ([record][o07], staircase 20x, 45/45 corners complete).
+  The scored 3σ is 3.541 to 59.506 mV. Six corners are over 15 mV: `ss_-40c` at 59.506,
+  55.641 and 53.584 mV and `sf_-40c` at 33.666, 32.553 and 31.085 mV, at the 2.97, 3.30
+  and 3.63 V supplies. With its [timing record][rs07] the point passes test 2 and fails
+  test 1, so it is not usable.
+- **VDD − 0.3 V fails the spread test at two corners and is unverified at 16**
+  ([evidence][ov03], staircase 10x, 2.97 V and 3.30 V supplies). 29 of the 30 returned
+  corners have 200 draws each; `ss_-40c_3.30v` and `ss_27c_2.97v` are over 15 mV.
+  `ss_-40c_2.97v` returned 189 of 200 draws, 5 below and 6 above the staircase, so it has
+  no σ. The 3.63 V supply leg and the timing campaign did not gather to a record.
+- **The extracted 0.8 V probe failed**, as described at the top of this page
+  ([evidence][p08]). No ladder was built.
+- **The extracted probe at VDD − 0.4 V returned one supply**: the trip shift is
+  −21.388 to −6.118 mV at the 15 corners of the 3.63 V supply ([evidence][pxv04]).
+- **The extracted 1.65 V campaign returned one probe leg** (the 2.97 V supply, 15 of 15
+  flipped). No main leg was generated, so 1.65 V still has no timing record on
+  `9685506d…`.
 
-**What to expect beyond 0.8 V.** Speed barely changes while accuracy goes. The
-input pair is NMOS, so its gain collapses at a low common mode, and the latch's own
-offset then reaches the input almost undivided. One-corner scratch probes at
-`ss_-40c_2.97v` gave a preamplifier gain of 26 at 1.65 V, 4.1 at 0.8 V and 0.5 at
-0.7 V, and 1.3 at VDD − 0.37 V. They are not evidence. The 0.8 V record agrees with
-their direction: its spread is widest at the slow, cold corner, where the gain is
-lowest.
+The requests of every campaign that did not gather regenerate deterministically from
+`7ecfad8` with the commands in the bench READMEs under "Away from 1.65 V".
 
 ## Kickback into 10 kΩ at 8 MHz
 
@@ -176,7 +235,7 @@ The extracted trip point ranges from −21.488 to −1.807 mV. The 1 kΩ single-
 
 - **Specification read:** `gf180-tiny10-mcu`
   [`spec/target-spec.md` at `822e6d7`](https://github.com/2AMLogic/gf180-tiny10-mcu/blob/822e6d7e546e36cb63242fd6c3061c9877cbfe6e/spec/target-spec.md),
-  the head of its `main`, read 2026-12-26. Its status line reads PARTIALLY RATIFIED
+  the head of its `main`, read 2026-12-26 and re-read the same day after #578, unchanged. Its status line reads PARTIALLY RATIFIED
   on merge of its PR #11 (merged 2026-12-23), after the operator ratifies it, and
   proposed until then. The open rows O1 to O14 and every stretch entry are not
   ratified. Row A6 asks that the inputs are sampled on every I/O clock and the
@@ -191,6 +250,10 @@ The extracted trip point ranges from −21.488 to −1.807 mV. The 1 kΩ single-
   `consumes` edge to this block, so [`spec/consumers.md`](../spec/consumers.md) has no
   section for it.
 
+[o07]: comparator-offset-tran/records/20261226-125646495312-7ecfad8.md
+[ov03]: comparator-offset-tran/probes/20261226-7ecfad8-vdd03-spread.md
+[p08]: comparator-regeneration/probes/20261226-7ecfad8-0p8v-probe.md
+[pxv04]: comparator-regeneration/probes/20261226-7ecfad8-vdd04-probe.md
 [o165]: comparator-offset-tran/records/20261010-021500046481-d84e59d.md
 [rs165]: comparator-regeneration/records/20261009-194212777873-3617a0b.md
 [rl165]: comparator-regeneration/records/20261002-202641-baeffe5.md
