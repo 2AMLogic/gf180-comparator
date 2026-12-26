@@ -906,9 +906,24 @@ def derive_probe_results(work: Path, b: dict, probe_names: dict) -> dict:
 
 
 def operating_point_args(a) -> list[str]:
-    """`--vcm` / `--stair-scale` for mk_klt_request.py (issue #556)."""
+    """`--vcm` / `--stair-scale` / `--probe-span` for mk_klt_request.py (issue #556)."""
     return ((["--vcm", a.vcm] if a.vcm is not None else [])
-            + (["--stair-scale", repr(float(a.stair_scale))] if a.stair_scale is not None else []))
+            + (["--stair-scale", repr(float(a.stair_scale))] if a.stair_scale is not None else [])
+            + (["--probe-span", repr(float(a.probe_span))] if a.probe_span is not None else []))
+
+
+def verify_probe_span(work: Path, b: dict, a) -> None:
+    """A `--probe-span` flag and the bundle's recorded widening must agree
+    (issue #556): the bundle is the authority, and a bundle whose staged probe
+    deck was widened cannot be ingested by a command that does not say so."""
+    sec = b.get("probe") or {}
+    got = (sec.get("span_widening") or {}).get("vspan_v")
+    if a.probe_span is not None and got is None:
+        refuse("OVERRIDE_MISMATCH", "--probe-span was given but this bundle's probe deck carries the "
+               "committed ramp; the bundle is the authority")
+    if got is not None and (a.probe_span is None or abs(float(a.probe_span) - float(got)) > 1e-12):
+        refuse("OVERRIDE_MISMATCH", f"--probe-span {a.probe_span!r} against the bundle's widened ramp of "
+               f"+-{got!r} V; the bundle is the authority; re-generate or pass the flag")
 
 
 def verify_operating_point(work: Path, b: dict, a) -> dict:
@@ -1065,6 +1080,12 @@ def probe_referral_lines(sec: dict, derived: dict, tb, names: dict,
            f"(`{min(vos, key=vos.get)}`) to {max(vos.values()):.6g} V (`{max(vos, key=vos.get)}`)."
            if vos else " (no probe-derived dut_vos survived verification -- see problems)")
     ]
+    wid = sec.get("span_widening")
+    if wid:
+        out.append(
+            f"  - Widened probe ramp (issue #556): the staged deck's ramp is +-{wid['vspan_v']:g} V over "
+            f"{wid['tramp_s']:g} s, {wid['factor']:g}x the committed deck's +-{wid['deck_vspan_v']:g} V over "
+            f"{wid['deck_tramp_s']:g} s, at the same slew; the committed `{sec['probe_deck']}` is unchanged.")
     # Issue #459: the probe legs of a t_per-overridden bundle ran under the
     # effective clock, so the referral must quote the bundle-derived period
     # (the condition stamp's t_per_s), never the staged manifest's nominal
@@ -1255,6 +1276,8 @@ def reproduce_line(bench: str, b: dict, r: dict, tb) -> str:
     args += (f" --vcm {op['vcm']}" if "vcm" in op else "") + (
         f" --stair-scale {op['stair_scale']!r}" if "stair_scale" in op else "")
     args += " --pack-vos" if (b.get("probe") or {}).get("pack_vos") else ""
+    wid = (b.get("probe") or {}).get("span_widening")
+    args += f" --probe-span {wid['vspan_v']!r}" if wid else ""
     cmd = f"KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py {args}"
     bundled = {k: params.get(k) for k in ("corners", "temperatures_c", "supply_tolerance")}
     bundled["temperatures_c"] = [float(t) for t in bundled["temperatures_c"] or []]
@@ -1508,6 +1531,9 @@ def main() -> int:
                          "(see mk_klt_request.py --pack-vos)")
     ap.add_argument("--stair-scale", type=float, default=None,
                     help="comparator-offset-tran only (issue #556): widen the input staircase by this factor")
+    ap.add_argument("--probe-span", type=float, default=None, metavar="VOLTS",
+                    help="extracted DUT only (issue #556): widen the trip-point probe's ramp to +-VOLTS "
+                         "(see mk_klt_request.py --probe-span); validated against the bundle at ingest")
     a = ap.parse_args()
 
     if (a.vcm is not None and a.bench not in mk.VCM_BENCHES) or (
@@ -1610,6 +1636,7 @@ def main() -> int:
         refuse("BAD_ARGUMENT", "--pack-vos packs an extracted DUT's probed dut_vos values, and this request set has "
                                "none packed (a schematic DUT has no probe phase)")
     op = verify_operating_point(work, b, a)
+    verify_probe_span(work, b, a)
     tb.params = mk.stair_params(tb.params, op)
     vdds = _bundled_vdds(b, tb)
     if b.get("probe"):

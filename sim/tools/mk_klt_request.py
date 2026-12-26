@@ -494,8 +494,13 @@ def reverse_ladder_include(staged: dict) -> list[str]:
     return ['.include "' + staged["reverse_ladder_netlist"] + '"']
 
 
-def stage_sources(out: Path, tb, dut, binding: tuple[Path, str | None, dict], selector: str | None) -> dict:
-    """Copy the DUT, testbench and binding into OUTDIR/sources/ -> paths."""
+def stage_sources(out: Path, tb, dut, binding: tuple[Path, str | None, dict], selector: str | None,
+                  probe_span: float | None = None) -> dict:
+    """Copy the DUT, testbench and binding into OUTDIR/sources/ -> paths.
+
+    `probe_span` (issue #556) widens the ramp of the STAGED copy of the probe
+    deck only; the committed deck keeps its own +-40 mV and every record minted
+    without the flag stages it byte for byte."""
     src = out / SOURCES_DIR
     if src.exists():
         shutil.rmtree(src)  # our own generated subtree; never stale sources
@@ -506,6 +511,9 @@ def stage_sources(out: Path, tb, dut, binding: tuple[Path, str | None, dict], se
     for f in sorted(tb.directory.iterdir()):
         if f.is_file():
             (src / "testbench" / f.name).write_bytes(f.read_bytes())
+    if probe_span is not None and tb.offset_probe:
+        staged_probe = src / "testbench" / tb.offset_probe["netlist"]
+        staged_probe.write_text(widen_probe_deck(staged_probe.read_text(), probe_span)[0])
     config, key, entry = binding
     (src / "dut-binding.json").write_text(json.dumps({
         "config": repo_rel(config) or str(config), "selector": selector,
@@ -935,7 +943,51 @@ def probe_deck_spans(deck_text: str) -> tuple[float, float, str, str]:
     return vspan, tramp, raw["vspan"], raw["tramp"]
 
 
-def probe_meas_cards(tb) -> list[dict]:
+def _scale_si(raw: str, factor: float) -> str:
+    """`80u` x 2.5 -> `200u`: the constant's own unit is kept."""
+    m = re.fullmatch(r"([0-9]*\.?[0-9]+)([a-zA-Z]*)", raw.strip().rstrip(",;"))
+    if not m:
+        raise SystemExit(f"probe deck constant {raw!r} is not <number><suffix>")
+    return f"{float(m.group(1)) * factor:.6g}{m.group(2)}"
+
+
+def widen_probe_deck(deck_text: str, vspan_new: float) -> tuple[str, float]:
+    """The STAGED probe deck with its ramp widened to VSPAN_NEW (issue #556),
+    at the deck's own slew: vspan and tramp scale by one factor, so the trip
+    resolution -- slew x clock period -- is what the committed deck's is.
+    The committed deck is never edited. -> (text, factor)."""
+    vspan, tramp, raw_v, raw_t = probe_deck_spans(deck_text)
+    if not (vspan_new > vspan):
+        raise SystemExit(f"--probe-span {vspan_new!r} must exceed the probe deck's own "
+                         f"+-{raw_v} ramp: a narrower one cannot recover a point the deck already misses")
+    factor = vspan_new / vspan
+    text = re.sub(rf"^(\s*\.param\s+vspan\s*=\s*)\S+", lambda m: m.group(1) + _scale_si(raw_v, factor),
+                  deck_text, count=1, flags=re.MULTILINE | re.IGNORECASE)
+    text = re.sub(rf"^(\s*\.param\s+tramp\s*=\s*)\S+", lambda m: m.group(1) + _scale_si(raw_t, factor),
+                  text, count=1, flags=re.MULTILINE | re.IGNORECASE)
+    v2, t2, _, _ = probe_deck_spans(text)
+    if abs(v2 - vspan_new) > 1e-15 or abs(t2 / tramp - factor) > 1e-9:
+        raise SystemExit(f"--probe-span {vspan_new!r}: the widened deck reads back vspan {v2!r} / tramp {t2!r}")
+    return text, factor
+
+
+def widen_probe_cards(cards: list[str], factor: float) -> list[str]:
+    """The probe leg's cards under a widened ramp (issue #556): the transient
+    stop and the `t_flip` search start -- a fixed tenth of the ramp, where it
+    sits at -0.8 vspan -- scale with the ramp. Nothing else changes."""
+    out = []
+    for line in cards:
+        parts = line.split()
+        if parts[0] == "tran":
+            parts[2] = _scale_si(parts[2], factor)
+        elif parts[0] == "meas":
+            parts = [re.sub(r"^td=(\S+)$", lambda m: "td=" + _scale_si(m.group(1), factor), p)
+                     for p in parts]
+        out.append(" ".join(parts))
+    return out
+
+
+def probe_meas_cards(tb, cards: list[str] | None = None) -> list[dict]:
     """tb.json `offset_probe.analyses` `meas` cards -> klt measurement entries.
 
     A card whose arguments reference ANOTHER card's result is NOT shipped:
@@ -945,8 +997,9 @@ def probe_meas_cards(tb) -> list[dict]:
     exercised a `.meas ... at=<measured result>` argument on the runner. The
     first extracted campaign must not gamble 45 fleet units on an unproven
     card shape; the bundle's probe block records the derivation so the record
-    shows why the card is absent."""
-    cards = list(tb.offset_probe.get("analyses", ()))
+    shows why the card is absent. `cards` overrides the manifest's own list
+    (the widened ramp of issue #556 scales a card's `td=` search start)."""
+    cards = list(tb.offset_probe.get("analyses", ())) if cards is None else list(cards)
     names = [line.split()[2] for line in cards
              if line.split() and line.split()[0] == "meas"]
     out = []
@@ -969,21 +1022,25 @@ def probe_meas_cards(tb) -> list[dict]:
     return out
 
 
-def probe_legs(tb) -> dict[str, dict]:
+def probe_legs(tb, probe_factor: float | None = None) -> dict[str, dict]:
     """The extracted-binding probe leg (issue #374): the `offset_probe` deck's
     analysis plus its shippable `.meas` cards, ONE leg named `probe`.
 
     The probe bodies carry the full process x temperature grid per supply
     point (the probe fragment is offset-free -- a free-running ramp -- so it
     needs no per-point dut_vos). The consumer derives each point's dut_vos
-    from `t_flip`, then asks this tool for the phase-2 main requests."""
+    from `t_flip`, then asks this tool for the phase-2 main requests.
+    `probe_factor` (issue #556, `--probe-span`) scales the transient stop and
+    the search start with the widened ramp the staged deck carries."""
     cards = list(tb.offset_probe.get("analyses", ()))
     if not cards or not cards[0].split() or cards[0].split()[0] == "meas":
         raise SystemExit(f"{tb.name}: offset_probe.analyses[0] must be the analysis card "
                          "(e.g. `tran 100n 80u 0 100n`), not a measurement")
+    if probe_factor is not None:
+        cards = widen_probe_cards(cards, probe_factor)
     kind, args = cards[0].split(None, 1)
     return {"probe": {"analysis": {"kind": kind, "args": args},
-                      "measurements": probe_meas_cards(tb)}}
+                      "measurements": probe_meas_cards(tb, cards)}}
 
 
 def resolve_dut(selector: str | None):
@@ -1139,8 +1196,9 @@ def _resolve_phase(dut, tb, emit: str | None, from_probe: str | None) -> str:
     return emit
 
 
-def _probe_section_base(tb, probe_deck: Path, phase: str, pack_vos: bool = False) -> dict:
-    vspan, tramp, _, _ = probe_deck_spans(probe_deck.read_text())
+def _probe_section_base(tb, probe_deck: Path, phase: str, pack_vos: bool = False,
+                        probe_span: float | None = None) -> dict:
+    vspan, tramp, raw_v, raw_t = probe_deck_spans(probe_deck.read_text())
     if phase == "probe":
         mechanism = ("these phase-1 requests measure each point's trip time t_flip; "
                      "the phase-2 main bodies then bake each point's dut_vos = ")
@@ -1148,12 +1206,20 @@ def _probe_section_base(tb, probe_deck: Path, phase: str, pack_vos: bool = False
         mechanism = ("the phase-1 requests request-probe-*.json measured each point's trip time t_flip; "
                      + ("these phase-2 requests set each point's corners.params dut_vos = " if pack_vos
                         else "these phase-2 bodies bake each point's dut_vos = "))
-    return {
+    section = {
         "mechanism": "two-phase dut_vos referral (issue #374): " + mechanism + PROBE_VOS_FORMULA,
         "probe_deck": tb.offset_probe["netlist"],
         "vspan_v": vspan, "tramp_s": tramp,
         "vos_formula": PROBE_VOS_FORMULA,
     }
+    if probe_span is not None:
+        # Issue #556: the staged deck's ramp was widened by --probe-span at the
+        # committed deck's own slew, so the spans above are the widened ones.
+        deck_vspan, deck_tramp = probe_deck_spans((tb.directory / tb.offset_probe["netlist"]).read_text())[:2]
+        section["span_widening"] = {
+            "vspan_v": vspan, "deck_vspan_v": deck_vspan, "factor": vspan / deck_vspan,
+            "tramp_s": tramp, "deck_tramp_s": deck_tramp}
+    return section
 
 
 def _carry_phase1_requests(out: Path) -> dict[str, dict]:
@@ -1290,6 +1356,11 @@ def main() -> int:
                          "`vdd-<volts>` to follow the supply, instead of the DUT binding's dut_vcm")
     ap.add_argument("--stair-scale", type=float, default=None,
                     help=f"{STAIR_BENCH} only (issue #556): widen the +-5.04 mV input staircase by this factor (>= 1)")
+    ap.add_argument("--probe-span", type=float, default=None, metavar="VOLTS",
+                    help="extracted DUT only (issue #556): widen the trip-point probe's ramp to +-VOLTS "
+                         "in the STAGED copy of tb_vosprobe.spice, at the deck's own slew (tramp, the "
+                         "transient stop and the search start scale with it); the committed deck is "
+                         "not edited. Pass it on both phases of the flow")
     a = ap.parse_args()
 
     if a.tolerance_profile and a.bench != CM_INDEX_BENCH:
@@ -1323,6 +1394,9 @@ def main() -> int:
     if a.pack_vos and not a.from_probe:
         raise SystemExit("--pack-vos packs PROBED dut_vos values: it is a phase-2 "
                          "(--emit main --from-probe) flag")
+    if a.probe_span is not None and not tb.offset_probe:
+        raise SystemExit(f"--probe-span is defined for an extracted DUT's trip-point probe only; "
+                         f"{tb.name} on {dut.dut_id} takes no probe")
 
     out = Path(a.outdir).resolve()
     out.mkdir(parents=True, exist_ok=True)
@@ -1330,8 +1404,12 @@ def main() -> int:
     checked = source_paths(a.bench, binding[0], dut.netlist)
     commit, dirty_paths = git_state(checked)
     pinned = git_ignored_sources(checked)
-    staged = stage_sources(out, tb, dut, binding, a.dut)
+    staged = stage_sources(out, tb, dut, binding, a.dut, a.probe_span)
     source_shas = source_sha_lines(out)
+    probe_factor = None
+    if a.probe_span is not None:
+        probe_factor = widen_probe_deck((tb.directory / tb.offset_probe["netlist"]).read_text(),
+                                        a.probe_span)[1]
 
     corner_list = hc.resolve_corners(a.corners or list(tb.corners))
     tol = tb.supply_tolerance if a.supply_tolerance is None else a.supply_tolerance
@@ -1406,7 +1484,7 @@ def main() -> int:
     probe_section = None
     vos_by_corner = None
     if dut.provenance == "extracted":
-        probe_section = _probe_section_base(tb, out / staged["probe_netlist"], phase, a.pack_vos)
+        probe_section = _probe_section_base(tb, out / staged["probe_netlist"], phase, a.pack_vos, a.probe_span)
         if phase == "main":
             requests = _carry_phase1_requests(out)
             wanted = {hc.corner_id(c.name, float(t), vdd)
@@ -1419,7 +1497,7 @@ def main() -> int:
             if isinstance(results.get("probe_reports"), dict):
                 probe_section["probe_reports"] = results["probe_reports"]
 
-    legs = probe_legs(tb) if is_probe else legs_for(a.bench, legs_tb, a.mc_n)
+    legs = probe_legs(tb, probe_factor) if is_probe else legs_for(a.bench, legs_tb, a.mc_n)
     for tag, vdd, corners, leg_temps, vos in _request_groups(grid_by_vdd, phase, vos_by_corner, a.pack_vos):
         axis = packed_vos_axis(corners, leg_temps, vdd, vos_by_corner) if a.pack_vos else None
         requests.update(_emit_body_and_legs(out, a.bench, tag, vdd, corners, leg_temps,
