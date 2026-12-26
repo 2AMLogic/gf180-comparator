@@ -57,9 +57,20 @@ The ratified bound is unchanged. Item-5 scoring now uses this record for the off
 still the preamp-only DC samples (see `signoff/README.md`).
 
 **Away from 1.65 V (issue #556, unscored).** This row is bounded and measured at a 1.65 V
-input common mode only. Spread, trip shift and decision time at other common modes are
-collected in [`sim/package-pin-inputs.md`](../sim/package-pin-inputs.md), which also
-says which have not been run.
+input common mode only. At a 0.8 V common mode the same whole-comparator transient
+Monte Carlo, on a staircase widened 5x to ±25.2 mV, gives a complete population at all
+45 corners (N = 200, seed 20260909;
+[`sim/comparator-offset-tran/records/20261226-063639592429-748637d.md`](../sim/comparator-offset-tran/records/20261226-063639592429-748637d.md)):
+the scored total is 3.147–7.085 mV 3σ, worst `ss_-40c_3.30v`, where the preamplifier
+gain has fallen to 4.3 and the latch term reads 2.14 mV 1σ. An earlier check of the
+widened staircase at 1.65 V, on the same seed
+([`20261226-063534694188-748637d`](../sim/comparator-offset-tran/records/20261226-063534694188-748637d.md)),
+found the simulated 3σ within −3.9 % to +3.5 % per corner of the committed record
+above, and the scored total observed 1.9 % higher on average; the two runs also differ in model
+library and ngspice version, so that difference is not assigned to the staircase. Spread, trip shift and decision time at
+each common mode are collected in
+[`sim/package-pin-inputs.md`](../sim/package-pin-inputs.md), which also says which have
+not been run. No bound is ratified away from 1.65 V and none is relaxed.
 
 ## Input-referred noise
 
@@ -72,6 +83,14 @@ ngspice `.noise` on the preamplifier with the latch held in reset, **total integ
 Target: ≤ 1.5 ns at 50 mV overdrive, 3.3 V — Stretch: ≤ 0.8 ns at 50 mV overdrive
 
 Transient decision-time-vs-overdrive sweep, methodology mirroring `gf180-sar-adc`'s [`sim/comparator-regeneration/`](https://github.com/2AMLogic/gf180-sar-adc/tree/main/sim/comparator-regeneration) (schematic-level sweep, plus a separate bespoke extracted-netlist script for post-layout margin once layout exists here). `gf180-sar-adc`'s DR-0015 provided the topology-class rationale this repo's own [DR-0001](decision-records/DR-0001-comparator-topology.md) re-derives independently. **First measurement of this repo's own design (historical — superseded as the bench's current same-DUT record by the #158 reverse-polarity re-run)**: [`sim/comparator-regeneration/records/20260910-125206-4805118.md`](../sim/comparator-regeneration/records/20260910-125206-4805118.md) reports 0.708 ns at nominal (`tt_27c_3.30v` 0.708061 ns), 0.464–1.237 ns across the grid (worst-case `ss_125c_2.97v`) — meets the target at every corner, misses the ≤ 0.8 ns stretch at 16 of 45 corners (slow/hot/low-supply slices of the grid). **Post-layout measurement** (#23): [`sim/comparator-regeneration/records/20261002-202641-baeffe5.md`](../sim/comparator-regeneration/records/20261002-202641-baeffe5.md) — the parasitic-extracted DUT (offset-referred ladder, per the methodology mirroring noted above) reports 1.158 ns at nominal (+63.6 % over schematic) and 2.034 ns worst-case at `ss_125c_2.97v` — the post-layout decision time MISSES this row's 1.5 ns target at 7 of 45 corners (1.553–2.034 ns, all slow/hot/low-supply; nominal 1.15807 ns stays inside), and the record's delta table documents the systematic layout trip-point offset (−1.8 to −21.6 mV across PVT) the extraction's routing asymmetry introduces. **Verdict — misses the ratified target at 7 of 45 post-layout corners; recorded miss, accepted as known at ratification** (scored against the ratified bound per [DR-0002](decision-records/DR-0002-target-spec-ratification.md), scoring pass tracked as [#75](https://github.com/2AMLogic/gf180-comparator/issues/75)): the schematic record meets the ≤ 1.5 ns target at all 45 corners (worst 1.237 ns) but misses the ≤ 0.8 ns stretch at 16 of 45; the post-layout record misses the ≤ 1.5 ns target at 7 of 45 corners (worst 2.034 ns) and the ≤ 0.8 ns stretch at 44 of 45 — the known gap DR-0002's Option A accepted at ratification ("accept the gap, record it as known", per that record's Consequences); this verdict records the miss against the ratified bound and relaxes nothing.
+**Away from 1.65 V (issue #556, unscored):** an earlier record at a 0.8 V input common
+mode ([`sim/comparator-regeneration/records/20261226-054346607220-748637d.md`](../sim/comparator-regeneration/records/20261226-054346607220-748637d.md))
+and one at VDD − 0.4 V
+([`sim/comparator-regeneration/records/20261226-062318757690-748637d.md`](../sim/comparator-regeneration/records/20261226-062318757690-748637d.md))
+each decide correctly at 45/45 corners on the schematic: within 1.509 ns at 1 mV
+overdrive and 1.150 ns at 50 mV at 0.8 V, and within 1.705 ns and 1.361 ns at
+VDD − 0.4 V, worst `ss_125c_2.97v` at both. No bound is ratified at
+either common mode; the 1.5 ns figure is shown for reference only.
 
 ## Kickback
 
@@ -82,7 +101,14 @@ Drive the input nodes from a floating, high-impedance bias through a realistic R
 **10 kΩ source, repeating 8 MHz strobe (issue #556, unscored).** A separate bench,
 [`sim/comparator-kickback-10k/`](../sim/comparator-kickback-10k/README.md), covers inputs
 that are package pins. It does not score this row, whose source is 1 kΩ and whose
-stimulus is one decision edge.
+stimulus is one decision edge. Its first 45-corner record
+([`sim/comparator-kickback-10k/records/20261226-060858409396-748637d.md`](../sim/comparator-kickback-10k/records/20261226-060858409396-748637d.md),
+schematic, 1.65 V) measures the settled input error at 1437.4 ns, 100 ps before the 12th
+rising strobe edge, and the largest disturbance over the full cycle (decision and reset)
+from 1312.4 to 1437.4 ns: with 100 fF per input the inputs recover to within −214 to
++1.5 nV, with a full-cycle maximum of 8.6 to 17.7 mV by corner; with 5 pF the full-cycle
+maximum is only 0.35 to 0.71 mV but a −17.9 to −7.5 µV settled error remains. Both
+instances decide correctly at 45/45 corners. No bound is ratified for this condition.
 
 ## Supply / power
 
