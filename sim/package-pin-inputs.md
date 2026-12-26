@@ -19,10 +19,10 @@ the largest absolute change from the [earlier netlist `796431fd…`][rl165n] is
 0.134526 mV at `sf_125c_3.30v`, from −11.362674 to −11.497200 mV. The random spread
 below is measured separately on the schematic.
 
-**At a 0.8 V common mode the same netlist switches further from zero.** A [trip-point
-probe][p08] of 30 corners, at the 2.97 V and 3.30 V supplies, found the trip point 11.0 to
-31.1 mV below zero at the 21 that switched inside its −32 to +40 mV window, and no switch
-inside that window at the other 9. Those 9 are every `ss` and `sf` corner at −40 °C and 27 °C,
+**At 0.8 V the trip point moves further below zero than at 1.65 V at all 21 corners
+with a measured crossing.** The [probe][p08] covered 30 corners at supplies of 2.97 V
+and 3.30 V. It found the trip point 11.0 to 31.1 mV below zero at the 21 that switched
+inside its −32 to +40 mV window. The 9 without a crossing are the `ss` and `sf` corners at −40 °C and 27 °C,
 plus `sf_125c_3.30v`. The probe cannot say whether they had already switched below −32 mV or
 never switched up to +40 mV. The 3.63 V supply was not run. 0.8 V therefore has no extracted
 timing verdict.
@@ -33,6 +33,10 @@ accuracy: +1 mV from zero can still give the wrong answer.
 
 ## Usable input common mode
 
+**The schematic passes both tests at 0.8 V, 1.65 V and VDD − 0.4 V across all 45
+corners.** The rail-relative point is 2.57, 2.90 or 3.23 V at supplies of
+2.97, 3.30 or 3.63 V, respectively.
+
 A tested voltage counts as usable when all 45 PVT corners pass both tests:
 
 1. **Spread.** The schematic 3σ mismatch spread, including the derived load-resistor
@@ -40,20 +44,16 @@ A tested voltage counts as usable when all 45 PVT corners pass both tests:
 2. **Timing.** The decision is correct within the 62.5 ns high phase of an 8 MHz
    strobe, with 1 mV of overdrive from the DUT's own trip point.
 
-**The verified schematic range is 0.8 V to VDD − 0.4 V, and each edge is bracketed to
-0.1 V.** Three tested points pass both tests at all 45 corners: 0.8 V, 1.65 V and
-VDD − 0.4 V. The highest verified point is 2.57, 2.90 or 3.23 V at supplies of 2.97,
-3.30 or 3.63 V. The next point below fails the spread test: at [0.7 V][o07], 6 of 45
-corners are over 15 mV. So does the next point above: at [VDD − 0.3 V][ov03], 2 of the 29
-corners that returned with a complete population are over 15 mV, one corner has no σ and
-15 did not run. The lower edge therefore lies between 0.7 V and 0.8 V, and the upper edge
-between VDD − 0.4 V and VDD − 0.3 V.
+The adjacent failing test points are each 0.1 V from a passing point. At [0.7 V][o07],
+0.1 V below 0.8 V, 6 of 45 corners exceed 15 mV. At [VDD − 0.3 V][ov03], 0.1 V above
+VDD − 0.4 V, 2 of 29 corners with complete populations exceed 15 mV. One corner has
+no σ and the other 15 did not run.
 
-Nothing between the three passing points has been tested. The gaps are 0.85 V from
-0.8 V to 1.65 V and 0.92, 1.25 or 1.58 V from 1.65 V to VDD − 0.4 V. The range is three
-verified points, not a verified interval. On the extracted netlist only the trip shift is
-measured, at 1.65 V, 0.8 V and part of VDD − 0.4 V. Its timing ladder has run only at
-1.65 V, and only on the older netlist.
+Usability between the tested points is unknown. The gaps between passing points are
+0.85 V from 0.8 V to 1.65 V and 0.92, 1.25 or 1.58 V from 1.65 V to VDD − 0.4 V.
+The current extracted netlist has trip-shift measurements at 1.65 V and partial
+coverage at 0.8 V and VDD − 0.4 V. The extracted timing ladder has run only at
+1.65 V on the older netlist.
 
 | input common mode | DUT | 3σ spread, total | 3σ spread, simulated only | mean offset | trip shift | delay at 1 mV | delay at 50 mV |
 |---|---|---|---|---|---|---|---|
@@ -76,8 +76,8 @@ records (including 0.7 V) are within 1.5 ns at 45/45 corners. On the older extra
 netlist at 1.65 V, 38/45 corners are within 1.5 ns, with a maximum of 2.034 ns at
 `ss_125c_2.97v`.
 
-**Why the edges are where they are.** The input pair is NMOS, and its gain falls at
-both edges of the range. The decision stage's own offset reaches the input divided by
+**Why the spread increases away from 1.65 V.** The NMOS input pair has less gain at
+the outer test points. The decision stage's own offset reaches the input divided by
 that gain. At 1.65 V the preamplifier gain is 11.5 to 26.7 over the grid; at 0.8 V it is
 4.2 to 15.9, at VDD − 0.4 V 3.5 to 22.4, and at 0.7 V 0.62 to 9.1. At `ss_-40c_2.97v`
 the latch term reads 0.18 mV 1σ at 1.65 V, 2.13 mV at 0.8 V and 19.8 mV at 0.7 V.
@@ -92,11 +92,12 @@ draws is 0.48 and 11 of 200 draws tripped outside ±50.4 mV, so no σ is derived
 because the spread grows away from mid-supply. VDD − 0.4 V uses 5x (±25.2 mV in 0.8 mV
 steps), VDD − 0.3 V 10x (±50.4 mV in 1.6 mV steps) and 0.7 V 20x (±100.8 mV in 3.2 mV
 steps). Every one of the 9,000 draws at 0.7 V tripped inside its staircase; the largest
-trip is 64.0 mV. Only the 5x staircase was checked at 1.65 V (below). The 10x and 20x
-staircases were not, so their spread figures carry an untested step size. The verdicts do
-not rest on it. In the simulated-only 3σ, where a 1.6 or 3.2 mV step is a small part of the
-variance, `ss_27c_2.97v` at VDD − 0.3 V is over 15 mV on its own (15.551 mV), and every
-other failing corner is over by at least 5.3 mV.
+trip is 64.0 mV. Both spread columns use the same quantized trip points and subtract
+the step's quantization variance (step²/12) before computing 3σ. At VDD − 0.3 V,
+`ss_27c_2.97v` gives 20.718 mV total and 15.551 mV simulated-only on the 10x
+staircase. The two failures at VDD − 0.3 V and the six at 0.7 V apply to the 10x
+and 20x staircases, respectively. Their sensitivity to step size is unmeasured.
+Only the 5x staircase was compared with the original at 1.65 V.
 
 **At 0.8 V the speed holds and the spread grows.** The latch's own contribution, 0.15 to
 0.67 mV 1σ at 1.65 V, reaches the input less divided and reads 0.36 to 2.14 mV 1σ. The

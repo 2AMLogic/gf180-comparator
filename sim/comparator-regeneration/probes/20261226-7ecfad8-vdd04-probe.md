@@ -15,13 +15,13 @@ or spread result, and no bound is scored.
 
 ## Result
 
-15 of 15 units flipped inside the search window, with a trip point of −21.388 to −6.118 mV.
+All 15 corners at the 3.63 V supply switched inside the search window. The trip point
+ranged from −21.388 to −6.118 mV at a common mode of 3.23 V (VDD − 0.4 V). At the
+same 15 corners it ranged from −21.488 to −4.658 mV at a common mode of 1.65 V, as
+measured by the [10 kΩ probe on this netlist](../../comparator-kickback-10k/records/20261226-102800545992-a9a89b3.md).
 
-Every unit flipped inside the window. The trip point is 6.1 to 21.4 mV below zero
-differential at the 15 corners of the 3.63 V supply (common mode 3.23 V), the same range as
-at 1.65 V on this netlist (−21.488 to −1.807 mV, the probe of the 10 kΩ record). The 2.97 V
-and 3.30 V supply legs were not admitted, so the trip shift at the other 30 corners and the
-1 mV and 50 mV trip-referred timing at VDD − 0.4 V remain unmeasured on this netlist.
+The 2.97 V and 3.30 V supply legs were not admitted, so the trip shift at the other
+30 corners and the 1 mV and 50 mV trip-referred timing at VDD − 0.4 V remain unmeasured.
 
 | corner-id | supply (V) | `t_flip` (µs) | trip point (mV) | unit status |
 |---|---|---|---|---|

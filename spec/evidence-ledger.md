@@ -56,8 +56,9 @@ The ratified bound is unchanged. Item-5 scoring now uses this record for the off
 (the preamp-only DC value stays as a separate diagnostic); the item-6 yield citation is
 still the preamp-only DC samples (see `signoff/README.md`).
 
-**Away from 1.65 V (issue #556, unscored).** This row is bounded and measured at a 1.65 V
-input common mode only. At a 0.8 V common mode the same whole-comparator transient
+**The schematic passes the spread and timing tests at 0.8 V, 1.65 V and VDD − 0.4 V
+across all 45 corners (issue #556).** Only the 1.65 V point is scored.
+Usability between the tested points is unknown. At 0.8 V the same whole-comparator transient
 Monte Carlo, on a staircase widened 5x to ±25.2 mV, gives a complete population at all
 45 corners (N = 200, seed 20260909;
 [`sim/comparator-offset-tran/records/20261226-063639592429-748637d.md`](../sim/comparator-offset-tran/records/20261226-063639592429-748637d.md)):
@@ -77,10 +78,10 @@ not been run. No bound is ratified away from 1.65 V and none is relaxed.
 commit `a9a89b3`, staircase ×5, N = 200, seed 20260909) gives a complete population at
 all 45 corners: the scored total is 3.175–13.901 mV 3σ, within the 15 mV comparison at
 45/45 and the 8 mV stretch at 44/45, worst `ss_-40c_2.97v` (10.35 mV simulated; gain 3.5,
-latch term 3.36 mV 1σ there). The three schematic points with passing spread and
-timing records are 0.8 V, 1.65 V and VDD − 0.4 V.
+latch term 3.36 mV 1σ there).
 
-**Both common-mode limits are now bracketed to 0.1 V (issue #556, unscored).** At 0.7 V, on a
+**Adjacent failing test points (issue #556, unscored).** The spread test fails at 0.7 V,
+0.1 V below the lowest passing point, and at VDD − 0.3 V, 0.1 V above the highest. At 0.7 V, on a
 staircase widened 20x to ±100.8 mV, a record
 ([`sim/comparator-offset-tran/records/20261226-125646495312-7ecfad8.md`](../sim/comparator-offset-tran/records/20261226-125646495312-7ecfad8.md),
 commit `7ecfad8`, N = 200, seed 20260909) has a complete population at all 45 corners: the
@@ -92,9 +93,8 @@ staircase widened 10x to ±50.4 mV, the 2.97 V and 3.30 V supply legs returned
 the 30 corners have 200 draws each, with a scored total of 3.613 to 25.343 mV 3σ, and two
 are over 15 mV (`ss_-40c_3.30v` and `ss_27c_2.97v`). `ss_-40c_2.97v` returned 189 of 200
 draws, 5 below and 6 above the staircase, so the bench derives no σ there. The 3.63 V supply
-leg did not run. The verified schematic range is therefore 0.8 V to VDD − 0.4 V: the lower
-edge lies between 0.7 V and 0.8 V, the upper edge between VDD − 0.4 V and VDD − 0.3 V. The
-10x and 20x staircases were not re-checked at 1.65 V.
+leg did not run. The spread verdicts apply to the 20x and 10x staircases used at these
+two points. Only the 5x staircase has a comparison at 1.65 V.
 
 The re-extracted DUT netlist (`9685506d…`) has the same devices, capacitances and
 per-net resistance totals as the earlier extraction (`796431fd…`). The distribution
