@@ -300,6 +300,10 @@ class DeriveOtherBenches(unittest.TestCase):
                 names |= {t for t in __import__("re").findall(r"[A-Za-z_]\w*", expr)
                           if t not in kr.MATH}
             raw = {"c": {"": {n: 2.0 + i for i, n in enumerate(sorted(names))}}}  # distinct: no x/0
+            # each reverse rung needs its HIGH-then-LOW proof to be derived
+            for rung in ("dra", "drb", "drc"):
+                if f"{rung}_first" in names:
+                    raw["c"][""].update({f"{rung}_first": 1.0, f"{rung}_end": 0.0})
             res, _ = kr.derive(bench, tb, {"main": (raw, [])})
             self.assertEqual(set(res["c"]), set(tb.measure), bench)
 

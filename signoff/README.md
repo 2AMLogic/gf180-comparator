@@ -930,8 +930,12 @@ Issue #556 added the `comparator-kickback-10k` bench and
 [Selftest run 51274557100](https://github.com/2AMLogic/gf180-comparator/actions/runs/51274557100)
 attested those additions at `a84e567`.
 After the PDK identity test started checking both archived report revisions,
-all 85 checks passed at `a8587d6`. The current envelope is the unmodified
-artifact of [selftest run 51976283945](https://github.com/2AMLogic/gf180-comparator/actions/runs/51976283945).
+all 85 checks passed at `a8587d6` in
+[selftest run 51976283945](https://github.com/2AMLogic/gf180-comparator/actions/runs/51976283945).
+The reverse-rung tests in PR #583 changed an inventoried test file.
+[Selftest run 51989759453](https://github.com/2AMLogic/gf180-comparator/actions/runs/51989759453)
+produced the current envelope with all 85 checks passing. The pinned grader also
+verifies that envelope against the test inventory at `74fb68e`.
 
 The manifest pins the inventory hash, and `signoff.yml` re-runs `--check` for
 items 1, 9 and 10. For item 9, the PDK-free check verifies the 82 files and

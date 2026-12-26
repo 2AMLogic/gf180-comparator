@@ -299,6 +299,58 @@ class PackagePinInputs(unittest.TestCase):
         for ref in ("x165p", "p08w", "pxv04r"):
             self.assertIn("/probes/", REFERENCES[ref])
 
+    def test_extracted_ladder_records_match_their_cited_summaries(self):
+        """The three records minted from the archived reports (issue #556)."""
+        for ref, voltage, points in (("x165r", "1.65 V", 45), ("x08r", "0.8 V", 40),
+                                     ("xv04r", "VDD − 0.4 V", 41)):
+            with self.subTest(voltage=voltage):
+                self.assertIn("/records/", REFERENCES[ref])
+                twin = record(ref)
+                self.assertEqual(twin["dut"]["dut_provenance"], "extracted")
+                self.assertEqual(len(twin["derived"]), points)
+                self.assertEqual(twin["points"] if "points" in twin else points, points)
+                row = next(line for line in GUIDE.splitlines() if line.startswith(f"| {voltage} | extracted |"))
+                self.assertIn(f"[record][{ref}] at {points}/45", row)
+                # the record's forward 1 mV and 50 mV delays are the probe summary's
+                summary = self.forward_ladder({"x165r": "x165p", "x08r": "p08w", "xv04r": "pxv04r"}[ref])
+                for corner, d in twin["derived"].items():
+                    self.assertAlmostEqual(d["td_od1_ns"], float(summary[corner][3]), places=3)
+                    self.assertAlmostEqual(d["td_od50_ns"], float(summary[corner][2]), places=3)
+                # nothing inferred for the unreached supplemental rung
+                rev = twin["supplemental_reverse_polarity"]["rungs"]
+                r01 = next(r for r in rev if r["rung"] == "0.1 mV")
+                self.assertEqual(r01["established"] + len(r01["unavailable"]), points)
+                for corner in r01["unavailable"]:
+                    for name in ("td_od01_rev_ns", "tau_rev_ps", "dtd_od01_rev_ps", "dtau_rev_ps"):
+                        self.assertNotIn(name, twin["derived"][corner])
+                self.assertLessEqual(r01["established"], 2)
+        nominal = record("x165r")
+        self.assertTrue(nominal["complete"] and nominal["reference"])
+        self.assertEqual(nominal["decision_correctness"]["status"], "pass")
+        self.assertIn("The extracted ladders are records", " ".join(GUIDE.split()))
+        self.assertIn("An unreached supplemental rung does not void a unit whose forward rungs resolved",
+                      " ".join(GUIDE.split()))
+        # the two non-complete records are held to their failed units, not rescued
+        for ref in ("x165r", "x08r", "xv04r"):
+            twin = record(ref)
+            text = (ROOT / "sim" / REFERENCES[ref]).read_text()
+            command, = (line for line in text.splitlines() if line.startswith("python3 sim/tools/klt_record.py "))
+            self.assertIn("--supplemental", command.split())
+            self.assertIn(f'--from-report "$archive/sim/{twin["bench"]}/records/{twin["record_id"]}/corners"', command)
+            self.assertIn(f'--regrade-of {twin["regrade"]["original_manifest"]}', command)
+            self.assertIn(twin["regrade"]["original_bundle_name"], command.split("--regrade-bundle ")[1])
+            self.assertIs(twin["scored"], False)
+            self.assertNotIn("spec_row", twin)
+            self.assertNotIn("within_target", twin)
+        for ref, failed in (("x08r", {"ss_-40c_2.97v", "ss_27c_3.30v", "ss_125c_3.30v",
+                                      "ss_-40c_3.63v", "ss_125c_3.63v"}),
+                            ("xv04r", {"ss_-40c_2.97v", "ss_27c_2.97v", "ss_125c_2.97v",
+                                       "ss_-40c_3.30v"})):
+            twin = record(ref)
+            self.assertFalse(twin["complete"] or twin["reference"])
+            self.assertEqual(corner_grid(SUPPLIES) - set(twin["derived"]), failed)
+            self.assertTrue(all(p.startswith(("main-v",)) and "FAILED_UNIT" in p for p in twin["problems"]))
+
 
 if __name__ == "__main__":
     unittest.main()

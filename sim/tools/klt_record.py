@@ -130,10 +130,13 @@ split), so `klt_record.*` callers and the DR-0008 citations are unchanged.
 from __future__ import annotations
 
 import argparse
+import ast
 import hashlib
 import json
 import math
 import os
+import re
+import shlex
 import shutil
 import statistics
 import subprocess
@@ -160,7 +163,7 @@ from klt_summary import (  # noqa: E402
     AVG_POWER_CROSS_RUN, CROSS_RUN_SCHEMA, DECISION_CHECKS, DECISION_SCHEMA, REVERSE_PROOF_END,
     REVERSE_PROOF_FIRST, REVERSE_RUNGS, _finite, compare_local_record, cross_run_lines,
     decision_correctness, decision_lines, fmt, node_coverage, node_coverage_line, power_uw,
-    reverse_polarity_lines, reverse_polarity_summary)
+    gate_reverse, reverse_polarity_lines, reverse_polarity_summary)
 
 _staged_path = staged_path
 _report_netlist_sha = report_netlist_sha
@@ -249,7 +252,52 @@ def expected_units(request: dict, vdd: float) -> dict[str, set[str]]:
     return {hc.corner_id(*point): set(samples) for point in _requested_pvt_points(request, vdd)}
 
 
-def collect_checked(report: dict, request: dict, vdd: float, tag: str = "") -> tuple[dict, list, list]:
+def unreached_null_names(request: dict) -> set[str]:
+    """Measurements the request declares `on_unreached: "null"` (klt #3108)."""
+    return {m["name"] for m in request.get("measurements", []) if m.get("on_unreached") == "null"}
+
+
+def _engine_clean(corner: dict) -> bool:
+    return corner.get("engine_exit_code") == 0 and not corner.get("engine_killed_by_signal")
+
+
+def _solely_unreached(corner: dict, names: set[str]) -> bool:
+    """Whether klt graded this unit `error` ONLY for a card the request declares
+    `on_unreached: "null"` whose target the completed analysis never reached.
+
+    This is klt's own `on_unreached: "null"` rule (sim_measurement_results:
+    graded `not_reached` instead of `error` only when no other diagnostic is
+    error-severity), applied to a report produced before the request declared
+    it (issue #556). Every error-severity diagnostic must be klt's
+    `measurement` code for one of `names` with its "out of interval ... not a
+    simulator failure" classification, that card's value must be absent, and
+    the engine must have exited cleanly. Anything else keeps the unit failed."""
+    if not _engine_clean(corner):
+        return False
+    absent = {m.get("name") for m in corner.get("measurements", []) if m.get("value") is None}
+    if not absent or not absent <= names:
+        return False
+    # Every other grade klt gave the unit is preserved: only the unreached
+    # card's own `error` grade is reclassified.
+    if any(m.get("status") != ("error" if m.get("value") is None else "pass")
+           for m in corner.get("measurements", [])):
+        return False
+    errors = [d for d in corner.get("diagnostics", []) if d.get("severity") == "error"]
+    explained = set()
+    for d in errors:
+        msg = d.get("message") or ""
+        if d.get("code") != "measurement" or "out of interval" not in msg \
+                or "not a simulator failure" not in msg:
+            return False
+        card = re.match(r"measurement '([^']+)' produced no value\b", msg)
+        if not card:
+            return False
+        explained.add(card[1])
+    return explained == absent
+
+
+def collect_checked(report: dict, request: dict, vdd: float, tag: str = "", *,
+                    regrade=False) -> tuple[dict, list, list]:
     """report + its saved request -> (collected, bad statuses, coverage issues).
 
     Nothing is overwritten or silently dropped. Every issue is
@@ -257,7 +305,11 @@ def collect_checked(report: dict, request: dict, vdd: float, tag: str = "") -> t
     UNEXPECTED_UNIT, FAILED_UNIT, MC_DECLARATION_MISMATCH, NONFINITE_INGREDIENT,
     DUPLICATE_INGREDIENT, MALFORMED_CORNER_ID. Duplicates are judged on the
     normalized (corner_id, sample) key, so aliases such as tt/27C and tt/27.0C
-    collide; neither copy of a repeated unit is trusted, whatever the order."""
+    collide; neither copy of a repeated unit is trusted, whatever the order.
+
+    A card the request declares `on_unreached: "null"` may be absent without
+    failing its unit. A legacy error needs a verified regrade (issue #556). Its collected value
+    is None, so `derive` can distinguish it from an unexpected missing input."""
     pre = f"{tag}: " if tag else ""
     issues: list[str] = []
     want = expected_units(request, vdd)
@@ -270,6 +322,7 @@ def collect_checked(report: dict, request: dict, vdd: float, tag: str = "") -> t
             if k in declared and got_mc.get(k) != declared[k]:
                 issues.append(f"{pre}MC_DECLARATION_MISMATCH: {k} requested {declared[k]!r}, report says {got_mc.get(k)!r}")
     ingredients = [m["name"] for m in request.get("measurements", []) if "name" in m]
+    nullable = unreached_null_names(request)
     out: dict = {}
     bad: list = []
     seen: dict = {}
@@ -294,11 +347,26 @@ def collect_checked(report: dict, request: dict, vdd: float, tag: str = "") -> t
         if cid not in want or sample not in want[cid]:
             issues.append(f"{pre}UNEXPECTED_UNIT: {raw} is not in the requested grid")
             continue
+        unreached: set = set()
         if c["status"] != "pass":
-            bad.append((raw, c["status"]))
-            failed.add((cid, sample))
-            issues.append(f"{pre}FAILED_UNIT: {raw} -> {c['status']}")
-            continue
+            if regrade and c["status"] == "error" and nullable and _solely_unreached(c, nullable):
+                unreached = {m.get("name") for m in c.get("measurements", []) if m.get("value") is None}
+            else:
+                bad.append((raw, c["status"]))
+                failed.add((cid, sample))
+                issues.append(f"{pre}FAILED_UNIT: {raw} -> {c['status']}")
+                continue
+        elif nullable:
+            # klt graded the declared card `not_reached` itself (klt #3108).
+            gone = [m for m in c.get("measurements", [])
+                    if m.get("value") is None and m.get("name") in nullable]
+            unreached = {m.get("name") for m in gone}
+            if gone and not (_engine_clean(c) and all(m.get("status") == "not_reached" for m in gone)):
+                bad.append((raw, c["status"]))
+                failed.add(key)
+                issues.append(f"{pre}FAILED_UNIT: {raw} -> absent {sorted(unreached)} without klt's "
+                              "`not_reached` grade and a clean engine exit")
+                continue
         names = [m.get("name") for m in c["measurements"]]
         repeated = [n for n in ingredients if names.count(n) > 1]
         for name in repeated:
@@ -307,12 +375,13 @@ def collect_checked(report: dict, request: dict, vdd: float, tag: str = "") -> t
             failed.add(key)
             continue
         vals = {m["name"]: m["value"] for m in c["measurements"] if m.get("value") is not None}
-        invalid = [name for name in ingredients if not _finite(vals.get(name))]
+        invalid = [name for name in ingredients if name not in unreached and not _finite(vals.get(name))]
         for name in invalid:
             issues.append(f"{pre}NONFINITE_INGREDIENT: {raw} {name} = {vals.get(name)!r}")
         if invalid:
             failed.add((cid, sample))  # reported above; not also MISSING_UNIT
             continue
+        vals.update(dict.fromkeys(unreached))
         out.setdefault(cid, {})[sample] = vals
     for cid, smp in want.items():
         for s in sorted(smp):
@@ -322,6 +391,12 @@ def collect_checked(report: dict, request: dict, vdd: float, tag: str = "") -> t
 
 
 ARITH_ERRORS = (ArithmeticError, ValueError)  # ZeroDivision/Overflow are ArithmeticError
+
+
+def _expr_names(expr: str) -> set[str]:
+    """Every identifier a tb.json `measure` expression reads (a number
+    literal's exponent, `1e9`, is not a name)."""
+    return {n.id for n in ast.walk(ast.parse(expr.replace("^", "**"), mode="eval")) if isinstance(n, ast.Name)}
 
 
 def _eval_outputs(cid: str, thunks: dict, problems: list) -> dict | None:
@@ -714,7 +789,9 @@ def derive(bench: str, tb, legs: dict[str, dict]) -> tuple[dict, list]:
     """-> ({corner_id: {derived name: value}}, problems).
 
     Derived outputs are validated like the raw ingredients: an arithmetic
-    failure or a non-finite result drops that corner with a named problem."""
+    failure or a non-finite result drops that corner with a named problem.
+    Only missing inputs accepted by the collector for that corner allow an
+    output to be skipped. An unexpected missing input still fails evaluation."""
     problems: list[str] = []
     for leg, (_, bad) in legs.items():
         problems += [f"leg {leg}: {cid} -> {st}" for cid, st in bad]
@@ -729,11 +806,18 @@ def derive(bench: str, tb, legs: dict[str, dict]) -> tuple[dict, list]:
         omitted = FLEET_OMITTED_MEASURES.get(bench, ())
         guarded = bench in CHECK_GUARDED_BENCHES
         for cid in ids:
-            env = dict(MATH, **raw[cid][""])
-            thunks = {
-                name: (lambda expr=expr: eval(expr.replace("^", "**"), {"__builtins__": {}}, env))
-                for name, expr in tb.measure.items() if name not in omitted
-            }
+            inputs = raw[cid][""]
+            unreached = {name for name, value in inputs.items() if value is None}
+            env = dict(MATH, **{name: value for name, value in inputs.items() if name not in unreached})
+            thunks = {}
+            for name, expr in tb.measure.items():
+                if name in omitted:
+                    continue
+                if unreached:
+                    missing = _expr_names(expr) - env.keys()
+                    if missing and missing <= unreached:
+                        continue
+                thunks[name] = (lambda expr=expr: eval(expr.replace("^", "**"), {"__builtins__": {}}, env))
             d = _eval_outputs(cid, thunks, problems)
             if d is None:
                 continue
@@ -742,7 +826,7 @@ def derive(bench: str, tb, legs: dict[str, dict]) -> tuple[dict, list]:
                 if guard:
                     problems += [f"GUARD_FAILED: {cid} {g}" for g in guard]
                     continue
-            res[cid] = d
+            res[cid] = gate_reverse(d)
         return res, problems
     if bench == "comparator-preamp-noise":
         for cid in ids:
@@ -795,6 +879,87 @@ def derive(bench: str, tb, legs: dict[str, dict]) -> tuple[dict, list]:
         if d is not None:
             res[cid] = d
     return res, problems
+
+
+def regrade_provenance(work: Path, b: dict, manifest: Path, bundle: Path) -> dict:
+    """Bind the reports and each regraded request to the archived execution."""
+    if not (bundle.is_file() and manifest.is_file()):
+        refuse("REGRADE_MISMATCH", "the original execution manifest and source bundle must both be files")
+    entries = json.loads(manifest.read_text())["entries"]
+    bundle_sha = mk.sha256_file(bundle)
+    bundle_names = [e["name"] for e in entries if e["sha256"] == bundle_sha
+                    and Path(e["name"]).name == mk.BUNDLE_NAME]
+    if len(bundle_names) != 1:
+        refuse("REGRADE_MISMATCH", f"{bundle} must match one source bundle in {manifest}")
+    original = json.loads(bundle.read_text())
+    directory = Path(bundle_names[0]).parent
+    archived = {e["name"]: e["sha256"] for e in entries}
+
+    def digest(path: Path, leaf: str) -> str:
+        sha = mk.sha256_file(path) if path.is_file() else None
+        if not sha or archived.get((directory / leaf).as_posix()) != sha:
+            refuse("REGRADE_MISMATCH", f"{path} does not match {directory / leaf} in {manifest}")
+        return sha
+
+    if original["requests"].keys() != b["requests"].keys():
+        refuse("REGRADE_MISMATCH", "request set differs from original execution")
+    for field in ("bench", "phase", "dut", "testbench", "parameters", "probe"):
+        if original.get(field) != b.get(field):
+            refuse("REGRADE_MISMATCH", f"{field} differs from original execution")
+    if original["staged"]["design.ngspice"] != b["staged"]["design.ngspice"]:
+        refuse("REGRADE_MISMATCH", "design.ngspice differs from original execution")
+
+    reports = {}
+    for n, current in b["requests"].items():
+        old = original["requests"][n]
+        # The packed main phases overwrote their probe body filenames. The
+        # per-request body digest survives in the original bundle for both.
+        if any(current[k] != old[k] for k in ("leg", "vdd", "netlist_sha256")):
+            refuse("REGRADE_MISMATCH", f"{n}: leg, supply or simulated body changed")
+        original_request = staged_path(bundle.parent, old["request"])
+        if digest(original_request, old["request"]) != old["request_sha256"]:
+            refuse("REGRADE_MISMATCH", f"{n}: original request disagrees with its bundle")
+        before = json.loads(original_request.read_text())
+        after = json.loads(staged_path(work, current["request"]).read_text())
+        if before["netlist"] != old["netlist"]:
+            refuse("REGRADE_MISMATCH", f"{n}: original request names a different body")
+        before["netlist"] = current["netlist"]
+        if old["leg"] == "main" and b["dut"]["provenance"] == "extracted":
+            nullable = mk.UNREACHED_NULL_MEASURES.get(b["bench"], ())
+            for prior, new in zip(before["measurements"], after["measurements"]):
+                if prior["name"] in nullable and "on_unreached" not in prior and new.get("on_unreached") == "null":
+                    prior["on_unreached"] = "null"
+        if mk.canonical_sha256(before) != mk.canonical_sha256(after):
+            refuse("REGRADE_MISMATCH", f"{n}: regrade request differs from the executed request")
+        leaf = f"report-{n}.json"
+        sha = digest(work / leaf, leaf)
+        rep = json.loads((work / leaf).read_text())
+        reports[leaf] = {"sha256": sha, "klt_version": (rep.get("provenance") or {}).get("klt_version")}
+    return {"original_manifest": mk.repo_rel(manifest.resolve()) or str(manifest),
+            "original_bundle_name": bundle_names[0], "original_bundle_sha256": bundle_sha,
+            "original_bundle_origin_commit": original["origin"]["commit"],
+            "original_reports": reports}
+
+
+def regrade_lines(g: dict, tool: str) -> list[str]:
+    versions = sorted({str(r["klt_version"]) for r in g["original_reports"].values()})
+    return [
+        f"- **Regrade, no simulation executed**: the recorder regraded archived reports (installed CLI: {tool}). "
+        "**Commit** above is the regrade request bundle's commit, not the commit that was simulated.",
+        f"- **Original execution**: manifest `{g['original_manifest']}` (its summary names the probe-request and "
+        f"main-request commits); original main source bundle sha256 `{g['original_bundle_sha256']}`, commit "
+        f"`{g['original_bundle_origin_commit']}`; klt version(s) the {len(g['original_reports'])} reports "
+        f"carry: {', '.join(f'`{v}`' for v in versions)} (per report in the JSON twin, `regrade`).",
+    ]
+
+
+def column_union(tb, derived: dict) -> list[str]:
+    """Result-table columns: every quantity ANY corner derived, in manifest
+    order (extras, e.g. `dut_vos_v`, last), independent of corner order."""
+    seen: dict = {}
+    for d in derived.values():
+        seen.update(dict.fromkeys(d))
+    return [n for n in tb.measure if n in seen] + [n for n in seen if n not in tb.measure]
 
 
 def dispatch(work: Path, names: list[str], *, backend=None, sim_command=("klt", "sim")) -> None:
@@ -1120,7 +1285,8 @@ def probe_referral_lines(sec: dict, derived: dict, tb, names: dict,
 
 
 
-def _collect_checked_legs(bench: str, names: dict, reports: dict, requests: dict) -> tuple[dict, list, int]:
+def _collect_checked_legs(bench: str, names: dict, reports: dict, requests: dict, *,
+                          regrade=False) -> tuple[dict, list, int]:
     """#152's coverage-checked collection over every leg/supply request.
 
     -> (legs for `derive`, coverage issues, expected PVT points). The expected
@@ -1130,7 +1296,7 @@ def _collect_checked_legs(bench: str, names: dict, reports: dict, requests: dict
     coverage: list[str] = []
     expected = 0
     for n, (leg, v) in names.items():
-        ok, _bad, issues = collect_checked(reports[n], requests[n], v, tag=n)
+        ok, _bad, issues = collect_checked(reports[n], requests[n], v, tag=n, regrade=regrade)
         coverage += issues
         expected += len(expected_units(requests[n], v)) if leg == LEGS[bench][0] else 0
         for cid, smp in ok.items():
@@ -1243,7 +1409,7 @@ def _provenance(r: dict, bench: str, b: dict, drift: list[str], link_notes: list
 
 
 
-def reproduce_line(bench: str, b: dict, r: dict, tb) -> str:
+def reproduce_line(bench: str, b: dict, r: dict, tb, *, supplemental=False, regrade=None) -> str:
     """Shared `Reproduce` bullet for both record writers (issue #272).
 
     Built from the verified source bundle (MC count, DUT selector, grid) and
@@ -1278,6 +1444,23 @@ def reproduce_line(bench: str, b: dict, r: dict, tb) -> str:
     args += " --pack-vos" if (b.get("probe") or {}).get("pack_vos") else ""
     wid = (b.get("probe") or {}).get("span_widening")
     args += f" --probe-span {wid['vspan_v']!r}" if wid else ""
+    if supplemental:
+        args += " --supplemental"
+    if regrade:
+        rid = r["rid"]
+        manifest = f"manifests/artifacts/{bench}-{rid}.manifest.json"
+        original = shlex.quote(regrade["original_manifest"])
+        return (f"- **Reproduce**: From the checkout containing these manifests, restore the two archives "
+                f"with `KLT_ARTIFACT_BROKER` set. Use the recorder from ingest commit `{ingest_commit}`. "
+                "The first archive supplies the regrade requests and reports. The second supplies the "
+                "original source bundle and executed requests. Incomplete coverage produces a record and exit 1.\n\n"
+                "```sh\nset -e\narchive=$(mktemp -d)\n"
+                f'klt artifact get {manifest} --all -o "$archive"\n'
+                f'klt artifact get {original} --all -o "$archive"\n'
+                f'python3 sim/tools/klt_record.py {args} '
+                f'--from-report "$archive/sim/{bench}/records/{rid}/corners" '
+                f'--regrade-of {original} --regrade-bundle "$archive"/'
+                f'{shlex.quote(regrade["original_bundle_name"])}\n```')
     cmd = f"KLT_SIM_BACKEND=batch python3 sim/tools/klt_record.py {args}"
     bundled = {k: params.get(k) for k in ("corners", "temperatures_c", "supply_tolerance")}
     bundled["temperatures_c"] = [float(t) for t in bundled["temperatures_c"] or []]
@@ -1526,6 +1709,13 @@ def main() -> int:
     ap.add_argument("--vcm", default=None, metavar="V|vdd-V",
                     help="offset-tran and regeneration only (issue #556): input common mode instead of the DUT "
                          "binding's, in volts or as `vdd-<volts>`; stamped into the bundle and the record")
+    ap.add_argument("--supplemental", action="store_true",
+                    help="record a scored bench's run as supplemental: bounds are shown for comparison only")
+    ap.add_argument("--regrade-of", default=None, metavar="MANIFEST",
+                    help="with --from-report/re-ingest: the artifact manifest of the original execution; "
+                         "every report must match it by sha256")
+    ap.add_argument("--regrade-bundle", default=None, metavar="FILE",
+                    help="the archived source-bundle.json, with its original request files alongside")
     ap.add_argument("--pack-vos", action="store_true",
                     help="extracted DUT only (issue #556): run the main phase as one fleet job per supply "
                          "(see mk_klt_request.py --pack-vos)")
@@ -1536,6 +1726,11 @@ def main() -> int:
                          "(see mk_klt_request.py --probe-span); validated against the bundle at ingest")
     a = ap.parse_args()
 
+    if a.regrade_of or a.regrade_bundle:
+        if not (a.from_report and a.regrade_of and a.regrade_bundle):
+            refuse("BAD_ARGUMENT", "a regrade requires --from-report, --regrade-of and --regrade-bundle")
+        if a.bench in (mk.CM_INDEX_BENCH, mk.CM_WINDOW_BENCH) or a.legacy_diagnostic:
+            refuse("BAD_ARGUMENT", "a regrade requires a source-bound measurement record")
     if (a.vcm is not None and a.bench not in mk.VCM_BENCHES) or (
             a.stair_scale is not None and a.bench != mk.STAIR_BENCH):
         refuse("BAD_ARGUMENT", f"--vcm is defined for {', '.join(mk.VCM_BENCHES)} and --stair-scale for "
@@ -1669,7 +1864,10 @@ def main() -> int:
     if b.get("probe"):
         probe_vos, probe_problems = verify_probe_provenance(work, b, names, requests, reports)
     main_names = {n: nv for n, nv in names.items() if nv[0] in LEGS[a.bench]}
-    legs_c, coverage, expected = _collect_checked_legs(a.bench, main_names, reports, requests)
+    regrade = (regrade_provenance(work, b, Path(a.regrade_of), Path(a.regrade_bundle))
+               if a.regrade_of else None)
+    legs_c, coverage, expected = _collect_checked_legs(a.bench, main_names, reports, requests,
+                                                      regrade=regrade is not None)
     dropped, population = (drop_incomplete_populations(main_names, reports, requests, legs_c)
                            if a.bench == mk.STAIR_BENCH else ({}, []))
     derived, problems = derive(a.bench, tb, legs_c)
@@ -1731,7 +1929,11 @@ def main() -> int:
     if decisions is not None and decisions["status"] != "pass":
         claim += (" -- FUNCTIONAL DECISION CHECKS " + {"fail": "FAILED", "incomplete": "INCOMPLETE"}[decisions["status"]]
                   + " (`decision_correctness`, see Decision correctness): NOT functionally verified")
-    if spec is not None and "vcm" in op:
+    if spec is not None and a.supplemental:
+        claim_line = (f"- **Claim**: {claim}. SUPPLEMENTAL AND UNSCORED: this record scores no row. The {label} "
+                      f"row's {tgt:g} {unit} target and {stretch:g} {unit} stretch are used below for comparison "
+                      "only; the existing scored citation is unchanged.")
+    elif spec is not None and "vcm" in op:
         claim_line = (f"- **Claim**: {claim}. UNSCORED: this input common mode is not the ratified {label} row's "
                       f"{op['binding_dut_vcm_v']:g} V operating point, and no bound is ratified here. The row's {tgt:g} "
                       f"{unit} target and {stretch:g} {unit} stretch are used below for comparison only.")
@@ -1798,7 +2000,8 @@ def main() -> int:
         + (f" -- **NOT CITABLE until re-minted from a clean commit**: {'; '.join(noncite)}" if noncite else ""),
         f"- **Ingested**: at commit `{ingest_sha}` by `sim/tools/klt_record.py`; report-to-request linkage verified (netlist sha256" + (", include closure" if not link_notes else "") + ", measurements)",
         f"- **Source drift since generation** (today's checkout vs this record's sources; the record cites the generation-time sources): {', '.join(drift) if drift else 'none'}",
-        f"- **Executor**: `klt sim` ({klt_version()}), backend `{os.environ.get('KLT_SIM_BACKEND', '?')}`; remote/batch descriptor(s): `{json.dumps(rem)}`; ngspice engine_version(s) reported: {ng}",
+        *(regrade_lines(regrade, klt_version()) if regrade else
+          [f"- **Executor**: `klt sim` ({klt_version()}), backend `{os.environ.get('KLT_SIM_BACKEND', '?')}`; remote/batch descriptor(s): `{json.dumps(rem)}`; ngspice engine_version(s) reported: {ng}"]),
         f"- **Corner matrix**: {len(derived)} of {expected} PVT points with every leg passing (process {'/'.join(dict.fromkeys(p['name'] for r in requests.values() for p in r['corners']['process']))} x {'/'.join(f'{t:g}' for t in dict.fromkeys(t for r in requests.values() for t in r['corners']['temperature_c']))} C x {'/'.join(f'{v:.2f}' for v in vdds)} V)",
     ]
     lines += [f"  - linkage note: {n}" for n in link_notes]
@@ -1816,19 +2019,19 @@ def main() -> int:
     if problems:
         lines += ["- **INCOMPLETE / FAILED UNITS**:"] + [f"  - {p}" for p in problems[:60]]
     lines += dropped_point_lines(dropped)
-    cols = list(next(iter(derived.values())).keys())
+    cols = column_union(tb, derived)
     dcol = decisions is not None
     scored = spec is not None
     lines += ["- **Result**:", "", "  | corner-id | " + " | ".join(f"`{n}`" for n in cols)
-              + (" | vs target |" if scored else " |") + (" decisions |" if dcol else ""),
+              + ((" | vs target (comparison only) |" if a.supplemental else " | vs target |") if scored else " |") + (" decisions |" if dcol else ""),
               "  |---|" + "---|" * (len(cols) + (1 if scored else 0) + (1 if dcol else 0))]
     for cid, dd in derived.items():
-        lines.append(f"  | `{cid}` | " + " | ".join(fmt(dd[n]) for n in cols)
+        lines.append(f"  | `{cid}` | " + " | ".join(fmt(dd[n]) if n in dd else "n/a" for n in cols)
                      + (f" | {'PASS' if dd[key] <= tgt else 'FAIL'} |" if scored else " |")
                      + (f" {decisions['per_corner'][cid]['status'].upper()} |" if dcol else ""))
     lines += [""]
     if scored:
-        lines.append(f"- **{'Comparison with the ratified-row bounds' if 'vcm' in op else 'Score vs ratified bounds'}** (`{key}`): within target {n_t}/{len(vals)}, within stretch {n_s}/{len(vals)}; min {vals[best_cid]:.6g} @ `{best_cid}`, max {vals[worst_cid]:.6g} @ `{worst_cid}` ({unit})."
+        lines.append(f"- **{'Comparison with the ratified-row bounds' if 'vcm' in op or a.supplemental else 'Score vs ratified bounds'}** (`{key}`): within target {n_t}/{len(vals)}, within stretch {n_s}/{len(vals)}; min {vals[best_cid]:.6g} @ `{best_cid}`, max {vals[worst_cid]:.6g} @ `{worst_cid}` ({unit})."
                      + (f" {expected - len(vals)} of {expected} requested points have no scorable result and count as not passing."
                         if len(vals) < expected else ""))
     if b.get("probe"):
@@ -1865,14 +2068,18 @@ def main() -> int:
             mk.KICK_10K_BENCH: "nothing.",
             "comparator-avg-power": "`reset_margin_ns` (its `t_rst` `.meas` needs the `let i_rst_thr` threshold defined between the run and the measurements, and the fleet request schema has no position for a `let`; the pair is omitted from the request together). The checked backstop for reset completion, `dec_cycles_correct` = 16, IS requested and IS checked.",
         }[a.bench],
-        reproduce_line(a.bench, b, r, tb),
+        reproduce_line(a.bench, b, r, tb, supplemental=a.supplemental, regrade=regrade),
         "",
     ]
     (exp / "records" / f"{rid}.md").write_text("\n".join(lines))
     (exp / "records" / f"{rid}.json").write_text(json.dumps({
         **_provenance(r, a.bench, b, drift, link_notes),
         **({"spec_row": {"label": label, "measure": key, "target_max": tgt, "stretch_max": stretch, "unit": unit},
-            "within_target": n_t, "within_stretch": n_s} if spec is not None else {"scored": False}),
+            "within_target": n_t, "within_stretch": n_s} if spec is not None and not a.supplemental else {"scored": False}),
+        **({"comparison_only": {"purpose": "supplemental, unscored", "spec_row": {"label": label, "measure": key,
+            "target_max": tgt, "stretch_max": stretch, "unit": unit}, "within_target": n_t,
+            "within_stretch": n_s}} if spec is not None and a.supplemental else {}),
+        **({"regrade": regrade} if regrade else {}),
         "complete": complete, "outcome": "complete" if complete else "incomplete", "expected_points": expected,
         "reference": reference,
         "points": len(derived), "problems": problems,

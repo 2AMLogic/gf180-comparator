@@ -135,26 +135,48 @@ commit `a9a89b3`, 45/45, no wrong decision) also decides correctly at every corn
 commit `744c1c1`, 45/45, no wrong decision) also decides correctly at every corner: within
 1.829 ns at 1 mV overdrive and 1.431 ns at 50 mV, worst `ss_125c_2.97v`. No bound is
 ratified at any of these common modes; the 1.5 ns figure is shown for reference only.
-**Extracted, on the current netlist (issue #556, unscored):** the delivered layout
-re-extracted with the current klt gives DUT netlist `9685506d…`. Its trip point is probed at
-all 45 corners at 1.65 V, 0.8 V and VDD − 0.4 V, and a forward ladder ran at each, but no
-record was minted at any of them. At 1.65 V and 0.8 V the supplemental reverse-polarity
-0.1 mV rung does not cross at 44 of 45 units, and at VDD − 0.4 V at 42 of 45; klt marks
-those units `error`, and no point is derived. The forward delays are read from the archived reports
-([1.65 V](../sim/comparator-regeneration/probes/20261226-360eebe-x165.md),
-[0.8 V](../sim/comparator-regeneration/probes/20261226-360eebe-0p8v-wide.md),
-[VDD − 0.4 V](../sim/comparator-regeneration/probes/20261226-88033b6-vdd04.md)). At 1.65 V
-the trip point is −21.508 to −1.797 mV and every corner decides correctly at 50 mV and at
-1 mV overdrive: within 2.029 ns at 50 mV (38 of 45 within 1.5 ns) and 2.724 ns at 1 mV, worst
+**Extracted, on the current netlist (issue #556, supplemental and unscored):** the
+delivered layout re-extracted with the current klt gives DUT netlist `9685506d…`. Its trip
+point is probed at all 45 corners at 1.65 V, 0.8 V and VDD − 0.4 V, and each forward ladder
+is a record. At 1.65 V the record
+([`sim/comparator-regeneration/records/20261226-191215665346-74fb68e.md`](../sim/comparator-regeneration/records/20261226-191215665346-74fb68e.md),
+regraded at commit `74fb68e`, 45/45, decisions correct at 45/45) reads a trip point of −21.508 to
+−1.797 mV and every corner deciding correctly at 50 mV and at 1 mV overdrive: within
+2.029 ns at 50 mV (38 of 45 within the 1.5 ns comparison) and 2.724 ns at 1 mV, worst
 `ss_125c_2.97v`, agreeing with the older netlist's record above to within 39 ps per corner.
-At 0.8 V the trip point is −78.268 to −11.038 mV, measured with the probe's ramp widened to
-±100 mV because the committed ±40 mV ramp found no crossing at 9 of its 30 corners; all
-nine switch at −32.7 to −71.2 mV. Every corner decides correctly at 1 mV and 50 mV, within
-2.483 ns and 1.887 ns. At VDD − 0.4 V the trip point is −21.388 to −3.598 mV at all 45
-corners; 45 of 45 decide correctly at 50 mV, within 2.092 ns, and 43 of 45 at 1 mV, within
-2.676 ns. At `ss_-40c_2.97v` and `ss_-40c_3.30v` the first strobe at 1 mV below the probed
-trip point decides HIGH, so the 1 mV decision is wrong there and its timing is unverified.
-The 1.65 V record on the older netlist above remains the only extracted timing record.
+At 0.8 V the record
+([`20261226-191216923384-74fb68e`](../sim/comparator-regeneration/records/20261226-191216923384-74fb68e.md),
+40 of 45) reads a trip point of −78.268 to −11.038 mV, measured with the probe's ramp
+widened to ±100 mV because the committed ±40 mV ramp found no crossing at 9 of its 30
+corners; all nine switch at −32.7 to −71.2 mV. At the 40 recorded corners every decision
+at 1 mV and 50 mV is correct, within 2.483 ns and 1.887 ns. At VDD − 0.4 V the record
+([`20261226-191218001373-74fb68e`](../sim/comparator-regeneration/records/20261226-191218001373-74fb68e.md),
+41 of 45) reads a trip point of −21.388 to −3.598 mV; at the 41 recorded corners every
+decision at 50 mV is correct, within 1.733 ns, and every decision at 1 mV within 2.227 ns.
+
+The 0.8 V and VDD − 0.4 V records are non-complete diagnostics, and the units they leave
+out are forward failures the harness does not hide. At 0.8 V, on the forward 0.1 mV rung,
+`ss_-40c_2.97v`, `ss_27c_3.30v`, `ss_125c_3.30v` and `ss_125c_3.63v` are still LOW at 55 ns,
+and `ss_-40c_3.63v` is already HIGH at the first strobe, a wrong decision. At VDD − 0.4 V
+the first strobe already decides HIGH, so the decision is wrong, at 1 mV and 0.1 mV at
+`ss_-40c_2.97v` and `ss_-40c_3.30v` (their 1 mV timing is unverified), and at 0.1 mV at
+`ss_27c_2.97v` and `ss_125c_2.97v`. The record's functional rollup counts those units as missing,
+not as wrong; the per-corner outcome is in the archived probe summaries
+([0.8 V](../sim/comparator-regeneration/probes/20261226-360eebe-0p8v-wide.md),
+[VDD − 0.4 V](../sim/comparator-regeneration/probes/20261226-88033b6-vdd04.md),
+[1.65 V](../sim/comparator-regeneration/probes/20261226-360eebe-x165.md)), whose 1 mV and
+50 mV delays at all 45 corners the records reproduce where they have a point.
+
+Why these are records now. klt had marked every unit `error` because the supplemental reverse-polarity 0.1 mV card never reached its target (the probe-versus-strobed trip-point
+convention of issue #164), so no point was derived although the forward rungs resolved. The
+bench decided that an unreached supplemental rung does not void a unit whose forward rungs
+resolved: the request declares the two reverse timing cards `on_unreached: "null"`, the recorder applies klt's
+own rule to the earlier reports, nothing is inferred for the rung, and the record names it
+as unavailable (0.1 mV established at 1 of 45 corners at 1.65 V, 0 of 40 at 0.8 V, 2 of 41
+at VDD − 0.4 V). The three records regrade the archived fleet reports with no new
+simulation; each names the original execution's manifest, commit and klt versions. No ratified bound, scored
+quantity or manifest check changed, and the scored post-layout citation above stays on
+`20261002-202641-baeffe5`.
 
 ## Kickback
 
