@@ -1394,9 +1394,9 @@ def main() -> int:
     if a.pack_vos and not a.from_probe:
         raise SystemExit("--pack-vos packs PROBED dut_vos values: it is a phase-2 "
                          "(--emit main --from-probe) flag")
-    if a.probe_span is not None and not tb.offset_probe:
+    if a.probe_span is not None and dut.provenance != "extracted":
         raise SystemExit(f"--probe-span is defined for an extracted DUT's trip-point probe only; "
-                         f"{tb.name} on {dut.dut_id} takes no probe")
+                         f"{dut.dut_id} on {tb.name} takes no probe")
 
     out = Path(a.outdir).resolve()
     out.mkdir(parents=True, exist_ok=True)
