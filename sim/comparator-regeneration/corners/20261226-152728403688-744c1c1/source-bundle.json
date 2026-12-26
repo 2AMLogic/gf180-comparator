@@ -1,0 +1,126 @@
+{
+ "schema": "gf180-comparator/klt-source-bundle",
+ "version": 2,
+ "generator": "sim/tools/mk_klt_request.py",
+ "generated_utc": "2026-12-26T14:34:47Z",
+ "bench": "comparator-regeneration",
+ "phase": "main",
+ "origin": {
+  "commit": "744c1c139365862d94394548334576d33e8d054b",
+  "dirty": false,
+  "dirty_paths": [],
+  "checked_paths": [
+   "design",
+   "sim/tools",
+   "sim/harness",
+   "sim/comparator-regeneration/testbench",
+   "sim/dut.json",
+   "design/comparator.spice"
+  ]
+ },
+ "dut": {
+  "selector": null,
+  "key": "comparator-dr0001",
+  "dut_id": "comparator-dr0001",
+  "provenance": "schematic",
+  "netlist": "design/comparator.spice",
+  "netlist_sha256": "0df618e73b1f0736aac33c786eac58e5a7381f55b3a4e41dc4eb56d9a8ad0d8a",
+  "params": {
+   "dut_ib": 1e-05,
+   "dut_vcm": 1.65
+  },
+  "binding_config": "sim/dut.json",
+  "binding_entry_sha256": "77228add0ad0b1b62eda65cfcfd0f79c62b5d289ecd7eb1caa1522de9afb274e",
+  "staged_netlist": "sources/dut/comparator.spice",
+  "staged_binding": "sources/dut-binding.json"
+ },
+ "testbench": {
+  "experiment": "comparator-regeneration",
+  "dir": "sim/comparator-regeneration/testbench",
+  "netlist": "tb_regeneration.spice",
+  "netlist_sha256": "ef3dc3be1476a8cbacf2afc13c33abb3b116dd7e7fd7e3e81219f0f12edf66da",
+  "manifest_sha256": "50bed78e2f8eb83ad683786756dfc1796fc7c4daef67ce0161b782ba7b59cb68",
+  "staged_dir": "sources/testbench",
+  "reverse_ladder_netlist": "tb_regeneration_reverse.spice",
+  "reverse_ladder_netlist_sha256": "93df669541d0407e10b8c7c712ee4b5f75de1ffe5062cbd1ea03efaa121c8476"
+ },
+ "toolchain": {
+  "file": "sim/toolchain.json",
+  "sha256": "9f31fd9f7b46d10913524529b7d39070594913954a753e1d608639525f68f60b",
+  "commit": "744c1c139365862d94394548334576d33e8d054b",
+  "ngspice_min_major": 46,
+  "open_pdks": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+  "pdk_variant": "gf180mcuD"
+ },
+ "parameters": {
+  "corners": [
+   "tt",
+   "ff",
+   "ss",
+   "fs",
+   "sf"
+  ],
+  "temperatures_c": [
+   -40.0,
+   27.0,
+   125.0
+  ],
+  "supply_tolerance": 0.1,
+  "supply_v": [
+   2.97,
+   3.3,
+   3.63
+  ],
+  "mc_n": null,
+  "operating_point": {
+   "vcm": "vdd-0.3",
+   "dut_vcm_v": {
+    "2.97": 2.67,
+    "3.30": 3.0,
+    "3.63": 3.33
+   },
+   "binding_dut_vcm_v": 1.65
+  }
+ },
+ "requests": {
+  "main-v2.97": {
+   "leg": "main",
+   "vdd": 2.97,
+   "request": "request-main-v2.97.json",
+   "request_sha256": "a9ddb2429d40e1b490cae72963cd17f9d272e837519a25f8631918b6c3d82a3c",
+   "netlist": "body-v2.97.spice",
+   "netlist_sha256": "c72878ce443370e0cf7da6d7aed874a90a037a2e0fb91751c22c8e637ded9dc9"
+  },
+  "main-v3.30": {
+   "leg": "main",
+   "vdd": 3.3,
+   "request": "request-main-v3.30.json",
+   "request_sha256": "b3102811baadccf65560b84d55f6f4fa5c2e746cdf729c2a34862c3e97990eeb",
+   "netlist": "body-v3.30.spice",
+   "netlist_sha256": "42c465eaf80d7ceba38bfbbca960eb3a53c98c273a6d0097d9476df750511ca2"
+  },
+  "main-v3.63": {
+   "leg": "main",
+   "vdd": 3.63,
+   "request": "request-main-v3.63.json",
+   "request_sha256": "87f4fe61dd8c9bd2064b649fa253425a4554f373958e59c9bee7e79015c1451d",
+   "netlist": "body-v3.63.spice",
+   "netlist_sha256": "3135a8fca3234a7542e586a4ea552c39b767e727330921da5e27a34d4d4acc9c"
+  }
+ },
+ "staged": {
+  "body-v2.97.spice": "c72878ce443370e0cf7da6d7aed874a90a037a2e0fb91751c22c8e637ded9dc9",
+  "body-v3.30.spice": "42c465eaf80d7ceba38bfbbca960eb3a53c98c273a6d0097d9476df750511ca2",
+  "body-v3.63.spice": "3135a8fca3234a7542e586a4ea552c39b767e727330921da5e27a34d4d4acc9c",
+  "design.ngspice": "7e222f050318388f37543a64fbd0be55cc15e4b93f57501a09f7c159c4c9e561",
+  "request-main-v2.97.json": "a9ddb2429d40e1b490cae72963cd17f9d272e837519a25f8631918b6c3d82a3c",
+  "request-main-v3.30.json": "b3102811baadccf65560b84d55f6f4fa5c2e746cdf729c2a34862c3e97990eeb",
+  "request-main-v3.63.json": "87f4fe61dd8c9bd2064b649fa253425a4554f373958e59c9bee7e79015c1451d",
+  "sources/dut/comparator.spice": "0df618e73b1f0736aac33c786eac58e5a7381f55b3a4e41dc4eb56d9a8ad0d8a",
+  "sources/dut-binding.json": "9ed024b2e635e241570e47b0e48c2fbe8719c0c4dbd38c92b7e97c1b06e49701",
+  "sources/testbench/tb.json": "50bed78e2f8eb83ad683786756dfc1796fc7c4daef67ce0161b782ba7b59cb68",
+  "sources/testbench/tb_regeneration.spice": "ef3dc3be1476a8cbacf2afc13c33abb3b116dd7e7fd7e3e81219f0f12edf66da",
+  "sources/testbench/tb_regeneration_reverse.spice": "93df669541d0407e10b8c7c712ee4b5f75de1ffe5062cbd1ea03efaa121c8476",
+  "sources/testbench/tb_vosprobe.spice": "56475d33709d034f209970fe4cecd0d8095e2b9a0c9aaa078569dadf9674a0d0"
+ }
+}

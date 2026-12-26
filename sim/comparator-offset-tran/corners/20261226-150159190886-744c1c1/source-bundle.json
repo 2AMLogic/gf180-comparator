@@ -1,0 +1,123 @@
+{
+ "schema": "gf180-comparator/klt-source-bundle",
+ "version": 2,
+ "generator": "sim/tools/mk_klt_request.py",
+ "generated_utc": "2026-12-26T14:34:47Z",
+ "bench": "comparator-offset-tran",
+ "phase": "main",
+ "origin": {
+  "commit": "744c1c139365862d94394548334576d33e8d054b",
+  "dirty": false,
+  "dirty_paths": [],
+  "checked_paths": [
+   "design",
+   "sim/tools",
+   "sim/harness",
+   "sim/comparator-offset-tran/testbench",
+   "sim/dut.json",
+   "design/comparator.spice"
+  ]
+ },
+ "dut": {
+  "selector": null,
+  "key": "comparator-dr0001",
+  "dut_id": "comparator-dr0001",
+  "provenance": "schematic",
+  "netlist": "design/comparator.spice",
+  "netlist_sha256": "0df618e73b1f0736aac33c786eac58e5a7381f55b3a4e41dc4eb56d9a8ad0d8a",
+  "params": {
+   "dut_ib": 1e-05,
+   "dut_vcm": 1.65
+  },
+  "binding_config": "sim/dut.json",
+  "binding_entry_sha256": "77228add0ad0b1b62eda65cfcfd0f79c62b5d289ecd7eb1caa1522de9afb274e",
+  "staged_netlist": "sources/dut/comparator.spice",
+  "staged_binding": "sources/dut-binding.json"
+ },
+ "testbench": {
+  "experiment": "comparator-offset-tran",
+  "dir": "sim/comparator-offset-tran/testbench",
+  "netlist": "tb_offset_tran.spice",
+  "netlist_sha256": "6d23afaf84b3e8da55fad7cce2518a12bd8ffd63712b0f8c256cd61e2f351f23",
+  "manifest_sha256": "23c8438924697d63ab0d29e79d3ce118dc8968cc5ca42268fbe5dc789b3257d9",
+  "staged_dir": "sources/testbench"
+ },
+ "toolchain": {
+  "file": "sim/toolchain.json",
+  "sha256": "9f31fd9f7b46d10913524529b7d39070594913954a753e1d608639525f68f60b",
+  "commit": "744c1c139365862d94394548334576d33e8d054b",
+  "ngspice_min_major": 46,
+  "open_pdks": "f6eeac7dad085ffcc829ccfd721f7b4ce39edcf7",
+  "pdk_variant": "gf180mcuD"
+ },
+ "parameters": {
+  "corners": [
+   "tt",
+   "ss",
+   "ff",
+   "fs",
+   "sf"
+  ],
+  "temperatures_c": [
+   -40.0,
+   27.0,
+   125.0
+  ],
+  "supply_tolerance": 0.1,
+  "supply_v": [
+   2.97,
+   3.3,
+   3.63
+  ],
+  "mc_n": 200,
+  "operating_point": {
+   "vcm": "vdd-0.3",
+   "dut_vcm_v": {
+    "2.97": 2.67,
+    "3.30": 3.0,
+    "3.63": 3.33
+   },
+   "binding_dut_vcm_v": 1.65,
+   "stair_scale": 10.0
+  }
+ },
+ "requests": {
+  "main-v2.97": {
+   "leg": "main",
+   "vdd": 2.97,
+   "request": "request-main-v2.97.json",
+   "request_sha256": "dffafbeadb5196e7509efd66421852d5f942bc960f76b9a342e7432b3f8804bb",
+   "netlist": "body-v2.97.spice",
+   "netlist_sha256": "ebaeac91bec464c593d21b8b0a2a4562d94f0c61eff98786cc6c6ef792a42cad"
+  },
+  "main-v3.30": {
+   "leg": "main",
+   "vdd": 3.3,
+   "request": "request-main-v3.30.json",
+   "request_sha256": "378aa313b5fd30a3b4c67a5dcadbf57dca2dda37b447c70cba6f4c6fe53ac179",
+   "netlist": "body-v3.30.spice",
+   "netlist_sha256": "b433fe77b355a21e90eb6df04e7e51c4d4eb9607111559d0b34a2024ac7b2308"
+  },
+  "main-v3.63": {
+   "leg": "main",
+   "vdd": 3.63,
+   "request": "request-main-v3.63.json",
+   "request_sha256": "021df82a96c024bae7acc73e5c7bc8c241ff62addabbda24d23cfe7dc8c5969a",
+   "netlist": "body-v3.63.spice",
+   "netlist_sha256": "bc47f64d7390f45278beee06e4abc81e072f00736a412681ec1af97d6db0c733"
+  }
+ },
+ "staged": {
+  "body-v2.97.spice": "ebaeac91bec464c593d21b8b0a2a4562d94f0c61eff98786cc6c6ef792a42cad",
+  "body-v3.30.spice": "b433fe77b355a21e90eb6df04e7e51c4d4eb9607111559d0b34a2024ac7b2308",
+  "body-v3.63.spice": "bc47f64d7390f45278beee06e4abc81e072f00736a412681ec1af97d6db0c733",
+  "design.ngspice": "7e222f050318388f37543a64fbd0be55cc15e4b93f57501a09f7c159c4c9e561",
+  "request-main-v2.97.json": "dffafbeadb5196e7509efd66421852d5f942bc960f76b9a342e7432b3f8804bb",
+  "request-main-v3.30.json": "378aa313b5fd30a3b4c67a5dcadbf57dca2dda37b447c70cba6f4c6fe53ac179",
+  "request-main-v3.63.json": "021df82a96c024bae7acc73e5c7bc8c241ff62addabbda24d23cfe7dc8c5969a",
+  "sources/dut/comparator.spice": "0df618e73b1f0736aac33c786eac58e5a7381f55b3a4e41dc4eb56d9a8ad0d8a",
+  "sources/dut-binding.json": "9ed024b2e635e241570e47b0e48c2fbe8719c0c4dbd38c92b7e97c1b06e49701",
+  "sources/testbench/tb.json": "23c8438924697d63ab0d29e79d3ce118dc8968cc5ca42268fbe5dc789b3257d9",
+  "sources/testbench/tb_offset_tran.spice": "6d23afaf84b3e8da55fad7cce2518a12bd8ffd63712b0f8c256cd61e2f351f23"
+ }
+}
