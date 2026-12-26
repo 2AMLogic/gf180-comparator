@@ -19,12 +19,11 @@ the largest absolute change from the [earlier netlist `796431fd…`][rl165n] is
 0.134526 mV at `sf_125c_3.30v`, from −11.362674 to −11.497200 mV. The random spread
 below is measured separately on the schematic.
 
-**At 0.8 V the trip point moves further below zero than at 1.65 V, and at every corner
-it is further below zero than the ±40 mV probe could see.** The [±40 mV probe][p08] timed
-21 of 30 corners and found no crossing at 9. The [follow-up probe][p08w], with its ramp
-widened to ±100 mV at the same slew, timed all 45 corners: the trip point is −78.268 to
-−11.038 mV. The nine that had no crossing all switch, at −32.7 to −71.2 mV: they had
-already switched before the old search began at −32 mV. None failed to switch. With each
+**At every corner the 0.8 V trip point is further below zero than at 1.65 V.**
+The [±40 mV probe][p08] timed 21 of the 30 corners it ran. At the same slew, the
+[±100 mV probe][p08w] found the 9 missed crossings between −71.2 and −32.7 mV, below
+the original search start of −32 mV. It also timed the 15 previously unrun corners on
+the 3.63 V supply. Across all 45 corners the trip point ranged from −78.268 to −11.038 mV. With each
 rung referred to that trip point, the extracted comparator decides correctly at 1 mV and at
 50 mV at all 45 corners: in 0.966 to 2.483 ns at 1 mV, worst `ss_125c_2.97v`, and 0.765
 to 1.887 ns at 50 mV. Its [record][x08r] carries 40 of the 45 corners; the other five,
@@ -333,13 +332,14 @@ missing record, neither a pass nor a fail.
   VDD − 0.3 V. The lowest tested point, 0.7 V, and the highest, VDD − 0.3 V, both fail
   the spread test.
 - **The extracted DUT at other common modes.** The delivered layout has ladder records at
-  1.65 V, 0.8 V and VDD − 0.4 V only. At 0.8 V five corners and at VDD − 0.4 V four have
-  no ladder record (above).
-- **Random spread on the extracted DUT.** The whole-comparator mismatch Monte Carlo has
-  no record on any extracted netlist. The production extraction adapter writes the MOS
-  devices in a form the PDK's mismatch models do not reach
-  ([`comparator-offset-tran-extracted-feasibility/`](comparator-offset-tran-extracted-feasibility/README.md)),
-  so the extracted trip shifts above are measured without random mismatch.
+  1.65 V, 0.8 V and VDD − 0.4 V only. Of the 45 corners, 5 at 0.8 V and 4 at
+  VDD − 0.4 V lack a ladder record.
+- **Random spread on the production extracted netlist.** The delivered netlist has no
+  whole-comparator mismatch record. The adapter's MOS devices bypass the PDK mismatch
+  subcircuits, so the trip shifts above measure only the fixed shift. Two experimental
+  Monte Carlo campaigns used a separate mismatch-capable netlist. Each returned 200 valid
+  draws at all 45 corners. Both runs are feasibility evidence with no ratified total-offset verdict.
+  [Feasibility results and replay](comparator-offset-tran-extracted-feasibility/README.md)
 - **Absolute accuracy at the pins.** Unknown (above): +1 mV from zero differential can
   still give the wrong answer.
 - **10 kΩ behavior away from 1.65 V.** Both 10 kΩ records are at 1.65 V.
