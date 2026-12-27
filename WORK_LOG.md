@@ -9,8 +9,21 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 ## Entries
 
+### 2026-12-27
+
+- **PR #585**: chore(loom): resync installed Loom to v0.20.192
+
 ### 2026-12-26
 
+- **PR #584**: List what the package-pin records do not measure and re-stamp the consumer reads (issue #556)
+- **PR #583**: Decide the unreached supplemental rung and record the extracted ladders at 1.65 V, 0.8 V and VDD-0.4 V (issue #556)
+- **PR #582**: refactor: retire the test-only #229 deck and request wrappers
+- **PR #580**: Resolve the 0.8 V crossings, record VDD-0.3 V, and archive the extracted ladders (issue #556)
+- **PR #581**: chore(loom): resync installed Loom to v0.20.187
+- **PR #579**: Bracket both common-mode edges and record the extracted probes
+- **PR #578**: Record VDD − 0.4 V as usable, the 0.7 V timing and the extracted 10 kΩ kickback
+- **Issue #556** (closed): Characterize offset across input voltage, and kickback into 10 kΩ, for gf180-tiny10-mcu
+- **Issue #569** (closed): Remove the three test-only deck and request wrappers in parasitic_attribution.py
 - **PR #575**: Record the 0.8 V common-mode point, the widened-staircase check and the 10 kΩ kickback
 - **PR #574**: chore(loom): resync installed Loom to v0.20.186
 
