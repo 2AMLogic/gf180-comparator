@@ -415,11 +415,11 @@ fully scored".
 **Pending.** No EE-key or market-key review exists for this record. Ordinary
 PR approval is not ratification. Pending, declined and missing-key outcomes
 all leave this record `proposed` and the README row unchanged. Before the
-ceremony the reviewers should be given: a live re-read of the consumer's
-rate, and the validation status under "Feasibility status" — which since
-issue #452 cites, per item, the committed records and their sha256 that
-establish it (items 1–3 measured on the nominal 45-corner grid on both bindings,
-except that the direct reset margin of 30.484 ns is a single schematic
-TT/27 °C/3.30 V measurement; item 4's signed clock-pin charge is an
-informational diagnostic, its clock-driver cost and sensitivity sweep records
-open until they land).
+ceremony, reviewers need a live re-read of the consumer's clock rate and the
+records cited by SHA-256 under [Feasibility status](#feasibility-status-what-is-established-and-what-is-not).
+Items 1–3 cover the nominal 45-corner grid on both bindings. The only direct
+reset-margin measurement is 30.484 ns on the schematic at TT/27 °C/3.30 V.
+Item 4 cites the unscored three-corner sweeps of output load (0 and 100 fF),
+differential overdrive (1 and 50 mV), and clock rate (32 MHz) for both the
+schematic and extracted bindings. Signed clock-pin charge is an informational
+diagnostic. Clock-driver supply cost remains open.
