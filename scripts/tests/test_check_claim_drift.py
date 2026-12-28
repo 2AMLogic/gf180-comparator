@@ -18,25 +18,40 @@ import check_claim_drift as CCD  # noqa: E402
 
 B = "comparator-demo"
 OLD, NEW = "20260101-000000-aaaaaaa", "20260201-000000-bbbbbbb"
-DUT = {"dut_id": "d1", "dut_netlist_sha256": "ab"}
+DUT = {"dut_id": "d1", "dut_netlist_sha256": "ab",
+       "dut_params": {"dut_vcm": 1.65}}
+SUPPLIES = ("2.97", "3.30", "3.63")
+GRID = tuple(f"tt_27c_{rail}v" for rail in SUPPLIES)
 
 
-def rec(root, rid, peak, dut=DUT, md=True):
+def operating_point(vcm, by_supply, scale=5.0):
+    op = {"vcm": vcm, "dut_vcm_v": by_supply, "binding_dut_vcm_v": 1.65}
+    if scale != 1.0:
+        op["stair_scale"] = scale
+    return op
+
+
+def rec(root, rid, peak, dut=DUT, md=True, op=None, grid=None):
     d = Path(root) / "sim" / B / "records"
     d.mkdir(parents=True, exist_ok=True)
-    (d / f"{rid}.json").write_text(json.dumps({
-        "dut": dut,
-        "derived": {"tt": {"m": peak}, "ff": {"m": peak + 1.0}}}))
+    derived = {"tt": {"m": peak}, "ff": {"m": peak + 1.0}}
+    if grid is not None:
+        derived = {corner: {"m": peak} for corner in grid}
+    twin = {"dut": dut, "derived": derived}
+    if op is not None:
+        twin["operating_point"] = op
+    (d / f"{rid}.json").write_text(json.dumps(twin))
     if md:
         (d / f"{rid}.md").write_text("# record\n")
 
 
 def build(root, readme=None, cited=OLD, newer=None, newer_dut=DUT,
-          literal="3.146 mV worst ff", registry=None, md=True):
+          literal="3.146 mV worst ff", registry=None, md=True,
+          cited_op=None, newer_op=None, cited_grid=None, newer_grid=None):
     root = Path(root)
-    rec(root, OLD, 2.146, md=md)
+    rec(root, OLD, 2.146, md=md, op=cited_op, grid=cited_grid)
     if newer:
-        rec(root, newer, 9.0, dut=newer_dut)
+        rec(root, newer, 9.0, dut=newer_dut, op=newer_op, grid=newer_grid)
     cite = f"sim/{B}/records/{cited}.md"
     (root / "README.md").write_text(
         readme if readme is not None else f"Result 3.146 mV worst ff ({cite}).\n")
@@ -95,6 +110,59 @@ class ClaimDrift(unittest.TestCase):
         rc, out = run(self.tree(newer=NEW, newer_dut={"dut_id": "d2",
                                                        "dut_netlist_sha256": "cd"}))
         self.assertEqual(rc, 0, out)
+
+    def test_other_operating_point_is_not_a_successor(self):
+        low = operating_point("0.8", dict.fromkeys(SUPPLIES, 0.8))
+        lower = operating_point("0.7", dict.fromkeys(SUPPLIES, 0.7))
+        for cited_op, newer_op in ((None, low),
+                                   (None, {"stair_scale": 5.0}),
+                                   (low, lower),
+                                   ({"stair_scale": 5.0}, {"stair_scale": 20.0})):
+            rc, out = run(self.tree(newer=NEW, cited_op=cited_op,
+                                    newer_op=newer_op))
+            self.assertEqual(rc, 0, (cited_op, newer_op, out))
+
+    def test_same_declared_operating_point_is_a_successor(self):
+        low = operating_point("0.8", dict.fromkeys(SUPPLIES, 0.8))
+        for op in (None, low, {"stair_scale": 5.0}):
+            rc, out = run(self.tree(newer=NEW, cited_op=op, newer_op=op))
+            self.assertEqual(rc, 1, (op, out))
+            self.assertIn(NEW, out)
+
+    def test_equivalent_vcm_spelling_is_a_successor(self):
+        voltages = dict.fromkeys(SUPPLIES, 0.7)
+        rc, out = run(self.tree(newer=NEW, registry={"claims": []},
+                                cited_op=operating_point("0.7", voltages, 20.0),
+                                newer_op=operating_point("0.70", voltages, 20.0),
+                                cited_grid=GRID, newer_grid=GRID))
+        self.assertEqual(rc, 1, out)
+        self.assertIn(NEW, out)
+
+    def test_expanded_grid_can_supersede_cited_run(self):
+        nominal_rail = ("tt_27c_3.30v",)
+        one_rail = operating_point("0.8", {"3.30": 0.8})
+        full = operating_point("0.8", dict.fromkeys(SUPPLIES, 0.8))
+        different_vcm = operating_point("vdd-0.4", dict(zip(SUPPLIES, (2.57, 2.9, 3.23))))
+        cases = ((nominal_rail, one_rail, GRID, full, 1),
+                 (GRID, full, nominal_rail, one_rail, 0),
+                 (nominal_rail, one_rail, GRID, different_vcm, 0),
+                 (nominal_rail, one_rail, ("ff_27c_3.30v",), one_rail, 0))
+        for cited_grid, cited_op, newer_grid, newer_op, expected in cases:
+            with self.subTest(cited=cited_grid, newer=newer_grid, newer_op=newer_op):
+                rc, out = run(self.tree(newer=NEW, registry={"claims": []},
+                                        cited_op=cited_op, newer_op=newer_op,
+                                        cited_grid=cited_grid, newer_grid=newer_grid))
+                self.assertEqual(rc, expected, out)
+                if expected:
+                    self.assertIn(NEW, out)
+
+    def test_default_vcm_matches_explicit_voltage_at_cited_supply(self):
+        across_rails = operating_point("vdd-1.65", dict(zip(SUPPLIES, (1.32, 1.65, 1.98))), 1.0)
+        rc, out = run(self.tree(newer=NEW, registry={"claims": []},
+                                newer_op=across_rails, cited_grid=("tt_27c_3.30v",),
+                                newer_grid=GRID))
+        self.assertEqual(rc, 1, out)
+        self.assertIn(NEW, out)
 
     def test_numeric_mismatch_fails(self):
         rc, out = run(self.tree(readme=f"Result 3.147 mV worst ff "
@@ -190,6 +258,14 @@ class ClaimDrift(unittest.TestCase):
         rc, out = run(self.tree(newer=NEW, registry=reg))
         self.assertEqual(rc, 0, out)
         rc, out = run(self.tree(registry=reg))  # no newer record: unused
+        self.assertEqual(rc, 1)
+        self.assertIn("unused known_drift", out)
+
+    def test_waiver_for_other_operating_point_is_unused(self):
+        w = {"doc": "README.md", "cited": OLD, "newer": [NEW], "issue": "#1"}
+        reg = {"claims": [], "known_drift": [w]}
+        low = operating_point("0.8", dict.fromkeys(SUPPLIES, 0.8))
+        rc, out = run(self.tree(newer=NEW, newer_op=low, registry=reg))
         self.assertEqual(rc, 1)
         self.assertIn("unused known_drift", out)
 
