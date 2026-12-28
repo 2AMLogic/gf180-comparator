@@ -31,7 +31,7 @@
         "role": "testbench",
         "path": "sim/comparator-avg-power/README.md",
         "passed": true,
-        "content_hash": "sha256:f12b658cd93251d6111a0fbdb16d9360388775893602b00b64031ef510050430"
+        "content_hash": "sha256:2a79c80a6c7e0305c14196a6ac2399fccbe70e9618a5ae2bd8151eedf1ca2cfc"
       },
       {
         "check": "present",
