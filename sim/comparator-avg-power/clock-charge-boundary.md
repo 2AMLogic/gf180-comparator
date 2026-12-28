@@ -2,8 +2,8 @@
 
 
 DR-0006's accounting boundary keeps the ideal clock source's charge OUTSIDE the
-average-power row and requires it to be "recorded for the integrator" as an
-informational line; feasibility item 4 asks reviewers to be shown how much the
+average-power row and records the signed clock-pin charge as an informational
+diagnostic; feasibility item 4 asks reviewers to be shown how much the
 figure depends on that boundary choice. This report answers the boundary
 question at the nominal condition (16 MHz, 10 mV alternating overdrive, 20 fF
 loads) with **no new simulation**: every number below is computed from the two

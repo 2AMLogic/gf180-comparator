@@ -359,9 +359,11 @@ make it pass.
   static subtraction, and it is already marked unusable by its own bench.
 - **Fixed-sign (same-answer) input every cycle.** Under-counts the SR-latch
   and output-load toggling; alternating sign is the worse, more honest case.
-- **Include the clock-source charge in the row.** Counts a consumer cost, but
-  it depends on the clock buffer and routing outside this block, and it would
-  conflate DUT and driver energy. Kept as an informational line instead.
+- **Include clock-driver supply power in the row.** Counts a consumer cost:
+  the whole-cycle rail energy of a specified driver while it drives the DUT.
+  It depends on the clock buffer and routing outside this block, and it would
+  conflate DUT and driver energy. Signed clock-pin charge does not measure
+  this cost and stays an informational diagnostic.
 - **A rail-to-rail or random input pattern.** More realistic for a particular
   consumer, but non-reproducible or unrelated to this block; a deterministic
   alternating pattern is repeatable and bounds toggling.

@@ -57,6 +57,13 @@ class DR0006Evidence(unittest.TestCase):
                 self.assertIn("integrate its rail power over whole cycles", text)
                 self.assertNotIn("specified driver or the", text)
 
+    def test_alternative_includes_driver_rail_energy_not_pin_charge(self):
+        alternatives = self.decision.split("## Alternatives considered", 1)[1]
+        text = " ".join(alternatives.split("## Consequences", 1)[0].split())
+        self.assertIn("whole-cycle rail energy of a specified driver", text)
+        self.assertIn("Signed clock-pin charge does not measure this cost", text)
+        self.assertNotIn("Include the clock-source charge", text)
+
 
 if __name__ == "__main__":
     unittest.main()
