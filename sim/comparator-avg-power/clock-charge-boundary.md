@@ -2,8 +2,8 @@
 
 
 DR-0006's accounting boundary keeps the ideal clock source's charge OUTSIDE the
-average-power row and requires it to be "recorded for the integrator" as an
-informational line; feasibility item 4 asks reviewers to be shown how much the
+average-power row and records the signed clock-pin charge as an informational
+diagnostic; feasibility item 4 asks reviewers to be shown how much the
 figure depends on that boundary choice. This report answers the boundary
 question at the nominal condition (16 MHz, 10 mV alternating overdrive, 20 fF
 loads) with **no new simulation**: every number below is computed from the two
@@ -28,8 +28,10 @@ charge therefore neither measures the energy delivered at the ideal clock port
 driver (that is the integral of that driver's rail power). **The deltas below
 are a diagnostic of the signed pin-charge integral only. They are not a bound
 on, or an estimate of, the clock-driver cost a consumer pays**, and this report
-makes no claim about that cost. Measuring it needs a specified driver or the
-`v·i` port integral and is left open.
+makes no claim about that cost. An ideal capacitive load returns its stored
+energy each cycle, so the net port energy can be zero while a CMOS driver
+draws energy from its supply. To measure the cost, specify the driver and
+integrate its rail power over whole cycles while it drives the DUT.
 
 **Reading.** Folding the signed pin charge into the row's charge integral moves
 the figure by at most **+0.1254 µW (+0.0753 %)** on the schematic grid

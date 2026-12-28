@@ -934,8 +934,11 @@ all 85 checks passed at `a8587d6` in
 [selftest run 51976283945](https://github.com/2AMLogic/gf180-comparator/actions/runs/51976283945).
 The reverse-rung tests in PR #583 changed an inventoried test file.
 [Selftest run 51989759453](https://github.com/2AMLogic/gf180-comparator/actions/runs/51989759453)
-produced the current envelope with all 85 checks passing. The pinned grader also
+produced the next envelope with all 85 checks passing. The pinned grader also
 verifies that envelope against the test inventory at `74fb68e`.
+PR #590 edited the inventoried avg-power README.
+[Selftest run 52229107434](https://github.com/2AMLogic/gf180-comparator/actions/runs/52229107434)
+on `43521b4` produced the current envelope with all 85 checks passing.
 
 The manifest pins the inventory hash, and `signoff.yml` re-runs `--check` for
 items 1, 9 and 10. For item 9, the PDK-free check verifies the 82 files and

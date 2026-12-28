@@ -48,9 +48,13 @@
 The ratified Supply / power row (`README.md`, target table, DR-0002) reads
 "3.3 V ±10% (`nfet_03v3`/`pfet_03v3`); ≤ 1 mW average, one decision per clock
 edge at a stated clock rate (TBD)", stretch "≤ 500 µW average". The clock rate
-is TBD, so the row cannot be scored. Today only a **static** quantity is
-recorded: `i_static_ua` is the mean of `i(vsupa)` over `25n..29n` of the
-regeneration deck, a window inside the clock-low phase
+is TBD, so the row cannot be scored. At the time of the 2026-10-09 proposal, the
+item-5 envelope carried only **static** power evidence. The schematic and
+extracted campaigns measured average power at 16 MHz in November 2026
+(see [Feasibility status]).
+Scoring awaits ratification. The static measurement `i_static_ua` is the mean
+of `i(vsupa)` over `25n..29n` of the regeneration deck, a window inside the
+clock-low phase
 (`tb.json` `meas tran i_stat`). Record `20260910-125206-4805118` gives 28.5 µA
 mean (27.7–29.7 µA across the grid; 28.447 µA ≈ 93.9 µW at tt/27 °C/3.30 V).
 `signoff/make_item5_envelope.py` accordingly carries static power only as
@@ -129,13 +133,12 @@ Basis (consumer snapshot versus current requirement kept separate):
   supply current) and the charge that charges the output loads through the
   DUT's output stages. A DUT on its own supply source (like the existing
   deck's `vsupa`) avoids any other instance's current in the integral.
-- **Not counted, reported separately (informational)**: charge drawn by the
-  ideal clock source (`vclk`) and by the ideal input and common-mode
-  sources. These are testbench or consumer energy, not DUT supply energy.
-  The clock-input charge is a legitimate consumer cost; it is recorded for
-  the integrator but is outside the row, which is defined as the DUT's
-  supply power. If reviewers want it inside the row, that is a boundary
-  change needing re-decision (see Alternatives).
+- **Excluded**: the ideal clock, input and common-mode sources and the
+  external clock driver's supply power. Including driver power would require
+  a boundary change (see Alternatives).
+- **Reported separately**: the only source diagnostic is signed clock-pin
+  charge (`q_clk_pc`), from the negated integral of `i(vclk)`. The bench reports
+  no input-source or common-mode charge.
 - **No double counting**: the load capacitors are on the output side of the
   DUT and recharge from the DUT supply, so their energy is counted once, in
   the supply charge, and never added again as a `C·V²` term. No separate
@@ -228,29 +231,34 @@ ratification reviewers, not verdicts.
    `ss`/125 °C/2.97 V completed cleanly on both bindings (schematic
    `p_avg_uw` 124.908, extracted 143.760) — and the grid refuted the
    hypothesis that it is the *power* worst corner: the maximum sits at
-   `ff_125c_3.63v` on both bindings. **The reset-completion margin itself is
-   measured only at the local bring-up point** (`reset_margin_ns` = 30.48 ns
-   of the 31.25 ns reset phase at `tt_27c_3.30v`, record
-   `20261114-032046866512-d02a882`): the fleet request schema has no field
-   for a control-block command between the run and the measurements, which is
-   what the threshold's interactive `let` needs — the gap is
-   [2AMLogic/klayout-tools#6080](https://github.com/2AMLogic/klayout-tools/issues/6080),
-   and shipping the `t_rst` card without its `let` is the
-   [2AMLogic/klayout-tools#5651](https://github.com/2AMLogic/klayout-tools/issues/5651)
-   dry-run-passes-then-every-corner-errors failure shape, so the pair is
-   omitted together. The checked backstop `dec_cycles_correct` = 16 — 16
-   alternating decisions cannot happen unless the latch reset between them —
-   is what the 45-corner records actually establish. **Open:** a direct
-   fleet-path reset-margin number, pending klayout-tools#6080.
+   `ff_125c_3.63v` on both bindings. The 16 correct decisions on alternating
+   inputs are the functional reset check at each corner.
+
+   **Supply-current settling proxy.** `reset_margin_ns` is the time left in
+   the last reset phase after the DUT supply-current magnitude last falls
+   through 110 % of the same run's quiescent current. The bench leaves the
+   StrongARM's internal precharge nodes unobserved. The [schematic bring-up]
+   reports **30.484 ns** at `tt_27c_3.30v`. The [local extracted run] reports
+   **29.868–30.170 ns** across five process corners at 27 °C/3.30 V. Its
+   dirty working tree limits the run to exploratory evidence.
+
+   **Open:** the fleet-path supply-current settling proxy. The fleet request
+   schema lacks a place for the threshold's interactive `let` between the
+   run and measurements
+   ([2AMLogic/klayout-tools#6080](https://github.com/2AMLogic/klayout-tools/issues/6080)).
+   Sending `t_rst` without that `let` passes dry-run validation and fails
+   every corner
+   ([2AMLogic/klayout-tools#5651](https://github.com/2AMLogic/klayout-tools/issues/5651)),
+   so the fleet path omits both.
 2. **Dynamic-power figure: MEASURED, both bindings.** Worst `P_avg` over the
    45 corners: **174.487 µW @ `ff_125c_3.63v`** (schematic; `e_dec_fj`
    10 905 fJ/decision) and **207.376 µW @ `ff_125c_3.63v`** (extracted;
    12 961 fJ/decision), the extracted figure 19 % higher (interconnect
    parasitics — an inference stated by the record, not a cross-measured
-   delta). Both are figures for the reviewers, not compliance claims: this
-   record is `proposed`, and neither the ≤ 1 mW target nor the ≤ 500 µW
-   stretch is scored here. Static power from `i_static_ua` stays partial
-   evidence and is not summed with `P_avg`.
+   delta). The simulated maxima, the ≤ 1 mW target, and the ≤ 500 µW stretch
+   apply to DUT supply power and exclude clock-driver supply power. The
+   simulations are unscored while this record is `proposed`. Static power
+   from `i_static_ua` stays partial evidence and is not summed with `P_avg`.
 3. **Settledness / window adequacy: MEASURED, both bindings.** Worst
    `q_half_mismatch_pct` over the grid: **0.00440 % @ `fs_125c_3.30v`**
    (schematic) and **0.00231 % @ `fs_27c_2.97v`** (extracted) — about 230× /
@@ -308,15 +316,16 @@ ratification reviewers, not verdicts.
      +37.5 % at the binding corner) and +59.5 … +104.6 µW (extracted, +50.4 %
      at the binding corner): worst sampled 239.876 µW / 311.937 µW — inside
      the 1 mW target but 62 % of the 500 µW stretch on the extracted
-     binding. This supports keeping the ratified 16 MHz as the scored rate
+     binding. This supports keeping the proposed 16 MHz as the scored rate
      (the "Alternatives" reasoning stands); it is not a scored condition and
      moves no bound.
    Every one of the 10 records: `dec_cycles_correct` = 16/16 at all 3 points,
    worst `q_half_mismatch_pct` 0.00472 % (≈ 212× inside the 1 % criterion),
    and the highest-power corner **among the sampled points** is
    `ff_125c_3.63v` in every condition on both bindings — the same corner the
-   45-point nominal campaigns identify as the grid maximum, so no condition
-   moved the binding corner and no full-grid re-run was triggered.
+   45-point nominal campaigns identify as the grid maximum, so among the three
+   sampled corners no condition moved the binding corner and no full-grid
+   re-run was triggered.
    - **Signed clock-pin charge: computed from the committed records** — see
      `sim/comparator-avg-power/clock-charge-boundary.md` (issue #452). It is
      an informational pin diagnostic only: the signed net charge of a
@@ -329,8 +338,9 @@ ratification reviewers, not verdicts.
      (100 fF and 32 MHz): the largest fold-in over the sampled points is
      +0.039 µW (schematic) / +0.054 µW (extracted) at 16 MHz conditions and
      +0.056 µW / +0.084 µW at 32 MHz. The binding corner does not change
-     under any of them. **Open:** the clock-driver supply cost (needs a
-     specified driver or the `-∫ v(clk)·i(vclk) dt` port integral).
+     under any of them. **Open:** clock-driver supply cost. To measure it,
+     specify the driver and integrate its rail power over whole cycles
+     while it drives the DUT.
 
 These items validate the *condition*; they are not a compliance claim. A
 ratified condition with a measured miss is a miss, and no bound moves to
@@ -355,39 +365,35 @@ make it pass.
   static subtraction, and it is already marked unusable by its own bench.
 - **Fixed-sign (same-answer) input every cycle.** Under-counts the SR-latch
   and output-load toggling; alternating sign is the worse, more honest case.
-- **Include the clock-source charge in the row.** Counts a consumer cost, but
-  it depends on the clock buffer and routing outside this block, and it would
-  conflate DUT and driver energy. Kept as an informational line instead.
+- **Include clock-driver supply power in the row.** Counts a consumer cost:
+  the whole-cycle rail energy of a specified driver while it drives the DUT.
+  It depends on the clock buffer and routing outside this block, and it would
+  conflate DUT and driver energy. Signed clock-pin charge does not measure
+  this cost and stays an informational diagnostic.
 - **A rail-to-rail or random input pattern.** More realistic for a particular
   consumer, but non-reproducible or unrelated to this block; a deterministic
   alternating pattern is repeatable and bounds toggling.
 
 ## Consequences
 
-- Makes the row scoreable: the row's "(TBD)" gets a single stated rate and a
-  definite integral, so the item-5 envelope's `average_power_clock_rate_tbd`
-  skip reason can later be retired.
-- **Harder**: it requires a new transient-power bench, not an edit of the
-  regeneration deck, and a full 45-corner run (plus a post-layout run). Each
-  corner is a ≥ 24-cycle transient; per `CLAUDE.md` host rules, a campaign
-  must go through `klt sim` corner/batch submission, not a hand-launched
-  ngspice grid.
-- **Bad outcomes are possible**: measured average power could miss the 1 mW
-  target or the 500 µW stretch at some corner, or reset could fail to
-  complete at 31.25 ns at the slowest corner. Either is a legitimate finding,
-  not a reason to change the condition after the fact.
+- Ratification would set the clock rate and integration window needed to
+  score the row. The item-5 envelope still skips average power with reason
+  `average_power_clock_rate_tbd`.
+- The 2026-10-09 proposal called for a dedicated transient-power bench.
+  In November 2026 that bench completed both 45-corner campaigns at 16 MHz
+  (see [Feasibility status]). Each corner requires at least 24 cycles.
+  Per `CLAUDE.md` host rules, campaigns use `klt sim` corner/batch submission.
+- A power miss or incomplete reset on a future run must be reported under
+  the same condition. Neither justifies changing the condition after the fact.
 - **Moving evidence**: the cascode experiment (DR-0004) and the layout/PEX
   refresh in #112 may change dynamic power. Any final-DUT figure must be
   (re)measured after that adoption; none is implied here.
 - The consumer's rates are a dated snapshot; if `gf180-sar-adc` changes its
   rate or comparator duty, this record should be superseded, not edited.
-- Later stages (not part of this draft, to be landed separately after
-  ratification with their own acceptance criteria): the transient-power
-  bench and 45-corner campaign with append-only records; extending
-  `signoff/make_item5_envelope.py` and its tests, including regression
-  coverage for missing, invalid and incomplete power data, target misses and
-  full-grid success; new scoring evidence minted rather than historical
-  records rewritten.
+- **Pending after ratification**: extend `signoff/make_item5_envelope.py`
+  to score average power. Cover missing, invalid and incomplete power data,
+  target misses and full-grid success in regression tests. Mint new scoring
+  evidence and preserve the historical validation records.
 
 ## Spec lines affected
 
@@ -415,11 +421,17 @@ fully scored".
 **Pending.** No EE-key or market-key review exists for this record. Ordinary
 PR approval is not ratification. Pending, declined and missing-key outcomes
 all leave this record `proposed` and the README row unchanged. Before the
-ceremony the reviewers should be given: a live re-read of the consumer's
-rate, and the validation status under "Feasibility status" — which since
-issue #452 cites, per item, the committed records and their sha256 that
-establish it (items 1–3 measured on the nominal 45-corner grid on both bindings,
-except that the direct reset margin of 30.484 ns is a single schematic
-TT/27 °C/3.30 V measurement; item 4's signed clock-pin charge is an
-informational diagnostic, its clock-driver cost and sensitivity sweep records
-open until they land).
+ceremony, reviewers need a live re-read of the consumer's clock rate and the
+records cited by SHA-256 under [Feasibility status].
+Items 1–3 cover the nominal 45-corner grid on both bindings, including the
+functional reset check of 16 correct decisions on alternating inputs per
+corner. Item 1 also documents the 30.484 ns supply-current settling proxy
+from schematic bring-up and the provenance limit of the local extracted run.
+Item 4 cites the unscored three-corner sweeps of output load (0 and 100 fF),
+differential overdrive (1 and 50 mV), and clock rate (32 MHz) for both the
+schematic and extracted bindings. Signed clock-pin charge is an informational
+diagnostic. Clock-driver supply cost remains open.
+
+[Feasibility status]: #feasibility-status-what-is-established-and-what-is-not
+[schematic bring-up]: ../../sim/comparator-avg-power/records/20261114-032046866512-d02a882.md
+[local extracted run]: ../../sim/comparator-avg-power/records/20261115-053040016592-a4eca5b.md
