@@ -50,7 +50,7 @@ against the params.
 | the two 8-cycle halves must agree within 1 % | `q_half_mismatch_pct`, `max: 1.0`. `abs()` appears on the half-window **difference** only — the one place DR-0006 permits it. |
 | `Q_win`, `E_dec = VDD·Q/N`, `P_avg = VDD·Q/(N·T) = E_dec/T = E_dec·f_clk` | `q_win_pc`, `e_dec_fj`, `p_avg_uw`. The three equivalent forms are checked to agree in the PDK-free test, not just stated. |
 | "an implementation that integrates `v(vdd)·i_DD` directly must agree with it (a check, not a second definition)" | `p_avg_vi_uw` integrates the instantaneous product through the `pwr` probe; `p_avg_form_delta_pct` is the disagreement, `max: 1.0` %. |
-| clock-source and input-source charge: not counted, reported separately | `q_clk_pc`, informational and unchecked; those sources are referenced to ground, outside the boundary. |
+| ideal clock, input and common-mode sources excluded from DUT supply power | Only signed clock-pin charge (`q_clk_pc`) is reported separately as an informational diagnostic. |
 
 ### Sign discipline is a real difference from the template
 
@@ -268,7 +268,7 @@ folding the clock-pin charge into the row.)
   inside the 500 µW stretch.
 - **32 MHz stays informational**: worst sampled 311.937 µW (extracted,
   `ff_125c_3.63v`) is inside the 1 mW target but 62 % of the 500 µW stretch —
-  supporting DR-0006's choice of the ratified 16 MHz as the scored rate.
+  supporting DR-0006's proposal to score at 16 MHz.
 - **Clock-charge boundary at the sensitivity conditions** (`q_clk_pc` from
   each record): folding the signed clock-pin charge into the row moves the
   figure by at most +0.039 µW (schematic) / +0.054 µW (extracted) over the

@@ -48,9 +48,13 @@
 The ratified Supply / power row (`README.md`, target table, DR-0002) reads
 "3.3 V ±10% (`nfet_03v3`/`pfet_03v3`); ≤ 1 mW average, one decision per clock
 edge at a stated clock rate (TBD)", stretch "≤ 500 µW average". The clock rate
-is TBD, so the row cannot be scored. Today only a **static** quantity is
-recorded: `i_static_ua` is the mean of `i(vsupa)` over `25n..29n` of the
-regeneration deck, a window inside the clock-low phase
+is TBD, so the row cannot be scored. At the time of the 2026-10-09 proposal, the
+item-5 envelope carried only **static** power evidence. The schematic and
+extracted campaigns measured average power at 16 MHz in November 2026
+(see [Feasibility status]).
+Scoring awaits ratification. The static measurement `i_static_ua` is the mean
+of `i(vsupa)` over `25n..29n` of the regeneration deck, a window inside the
+clock-low phase
 (`tb.json` `meas tran i_stat`). Record `20260910-125206-4805118` gives 28.5 µA
 mean (27.7–29.7 µA across the grid; 28.447 µA ≈ 93.9 µW at tt/27 °C/3.30 V).
 `signoff/make_item5_envelope.py` accordingly carries static power only as
@@ -129,11 +133,12 @@ Basis (consumer snapshot versus current requirement kept separate):
   supply current) and the charge that charges the output loads through the
   DUT's output stages. A DUT on its own supply source (like the existing
   deck's `vsupa`) avoids any other instance's current in the integral.
-- **Not counted, reported separately (informational)**: charge drawn by the
-  ideal clock source (`vclk`) and by the ideal input and common-mode
-  sources. Signed clock-pin charge is recorded as an informational
-  diagnostic. The row excludes the clock driver's supply power. Including
-  it would require a boundary change (see Alternatives).
+- **Excluded**: the ideal clock, input and common-mode sources and the
+  external clock driver's supply power. Including driver power would require
+  a boundary change (see Alternatives).
+- **Reported separately**: the only source diagnostic is signed clock-pin
+  charge (`q_clk_pc`), from the negated integral of `i(vclk)`. The bench reports
+  no input-source or common-mode charge.
 - **No double counting**: the load capacitors are on the output side of the
   DUT and recharge from the DUT supply, so their energy is counted once, in
   the supply charge, and never added again as a `C·V²` term. No separate
@@ -311,7 +316,7 @@ ratification reviewers, not verdicts.
      +37.5 % at the binding corner) and +59.5 … +104.6 µW (extracted, +50.4 %
      at the binding corner): worst sampled 239.876 µW / 311.937 µW — inside
      the 1 mW target but 62 % of the 500 µW stretch on the extracted
-     binding. This supports keeping the ratified 16 MHz as the scored rate
+     binding. This supports keeping the proposed 16 MHz as the scored rate
      (the "Alternatives" reasoning stands); it is not a scored condition and
      moves no bound.
    Every one of the 10 records: `dec_cycles_correct` = 16/16 at all 3 points,
@@ -370,30 +375,24 @@ make it pass.
 
 ## Consequences
 
-- Makes the row scoreable: the row's "(TBD)" gets a single stated rate and a
-  definite integral, so the item-5 envelope's `average_power_clock_rate_tbd`
-  skip reason can later be retired.
-- **Harder**: it requires a new transient-power bench, not an edit of the
-  regeneration deck, and a full 45-corner run (plus a post-layout run). Each
-  corner is a ≥ 24-cycle transient; per `CLAUDE.md` host rules, a campaign
-  must go through `klt sim` corner/batch submission, not a hand-launched
-  ngspice grid.
-- **Bad outcomes are possible**: measured average power could miss the 1 mW
-  target or the 500 µW stretch at some corner, or reset could fail to
-  complete at 31.25 ns at the slowest corner. Either is a legitimate finding,
-  not a reason to change the condition after the fact.
+- Ratification would set the clock rate and integration window needed to
+  score the row. The item-5 envelope still skips average power with reason
+  `average_power_clock_rate_tbd`.
+- The 2026-10-09 proposal called for a dedicated transient-power bench.
+  In November 2026 that bench completed both 45-corner campaigns at 16 MHz
+  (see [Feasibility status]). Each corner requires at least 24 cycles.
+  Per `CLAUDE.md` host rules, campaigns use `klt sim` corner/batch submission.
+- A power miss or incomplete reset on a future run must be reported under
+  the same condition. Neither justifies changing the condition after the fact.
 - **Moving evidence**: the cascode experiment (DR-0004) and the layout/PEX
   refresh in #112 may change dynamic power. Any final-DUT figure must be
   (re)measured after that adoption; none is implied here.
 - The consumer's rates are a dated snapshot; if `gf180-sar-adc` changes its
   rate or comparator duty, this record should be superseded, not edited.
-- Later stages (not part of this draft, to be landed separately after
-  ratification with their own acceptance criteria): the transient-power
-  bench and 45-corner campaign with append-only records; extending
-  `signoff/make_item5_envelope.py` and its tests, including regression
-  coverage for missing, invalid and incomplete power data, target misses and
-  full-grid success; new scoring evidence minted rather than historical
-  records rewritten.
+- **Pending after ratification**: extend `signoff/make_item5_envelope.py`
+  to score average power. Cover missing, invalid and incomplete power data,
+  target misses and full-grid success in regression tests. Mint new scoring
+  evidence and preserve the historical validation records.
 
 ## Spec lines affected
 

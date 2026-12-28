@@ -49,6 +49,31 @@ class DR0006Evidence(unittest.TestCase):
         self.assertIn(f"{min(margins):.3f}–{max(margins):.3f} ns", decision)
         self.assertIn("dirty working tree limits the run to exploratory evidence", decision)
 
+    def test_source_charge_reporting_matches_bench(self):
+        bench = json.loads((BENCH / "testbench/tb.json").read_text(encoding="utf-8"))
+        self.assertEqual(bench["measure"]["q_clk_pc"], "-q_clk*1e12")
+        section = self.decision.split("### Accounting boundary", 1)[1].split("###", 1)[0]
+        boundary = " ".join(section.split())
+        self.assertIn("no input-source or common-mode charge", boundary)
+        self.assertNotIn("Not counted, reported separately", boundary)
+        readme = (BENCH / "README.md").read_text(encoding="utf-8")
+        self.assertIn("Only signed clock-pin charge (`q_clk_pc`)", readme)
+        self.assertIn("signed clock-pin charge (`q_clk_pc`)", boundary)
+
+    def test_completed_campaigns_are_unscored(self):
+        consequences = self.decision.split("## Consequences", 1)[1].split("## ", 1)[0]
+        self.assertIn("completed both 45-corner campaigns at 16 MHz", " ".join(consequences.split()))
+        self.assertIn("Scoring awaits ratification", self.decision)
+        records = re.findall(r"`sim/comparator-avg-power/records/([\w-]+)`", self.decision)
+        self.assertEqual(len(records), 2)
+        for name in records:
+            with self.subTest(record=name):
+                record = json.loads((BENCH / "records" / f"{name}.json").read_text())
+                self.assertFalse(record["scored"])
+                self.assertEqual(len(record["derived"]), 45)
+                for point in record["derived"].values():
+                    self.assertIsInstance(point["q_clk_pc"], (int, float))
+
     def test_driver_cost_requires_driver_rail_power(self):
         boundary = BENCH / "clock-charge-boundary.md"
         for path in (DECISION, boundary):
