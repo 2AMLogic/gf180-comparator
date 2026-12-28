@@ -323,8 +323,9 @@ ratification reviewers, not verdicts.
    worst `q_half_mismatch_pct` 0.00472 % (≈ 212× inside the 1 % criterion),
    and the highest-power corner **among the sampled points** is
    `ff_125c_3.63v` in every condition on both bindings — the same corner the
-   45-point nominal campaigns identify as the grid maximum, so no condition
-   moved the binding corner and no full-grid re-run was triggered.
+   45-point nominal campaigns identify as the grid maximum, so among the three
+   sampled corners no condition moved the binding corner and no full-grid
+   re-run was triggered.
    - **Signed clock-pin charge: computed from the committed records** — see
      `sim/comparator-avg-power/clock-charge-boundary.md` (issue #452). It is
      an informational pin diagnostic only: the signed net charge of a

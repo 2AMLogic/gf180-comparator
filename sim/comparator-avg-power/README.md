@@ -91,11 +91,12 @@ a flat extracted netlist — probing them would make this bench unusable
 against the extracted binding the 45-corner follow-up needs.
 
 `reset_margin_ns` is therefore a **10 %-settling margin on the DUT's supply
-current**, not a direct measurement of the latch's internal state. What
-directly establishes that reset completed is a different quantity:
-`dec_cycles_correct` = 16, i.e. that 16 consecutive cycles each decided
-correctly on an *alternating* input, which they cannot do unless the latch
-reset between them.
+current**, not a direct measurement of the latch's internal state. The
+functional reset check is a different quantity: `dec_cycles_correct` = 16,
+i.e. 16 consecutive cycles each decided correctly on an *alternating* input,
+so the latch recovered enough between them to resolve the next one. It does
+not measure how closely the internal nodes returned to their precharge
+voltages.
 
 ## Not run by `characterize.sh`; fleet path wired (issue #372)
 
