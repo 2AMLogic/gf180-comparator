@@ -14,7 +14,11 @@ spec/consumers.md):
    historical marker (historical / earlier / superseded / prior / previous /
    history / obsolete within 250 chars before to 120 after the path in the
    doc), or the check names the newer record. Newer records for a different
-   DUT (extracted layout, an experiment netlist) are not successors.
+   DUT (extracted layout, an experiment netlist) are not successors, and
+   neither are newer records at a different declared operating point (the
+   record's "operating_point" object: another common mode, a rescaled
+   staircase; no object means the bench default). Such a record measures a
+   different point and does not replace the cited one (issue #588).
 3. NUMERIC   every entry of spec/claim-registry.json ties one literal string
    in a named doc to a value in a record's committed JSON twin. The value,
    rendered with the entry's decimals, must appear inside the literal.
@@ -95,6 +99,13 @@ def dut_key(twin):
     return (d.get("dut_id"), d.get("dut_netlist_sha256"))
 
 
+def op_key(twin):
+    """The operating point a record declares, compared whole. Records that
+    move the common mode or rescale the staircase say so under
+    "operating_point"; a record without it is at the bench default."""
+    return twin.get("operating_point") or {}
+
+
 def citations(root, docs=DOCS):
     """[(doc, bench, record_id, text, start)] for each cited record path."""
     out, errs = [], []
@@ -134,10 +145,14 @@ def check_stale(root, cites, waivers):
         if not cj.is_file():
             continue  # reported by the citation check
         seen.add((doc, bench, rid))
-        key = dut_key(load_json(cj))
+        twin = load_json(cj)
+        key, op = dut_key(twin), op_key(twin)
         newer = []
         for p in sorted(rdir.glob("*.json")):
-            if p.stem > rid and dut_key(load_json(p)) == key:
+            if p.stem <= rid:
+                continue
+            t = load_json(p)
+            if dut_key(t) == key and op_key(t) == op:
                 newer.append(p.stem)
         if not newer:
             continue
@@ -152,7 +167,7 @@ def check_stale(root, cites, waivers):
             continue
         errs.append(f"CLAIM-DRIFT: {doc} cites sim/{bench}/records/{rid}.md "
                     f"without a historical marker, but newer same-DUT "
-                    f"record(s) exist: {', '.join(newer)}")
+                    f"same-operating-point record(s) exist: {', '.join(newer)}")
     return errs, used
 
 

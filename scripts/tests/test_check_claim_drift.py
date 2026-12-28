@@ -21,22 +21,25 @@ OLD, NEW = "20260101-000000-aaaaaaa", "20260201-000000-bbbbbbb"
 DUT = {"dut_id": "d1", "dut_netlist_sha256": "ab"}
 
 
-def rec(root, rid, peak, dut=DUT, md=True):
+def rec(root, rid, peak, dut=DUT, md=True, op=None):
     d = Path(root) / "sim" / B / "records"
     d.mkdir(parents=True, exist_ok=True)
-    (d / f"{rid}.json").write_text(json.dumps({
-        "dut": dut,
-        "derived": {"tt": {"m": peak}, "ff": {"m": peak + 1.0}}}))
+    twin = {"dut": dut,
+            "derived": {"tt": {"m": peak}, "ff": {"m": peak + 1.0}}}
+    if op is not None:
+        twin["operating_point"] = op
+    (d / f"{rid}.json").write_text(json.dumps(twin))
     if md:
         (d / f"{rid}.md").write_text("# record\n")
 
 
 def build(root, readme=None, cited=OLD, newer=None, newer_dut=DUT,
-          literal="3.146 mV worst ff", registry=None, md=True):
+          literal="3.146 mV worst ff", registry=None, md=True,
+          cited_op=None, newer_op=None):
     root = Path(root)
-    rec(root, OLD, 2.146, md=md)
+    rec(root, OLD, 2.146, md=md, op=cited_op)
     if newer:
-        rec(root, newer, 9.0, dut=newer_dut)
+        rec(root, newer, 9.0, dut=newer_dut, op=newer_op)
     cite = f"sim/{B}/records/{cited}.md"
     (root / "README.md").write_text(
         readme if readme is not None else f"Result 3.146 mV worst ff ({cite}).\n")
@@ -95,6 +98,22 @@ class ClaimDrift(unittest.TestCase):
         rc, out = run(self.tree(newer=NEW, newer_dut={"dut_id": "d2",
                                                        "dut_netlist_sha256": "cd"}))
         self.assertEqual(rc, 0, out)
+
+    def test_other_operating_point_is_not_a_successor(self):
+        for cited_op, newer_op in ((None, {"vcm": "0.8"}),
+                                   (None, {"stair_scale": 5.0}),
+                                   ({"vcm": "0.8"}, {"vcm": "0.7"}),
+                                   ({"stair_scale": 5.0}, {"stair_scale": 20.0})):
+            rc, out = run(self.tree(newer=NEW, cited_op=cited_op,
+                                    newer_op=newer_op))
+            self.assertEqual(rc, 0, (cited_op, newer_op, out))
+
+    def test_same_declared_operating_point_is_a_successor(self):
+        for op in (None, {"vcm": "0.8"}, {"stair_scale": 5.0}):
+            rc, out = run(self.tree(newer=NEW, cited_op=op, newer_op=op))
+            self.assertEqual(rc, 1, (op, out))
+            self.assertIn(NEW, out)
+            self.assertIn("same-operating-point record(s) exist", out)
 
     def test_numeric_mismatch_fails(self):
         rc, out = run(self.tree(readme=f"Result 3.147 mV worst ff "
@@ -190,6 +209,14 @@ class ClaimDrift(unittest.TestCase):
         rc, out = run(self.tree(newer=NEW, registry=reg))
         self.assertEqual(rc, 0, out)
         rc, out = run(self.tree(registry=reg))  # no newer record: unused
+        self.assertEqual(rc, 1)
+        self.assertIn("unused known_drift", out)
+
+    def test_waiver_for_other_operating_point_is_unused(self):
+        w = {"doc": "README.md", "cited": OLD, "newer": [NEW], "issue": "#1"}
+        reg = {"claims": [], "known_drift": [w]}
+        rc, out = run(self.tree(newer=NEW, newer_op={"vcm": "0.8"},
+                                registry=reg))
         self.assertEqual(rc, 1)
         self.assertIn("unused known_drift", out)
 
