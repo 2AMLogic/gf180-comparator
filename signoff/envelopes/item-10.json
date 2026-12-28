@@ -52,7 +52,7 @@
         "role": "hygiene",
         "path": "scripts/check_claim_drift.py",
         "passed": true,
-        "content_hash": "sha256:89f26f14ebc80390f3c0dd30e5bbf717092c5e8a3b1d6f5239bffd24ba81e296"
+        "content_hash": "sha256:65ba90bfbe8690b200ce993e2d27613b078517a0172857f81fc52cdcf8c34484"
       },
       {
         "check": "present",
