@@ -28,8 +28,10 @@ charge therefore neither measures the energy delivered at the ideal clock port
 driver (that is the integral of that driver's rail power). **The deltas below
 are a diagnostic of the signed pin-charge integral only. They are not a bound
 on, or an estimate of, the clock-driver cost a consumer pays**, and this report
-makes no claim about that cost. Measuring it needs a specified driver or the
-`v·i` port integral and is left open.
+makes no claim about that cost. An ideal capacitive load returns its stored
+energy each cycle, so the net port energy can be zero while a CMOS driver
+draws energy from its supply. To measure the cost, specify the driver and
+integrate its rail power over whole cycles while it drives the DUT.
 
 **Reading.** Folding the signed pin charge into the row's charge integral moves
 the figure by at most **+0.1254 µW (+0.0753 %)** on the schematic grid
