@@ -9,12 +9,13 @@ spec/consumers.md):
 1. CITATION  every `sim/<bench>/records/<id>.md` path cited in a doc must be
    a tracked file (plain existence when the tree is not a git checkout) and
    have its `.json` twin.
-2. STALE     if a cited record has a NEWER record of the same bench and the
-   same DUT binding (dut_id + netlist sha256), the citation must sit under a
-   historical marker (historical / earlier / superseded / prior / previous /
-   history / obsolete within 250 chars before to 120 after the path in the
-   doc), or the check names the newer record. Newer records for a different
-   DUT (extracted layout, an experiment netlist) are not successors.
+2. STALE     a newer record of the same bench and DUT binding (dut_id +
+   netlist sha256) supersedes a cited record when it covers the cited PVT
+   grid at the same applied common mode and staircase scale. Legacy records
+   use the recorded DUT's default common mode and unit staircase scale.
+   The citation must then sit under a historical marker (historical / earlier /
+   superseded / prior / previous / history / obsolete within 250 chars before
+   to 120 after the path in the doc), or the check names the newer record.
 3. NUMERIC   every entry of spec/claim-registry.json ties one literal string
    in a named doc to a value in a record's committed JSON twin. The value,
    rendered with the entry's decimals, must appear inside the literal.
@@ -69,6 +70,7 @@ SCOPES = ("scored", "diagnostic", "historical")
 COUNT_AGGS = ("count_le", "count_gt")
 REGISTRY = "spec/claim-registry.json"
 CITE = re.compile(r"sim/(comparator-[a-z0-9-]+)/records/([0-9][0-9A-Za-z_.-]*?)\.md")
+CORNER_SUPPLY = re.compile(r"c_(\d+\.\d{2})v$")
 MARKER = re.compile(r"historical|earlier|superseded|prior|previous|history|"
                     r"obsolete", re.I)
 BEFORE, AFTER = 250, 120
@@ -90,9 +92,46 @@ def load_json(path):
         return json.load(f)
 
 
+def record_dut(twin):
+    return twin.get("dut") or twin.get("context") or {}
+
+
 def dut_key(twin):
-    d = twin.get("dut") or twin.get("context") or {}
-    return (d.get("dut_id"), d.get("dut_netlist_sha256"))
+    dut = record_dut(twin)
+    return (dut.get("dut_id"), dut.get("dut_netlist_sha256"))
+
+
+def corner_supplies(twin):
+    """PVT corner IDs and their rails in fleet and older local records."""
+    points = twin.get("points")
+    ids = ([point.get("corner_id", "") for point in points]
+           if isinstance(points, list) else twin.get("derived") or {})
+    return {cid: match[1] for cid in ids if (match := CORNER_SUPPLY.search(cid))}
+
+
+def covers_operating_point(cited, newer):
+    """Match applied voltages across the cited run's coverage."""
+    cited_op = cited.get("operating_point") or {}
+    newer_op = newer.get("operating_point") or {}
+    if cited_op.get("stair_scale", 1.0) != newer_op.get("stair_scale", 1.0):
+        return False
+
+    cited_grid, newer_grid = corner_supplies(cited), corner_supplies(newer)
+    if cited_grid and newer_grid and not cited_grid.keys() <= newer_grid.keys():
+        return False
+
+    cited_vcm = cited_op.get("dut_vcm_v")
+    newer_vcm = newer_op.get("dut_vcm_v")
+    cited_default = (record_dut(cited).get("dut_params") or {}).get("dut_vcm")
+    newer_default = (record_dut(newer).get("dut_params") or {}).get("dut_vcm")
+    if not cited_vcm and not newer_vcm:
+        return cited_default == newer_default
+
+    # A rail omitted from an explicit map was not part of that run. A run
+    # without an override used its binding voltage on each measured rail.
+    cited_vcm = cited_vcm or dict.fromkeys(cited_grid.values(), cited_default)
+    newer_vcm = newer_vcm or dict.fromkeys(newer_grid.values(), newer_default)
+    return bool(cited_vcm) and cited_vcm.items() <= newer_vcm.items()
 
 
 def citations(root, docs=DOCS):
@@ -134,10 +173,14 @@ def check_stale(root, cites, waivers):
         if not cj.is_file():
             continue  # reported by the citation check
         seen.add((doc, bench, rid))
-        key = dut_key(load_json(cj))
+        cited = load_json(cj)
+        key = dut_key(cited)
         newer = []
         for p in sorted(rdir.glob("*.json")):
-            if p.stem > rid and dut_key(load_json(p)) == key:
+            if p.stem <= rid:
+                continue
+            candidate = load_json(p)
+            if dut_key(candidate) == key and covers_operating_point(cited, candidate):
                 newer.append(p.stem)
         if not newer:
             continue
@@ -151,8 +194,8 @@ def check_stale(root, cites, waivers):
             used.add(id(w))
             continue
         errs.append(f"CLAIM-DRIFT: {doc} cites sim/{bench}/records/{rid}.md "
-                    f"without a historical marker, but newer same-DUT "
-                    f"record(s) exist: {', '.join(newer)}")
+                    f"without a historical marker, but newer same-DUT records "
+                    f"cover its operating point: {', '.join(newer)}")
     return errs, used
 
 
