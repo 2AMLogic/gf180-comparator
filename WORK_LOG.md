@@ -9,6 +9,20 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 ## Entries
 
+### 2026-12-29
+
+- **PR #595**: chore(loom): resync installed Loom to v0.20.200
+- **Issue #123** (closed): Auditor Capability Request: Python interpreter unavailable for local harness validation
+
+### 2026-12-28
+
+- **PR #594**: chore(loom): resync installed Loom to v0.20.199
+- **PR #592**: chore(loom): resync installed Loom to v0.20.196
+- **PR #590**: docs: cite completed sensitivity sweeps in the DR-0006 checklist
+- **PR #591**: fix(claim-drift): a successor must share the cited record's operating point (#588)
+- **Issue #589** (closed): Update the DR-0006 ceremony checklist to reflect the completed sensitivity records
+- **Issue #588** (closed): Disambiguate the 1.65 V offset citation after merging the common-mode sweeps into #554
+
 ### 2026-12-27
 
 - **PR #585**: chore(loom): resync installed Loom to v0.20.192
@@ -305,8 +319,4 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 - **PR #343**: feat(signoff): attest T1 item 9 with the selftest.yml-produced klt envelope
 - **Issue #322** (closed): Re-audit T1 items 1, 9 and 10 under DR-0003 and attest them with klt signoff --attest
-
-### 2026-10-29
-
-- **Issue #67** (closed): README: embed the fleet burndown chart (one line)
 
