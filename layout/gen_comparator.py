@@ -58,7 +58,7 @@ import sys
 
 import route_nets
 from layout_common import CANDIDATE, require_layout_tools
-from run_drc import write_report
+from run_drc import check_candidate_drc
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 GENDIR = os.path.join(HERE, "_gen")
@@ -311,11 +311,7 @@ def main() -> None:
 
     print("\nrouting every net (layout/route_nets.py)...")
     route_nets.route()
-    drc = route_nets.run_drc()
-    write_report(drc, os.path.join(CANDIDATE, "comparator.drc.json"))
-    print(f"klt drc: status={drc['status']} violations={drc['violation_count']}")
-    if drc["status"] != "clean":
-        raise SystemExit(3)
+    check_candidate_drc(os.path.join(CANDIDATE, "comparator.drc.json"))
 
 
 if __name__ == "__main__":

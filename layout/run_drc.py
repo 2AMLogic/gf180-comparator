@@ -13,7 +13,7 @@ import os
 import subprocess
 import sys
 
-from layout_common import DECK, GDS, HERE, REPO_ROOT, TOP, require_layout_tools
+from layout_common import CANDIDATE_GDS, DECK, GDS, HERE, REPO_ROOT, TOP, require_layout_tools
 
 OUTDIR = os.path.join(HERE, "drc")
 REPORT = os.path.join(OUTDIR, "comparator.2026-12-25.drc.json")
@@ -23,12 +23,8 @@ def run_drc(path: str = GDS) -> tuple[dict, int]:
     """Run `klt drc` on `path` against this block's deck/top cell and return
     `(report, klt_exit_code)`.
 
-    This is the single source of truth for the `klt drc` invocation --
-    `layout/route_nets.py`'s inline post-routing sanity re-check calls it too
-    (issue #42), so the deck, the top cell, and the exit-code contract below
-    only ever have to change in one place. Pure invocation: writing the
-    committed JSON evidence is `write_report()`'s job, so a caller that only
-    wants the numbers does not get the side effect.
+    The delivered recheck and the candidate check share this invocation.
+    Each caller decides whether to write the report and how to exit.
     """
     cmd = [
         "klt", "drc", os.path.relpath(path, REPO_ROOT),
@@ -50,6 +46,16 @@ def write_report(report: dict, path: str = REPORT) -> None:
     with open(path, "w") as f:
         json.dump(report, f, indent=2, sort_keys=True)
         f.write("\n")
+
+
+def check_candidate_drc(report_path: str | None = None) -> None:
+    """Check the routed candidate, optionally saving its report before the verdict."""
+    report, _ = run_drc(CANDIDATE_GDS)
+    if report_path is not None:
+        write_report(report, report_path)
+    print(f"klt drc: status={report['status']} violations={report['violation_count']}")
+    if report["status"] != "clean":
+        raise SystemExit(3)
 
 
 def main() -> int:
