@@ -140,7 +140,7 @@ def collect_pins(nets, dev_to_pin, placement, reports):
     """Resolve every (device, terminal) in `nets` to an absolute-frame pin.
 
     Returns a list of dicts: net, block, port, x/y (um, composed frame),
-    direction_deg and the port's own pad width.
+    dir (the port's direction_deg) and kind.
     """
     pins = []
     for net, terminals in nets.items():
@@ -157,7 +157,6 @@ def collect_pins(nets, dev_to_pin, placement, reports):
                 "x": p["x_um"] + off["x"],
                 "y": p["y_um"] + off["y"],
                 "dir": int(p["direction_deg"]),
-                "pad_um": float(p["width_um"]),
                 "kind": "device",
             })
     return pins
@@ -247,7 +246,7 @@ def strap_taps(blocks, placement, reports, emit):
             emit(M1, _box(x - half, bottom - half, x + half, y + half), net)
             pins.append({
                 "net": net, "block": bid, "port": top["name"],
-                "x": x, "y": y, "dir": 90, "pad_um": top["width_um"],
+                "x": x, "y": y, "dir": 90,
                 "kind": "tap", "updown": "up",
             })
     return pins
@@ -288,8 +287,8 @@ def plant_taps(layout, cell, pfet_blocks, placement, reports, gaps, shapes):
         _draw_tap(shapes, cx, cy, NPLUS)
         new_pins.append({
             "net": "vdd", "block": bid, "port": "NWELL_TAP",
-            "x": cx, "y": cy, "dir": 90, "pad_um": TAP_COMP_UM,
-            "kind": "tap", "updown": "up", "layer": "m2",
+            "x": cx, "y": cy, "dir": 90,
+            "kind": "tap", "updown": "up",
         })
 
     # Keep the two inter-block P+ ties. Local TAP_PADs provide the 20 um
@@ -300,8 +299,8 @@ def plant_taps(layout, cell, pfet_blocks, placement, reports, gaps, shapes):
         _draw_tap(shapes, cx, cy, PPLUS)
         new_pins.append({
             "net": "vss", "block": f"substrate_tap_{i}", "port": "TAP",
-            "x": cx, "y": cy, "dir": 270, "pad_um": TAP_COMP_UM,
-            "kind": "tap", "updown": "down", "layer": "m2",
+            "x": cx, "y": cy, "dir": 270,
+            "kind": "tap", "updown": "down",
         })
     return new_pins
 
@@ -367,7 +366,7 @@ def assign_links(nets_needing, gaps, riser_x):
 _OUTWARD = {0: (1, 0), 90: (0, 1), 180: (-1, 0), 270: (0, -1)}
 
 
-def via_anchor(pin, m1_region, emit=None):
+def via_anchor(pin, m1_region, emit):
     """Where the Via1 that lifts this pin off Metal1 goes.
 
     Two cases. A pin the generator already leaves enough room around keeps
@@ -383,11 +382,10 @@ def via_anchor(pin, m1_region, emit=None):
     if pin["stub_um"]:
         x = pin["x"] + ox * pin["stub_um"]
         y = pin["y"] + oy * pin["stub_um"]
-        if emit is not None:
-            x0, x1 = sorted((pin["x"], x))
-            y0, y1 = sorted((pin["y"], y))
-            emit(M1, _box(x0 - W_ROUTE_UM / 2, y0 - W_ROUTE_UM / 2,
-                          x1 + W_ROUTE_UM / 2, y1 + W_ROUTE_UM / 2), pin["net"])
+        x0, x1 = sorted((pin["x"], x))
+        y0, y1 = sorted((pin["y"], y))
+        emit(M1, _box(x0 - W_ROUTE_UM / 2, y0 - W_ROUTE_UM / 2,
+                      x1 + W_ROUTE_UM / 2, y1 + W_ROUTE_UM / 2), pin["net"])
         return x, y
     for step in [0.0, 0.10, 0.16, 0.21, 0.26, 0.32, 0.40, 0.50]:
         x = pin["x"] - ox * step
