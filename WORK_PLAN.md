@@ -3,7 +3,7 @@
 This roadmap is generated from the repository's current GitHub label state.
 
 <!-- guide:plan-body:start -->
-_Generated: 2026-12-29T14:37:04Z (snapshot; compare against live labels)_
+_Generated: 2026-12-30T21:26:52Z (snapshot; compare against live labels)_
 ## Operator Attention: Merge-Risk-Hold Pileup
 
 Judge-approved PRs under a hold (`loom:blocked` or `loom:operator`) — a human merge decision, or the prerequisite shown, is missing.
@@ -65,9 +65,7 @@ Issues carrying `loom:curated`.
 
 ## Proposed (Architect / Hermit)
 
-- **#576**: Remove unused routing pin fields and require Metal1 stub emission *(hermit)* *(held)*
-- **#587**: Share the candidate DRC verdict between generation and standalone routing *(hermit)* *(held)*
-- **#593**: Pass PDK-free test step arguments directly to the runner *(hermit)*
+- **#593**: Pass PDK-free test step arguments directly to the runner *(hermit)* *(held)*
 
 ## Epics
 
@@ -86,6 +84,6 @@ _None._
 | PRs awaiting review | 0 |
 | Approved PRs awaiting merge | 0 |
 | Curated | 4 |
-| Architect / Hermit proposals | 3 |
+| Architect / Hermit proposals | 1 |
 | Active epics | 0 |
 <!-- guide:plan-body:end -->
