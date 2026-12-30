@@ -11,6 +11,7 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 ### 2026-12-29
 
+- **PR #597**: chore(loom): resync installed Loom to v0.20.203
 - **PR #595**: chore(loom): resync installed Loom to v0.20.200
 - **Issue #123** (closed): Auditor Capability Request: Python interpreter unavailable for local harness validation
 
