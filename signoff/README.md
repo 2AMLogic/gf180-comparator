@@ -53,7 +53,9 @@ Grading this report reproducibly depends on two pinned things, and
 1. **The grader distribution: `klayout-tools==0.8.0`, the PyPI registry
    wheel.** `regenerate.sh` grades with a throwaway venv install of exactly
    that wheel and asserts its identity (`klt version --format json` must
-   report `package_version: 0.8.0`, `git_tag: v0.8.0`, `is_release: true`) —
+   report `package_version: 0.8.0`, `git_tag: v0.8.0`, `is_release: true`,
+   checked by `verify-report.py --preflight` with `$KLT` set to the venv's
+   klt) —
    same-version builds are *not* the same code (a git snapshot or
    full-checkout install under the same version string can grade a different
    item table than the released wheel), which is why neither regenerate nor

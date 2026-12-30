@@ -52,24 +52,13 @@ python3 -m venv "$WORK/venv"
 # a git-snapshot or full-checkout install of the same version can grade
 # differently. The released registry wheel reports the git tag it was built
 # from -- assert it.
-"$WORK/venv/bin/klt" version --format json > "$WORK/klt-version.json"
-python3 - "$WORK/klt-version.json" "$KLT_VERSION" <<'EOF'
-import json, sys
-
-info = json.load(open(sys.argv[1]))
-version = sys.argv[2]
-if info.get("package_version") != version or info.get("git_tag") != f"v{version}" \
-        or info.get("is_release") is not True:
-    print(
-        f"FATAL: grading klt is not the released {version} registry wheel -- "
-        f"got package_version={info.get('package_version')} "
-        f"git_tag={info.get('git_tag')} is_release={info.get('is_release')}. "
-        "A same-version snapshot/full-checkout install grades differently; "
-        "refusing to grade with it.",
-        file=sys.stderr,
-    )
-    sys.exit(1)
-EOF
+# The shared preflight (verify-report.py --preflight) owns that predicate; $KLT
+# makes the fresh venv executable its only candidate. Its verdict line is shown
+# only on rejection.
+if ! VERDICT="$(KLT="$WORK/venv/bin/klt" python3 signoff/verify-report.py --preflight)"; then
+    echo "FATAL: grader release preflight failed, refusing to grade: $VERDICT" >&2
+    exit 1
+fi
 
 # `klt signoff` exits 3 when the block grades below T1. That exit code is
 # DATA ("some items are unmet"), not a failure -- this block has unmet items
