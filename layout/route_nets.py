@@ -72,13 +72,8 @@ from pathlib import Path
 
 import klayout.db as db
 
-# The `klt drc` invocation (deck, top cell, 0/3 exit-code contract) has one
-# home: the standalone signoff script. `run_drc()` below is the inline
-# post-routing re-check that reuses it -- issue #42. Same sibling-module
-# import convention `gen_comparator.py` uses for `route_nets` itself
-# (`layout/` is on sys.path[0] whichever of the three scripts is run).
 from layout_common import CANDIDATE_GDS
-from run_drc import run_drc as _klt_drc
+from run_drc import check_candidate_drc
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -602,23 +597,8 @@ def _stack_and_rise(emit, vx, vy, y_track, net):
     emit(M3, _square(vx, y_track, VIA_PAD_UM), net)
 
 
-def run_drc(gds_path=None):
-    """Re-check the drawn result against the real deck -- this module's own
-    `check_spacing()` only knows about the shapes it drew itself, so the
-    rule authority is always `klt drc` (issue #20 keeps the committed
-    evidence; this is the inline sanity re-check).
-
-    Reuse the standalone script's deck/top-cell/exit-code contract (#42).
-    The caller chooses where to save the report."""
-    report, _klt_exit_code = _klt_drc(gds_path or CANDIDATE_GDS)
-    return report
-
-
 if __name__ == "__main__":
     import sys
     sys.path.insert(0, HERE)
-    report = route()
-    drc = run_drc()
-    print(f"klt drc: status={drc['status']} violations={drc['violation_count']}")
-    if drc["status"] != "clean":
-        sys.exit(3)
+    route()
+    check_candidate_drc()

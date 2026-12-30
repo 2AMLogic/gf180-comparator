@@ -76,6 +76,30 @@ class RunDrcContract(unittest.TestCase):
             self.assertEqual(err.getvalue(), "boom\n")
 
 
+class CandidateVerdict(unittest.TestCase):
+    def test_clean_candidate_only_prints_by_default(self):
+        with mock.patch.object(run_drc, "run_drc", return_value=(_report("clean"), 0)) as drc, \
+                mock.patch.object(run_drc, "write_report") as write, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            run_drc.check_candidate_drc()
+        drc.assert_called_once_with(run_drc.CANDIDATE_GDS)
+        write.assert_not_called()
+        self.assertEqual(out.getvalue(), "klt drc: status=clean violations=0\n")
+
+    def test_non_clean_candidate_saves_report_and_exits_three(self):
+        for status, code in (("violations", 3), ("error", 0)):
+            report = _report(status)
+            with self.subTest(status=status), \
+                    mock.patch.object(run_drc, "run_drc", return_value=(report, code)), \
+                    mock.patch.object(run_drc, "write_report") as write, \
+                    contextlib.redirect_stdout(io.StringIO()) as out:
+                with self.assertRaises(SystemExit) as cm:
+                    run_drc.check_candidate_drc("candidate.json")
+                write.assert_called_once_with(report, "candidate.json")
+                self.assertEqual(out.getvalue(), f"klt drc: status={status} violations=2\n")
+                self.assertEqual(cm.exception.code, 3)
+
+
 class CandidateEvidence(unittest.TestCase):
     def test_same_deck_separate_inputs(self):
         candidate = LAYOUT / "candidate"
