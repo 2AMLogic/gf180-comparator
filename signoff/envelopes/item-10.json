@@ -73,7 +73,7 @@
         "role": "hygiene",
         "path": "signoff/regenerate.sh",
         "passed": true,
-        "content_hash": "sha256:08b8cedfd0d89c1687255f6e1c4374d56d5e40b21c32de4079d59ccf304cd2de"
+        "content_hash": "sha256:b95721c8325d679ee98ea180957107d3c52217dd743d542c3af958751e6aaee8"
       },
       {
         "check": "present",
