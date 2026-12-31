@@ -9,6 +9,15 @@ Chronological record of merged pull requests and closed issues. Newest entries a
 
 ## Entries
 
+### 2026-12-30
+
+- **PR #602**: signoff: reuse the grader release preflight in regeneration
+- **PR #600**: Share the candidate DRC verdict between generation and routing
+- **PR #599**: layout: remove unused routing pin fields and require Metal1 stub emission
+- **Issue #601** (closed): Reuse the grader release preflight in signoff regeneration
+- **Issue #587** (closed): Share the candidate DRC verdict between generation and standalone routing
+- **Issue #576** (closed): Remove unused routing pin fields and require Metal1 stub emission
+
 ### 2026-12-29
 
 - **PR #597**: chore(loom): resync installed Loom to v0.20.203
