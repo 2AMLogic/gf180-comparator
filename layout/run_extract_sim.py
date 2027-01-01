@@ -153,27 +153,6 @@ def _check_report(report: dict) -> None:
         )
 
 
-def _extracted_top_pins(raw_netlist: str = RAW_NETLIST) -> list[str]:
-    """The pin list of the raw extraction's top cell, in ITS declared order
-    (and declared case).
-
-    `klt extract --pins` fixes WHICH nets become pins, not their ORDER on
-    the ``.SUBCKT`` line (the writer emits them alphabetically). The wrapper
-    below must therefore connect positionally against the order read here,
-    not against the ``--pins`` argument -- the first smoke run of this
-    script wired them naively and every bench measurement came out garbage
-    (outputs parked mid-rail, static current 10 uA instead of 28 uA).
-    """
-    with open(raw_netlist) as f:
-        pins = declared_subckts(f.read()).get(TOP.lower())
-    if pins is None:
-        sys.exit(
-            f"{raw_netlist}: no `.SUBCKT {TOP} ...` line found -- the extraction "
-            f"did not produce the expected top cell"
-        )
-    return list(pins)
-
-
 def _adapt_netlist(raw_netlist: str = RAW_NETLIST, dut_netlist: str = DUT_NETLIST) -> int:
     """Rewrite device cards onto PDK primitives and append the wrapper.
 
@@ -184,7 +163,8 @@ def _adapt_netlist(raw_netlist: str = RAW_NETLIST, dut_netlist: str = DUT_NETLIS
     """
     rewritten = 0
     out: list[str] = []
-    for raw in Path(raw_netlist).read_text().splitlines():
+    raw_text = Path(raw_netlist).read_text()
+    for raw in raw_text.splitlines():
         line = raw
         m = _MOS_RE.match(line)
         if m:
@@ -216,16 +196,21 @@ def _adapt_netlist(raw_netlist: str = RAW_NETLIST, dut_netlist: str = DUT_NETLIS
             )
         out.append(line)
 
-    top_pins = _extracted_top_pins(raw_netlist)
+    # `klt extract --pins` selects the exposed nets. Their order can vary
+    # by extractor version, so wire the wrapper positionally using the
+    # declaration from the same text we copied above.
+    top_pins = declared_subckts(raw_text).get(TOP.lower())
+    if top_pins is None:
+        sys.exit(
+            f"{raw_netlist}: no `.SUBCKT {TOP} ...` line found -- the extraction "
+            f"did not produce the expected top cell"
+        )
     if sorted(p.lower() for p in top_pins) != sorted(INTERFACE_PINS):
         sys.exit(
-            f"{raw_netlist}: top cell {TOP} pins {top_pins} are not the "
+            f"{raw_netlist}: top cell {TOP} pins {list(top_pins)} are not the "
             f"interface pin set {list(INTERFACE_PINS)} -- the --pins argument "
             "did not reach the extraction"
         )
-    # Positional connection in the extracted declaration order: formal pin
-    # top_pins[i] receives the wrapper's node named top_pins[i] (same names,
-    # deliberately reordered so the mapping is name-correct AND positional).
     wrapper = (
         "\n* ---- interface wrapper (appended by layout/run_extract_sim.py) ----\n"
         f"* The extraction's flat top cell {TOP}, exposed under the harness's\n"

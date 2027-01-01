@@ -15,13 +15,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 LAYOUT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(LAYOUT))
 
 import run_extract_sim as res  # noqa: E402
 
-# The extractor emits top-cell pins alphabetically, not in interface order.
+# Some extractor versions emit top-cell pins in alphabetical order.
 ALPHA_PINS = sorted(res.INTERFACE_PINS)
 MOS = "M1 d g s b nfet L=0.28U W=2U AS=1P AD=1P PS=1U PD=1U"
 RES_OLD = "R1 a b sub 1234.5 ppolyf_u_1k L=10U W=1U"
@@ -55,33 +56,33 @@ class Base(unittest.TestCase):
 
 class ExtractedTopPins(Base):
     def test_declared_order_not_interface_order(self):
-        self.write_raw(raw_text())
-        got = res._extracted_top_pins(self.raw)
-        self.assertEqual([p.lower() for p in got], ALPHA_PINS)
-        self.assertNotEqual([p.lower() for p in got], list(res.INTERFACE_PINS))
+        pins = list(reversed(ALPHA_PINS))
+        _, out = self.adapt(raw_text(pins=pins))
+        self.assertIn(f"Xlayout_dut {' '.join(pins).upper()} {res.TOP}", out.splitlines())
+        self.assertNotEqual(pins, list(res.INTERFACE_PINS))
 
     def test_case_insensitive_subckt(self):
-        self.write_raw(f".subckt {res.TOP.lower()} a b c\n.ends\n")
-        self.assertEqual(res._extracted_top_pins(self.raw), ["a", "b", "c"])
+        pins = " ".join(ALPHA_PINS)
+        _, out = self.adapt(f".subckt {res.TOP.lower()} {pins}\n.ends\n")
+        self.assertIn(f"Xlayout_dut {pins} {res.TOP}", out.splitlines())
 
     def test_continued_indented_mixed_case_header(self):
-        head, tail = ALPHA_PINS[:3], ALPHA_PINS[3:]
-        self.write_raw("* fixture\n"
-                       f"  .Subckt {res.TOP} {' '.join(p.upper() for p in head)}\n"
-                       f"    + {' '.join(p.upper() for p in tail)}\n"
-                       ".ENDS\n")
-        self.assertEqual(res._extracted_top_pins(self.raw), [p.upper() for p in ALPHA_PINS])
+        head = " ".join(ALPHA_PINS[:3]).upper()
+        tail = " ".join(ALPHA_PINS[3:])
+        _, out = self.adapt(f"* fixture\n  .Subckt {res.TOP} {head}\n    + {tail}\n.ENDS\n")
+        self.assertIn(f"Xlayout_dut {head} {tail} {res.TOP}", out.splitlines())
 
     def test_header_default_parameters_are_not_pins(self):
-        self.write_raw(f".SUBCKT {res.TOP} {' '.join(ALPHA_PINS)} VDD_NOM=3.3 W='1u'\n.ENDS\n")
-        self.assertEqual(res._extracted_top_pins(self.raw), ALPHA_PINS)
+        pins = " ".join(ALPHA_PINS)
+        _, out = self.adapt(f".SUBCKT {res.TOP} {pins} VDD_NOM=3.3 W='1u'\n.ENDS\n")
+        self.assertIn(f"Xlayout_dut {pins} {res.TOP}", out.splitlines())
 
     def test_missing_top_exits(self):
-        self.write_raw(raw_text(top="OTHER"))
         with self.assertRaises(SystemExit) as cm:
-            res._extracted_top_pins(self.raw)
+            self.adapt(raw_text(top="OTHER"))
         self.assertIn("no `.SUBCKT", str(cm.exception))
         self.assertIn(res.TOP, str(cm.exception))
+        self.assertFalse(Path(self.dut).exists())
 
 
 class AdaptNetlist(Base):
@@ -116,6 +117,7 @@ class AdaptNetlist(Base):
     def test_pin_set_mismatch_exits(self):
         with self.assertRaises(SystemExit) as cm:
             self.adapt(raw_text(pins=ALPHA_PINS[:-1]))
+        self.assertIn(f"pins {[p.upper() for p in ALPHA_PINS[:-1]]}", str(cm.exception))
         self.assertIn("interface pin set", str(cm.exception))
         self.assertFalse(Path(self.dut).exists())
 
@@ -130,6 +132,23 @@ class AdaptNetlist(Base):
         self.assertNotEqual([t.lower() for t in toks[1:-1]],
                             list(res.INTERFACE_PINS))
 
+    def test_wrapper_matches_copied_declaration_if_raw_file_changes(self):
+        read_text = Path.read_text
+
+        def read_then_swap(path, *args, **kwargs):
+            text = read_text(path, *args, **kwargs)
+            if path == Path(self.raw):
+                path.write_text(text.replace("VINN VINP", "VINP VINN"))
+            return text
+
+        with patch.object(Path, "read_text", read_then_swap):
+            _, out = self.adapt(raw_text([MOS]))
+
+        self.assertIn("VINP VINN", Path(self.raw).read_text())
+        pins = " ".join(ALPHA_PINS).upper()
+        self.assertIn(f".SUBCKT {res.TOP} {pins}", out.splitlines())
+        self.assertIn(f"Xlayout_dut {pins} {res.TOP}", out.splitlines())
+
     def test_extracted_text_preserved_and_wrapper_appended(self):
         _, out = self.adapt(raw_text([MOS]))
         self.assertTrue(out.index(f".SUBCKT {res.TOP}") < out.index(".subckt comparator_dut"))
@@ -141,8 +160,7 @@ class AdaptNetlist(Base):
                          "PaRaMs: gain = {2 * {1 + 0.65}}"):
             with self.subTest(defaults=defaults):
                 _, out = self.adapt(f".SUBCKT {res.TOP} {' '.join(pins)}\n+ {defaults}\n.ENDS\n")
-                self.assertEqual(res._extracted_top_pins(self.raw), pins)
-                self.assertIn(f"Xlayout_dut {' '.join(pins)} {res.TOP}\n", out)
+                self.assertIn(f"Xlayout_dut {' '.join(pins)} {res.TOP}", out.splitlines())
 
     def test_continued_header_with_defaults_wires_positionally(self):
         head, tail = ALPHA_PINS[:3], ALPHA_PINS[3:]
